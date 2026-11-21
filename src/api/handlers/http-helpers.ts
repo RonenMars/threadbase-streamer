@@ -62,6 +62,7 @@ export function conversationToResumableSession(c: ConversationListItem) {
     promptSuggestion: null,
     // Its external owner, if it had one, is gone: clear any turn it reported.
     externalTurn: null,
+    inputNotSubmitted: null,
     hasOpenPrompt: false,
     promptCount: c.messageCount,
     startedAt: c.lastActivity,
