@@ -1,5 +1,5 @@
 /**
- * The read-only MCP server (#1176), on two transports: stdio for
+ * The MCP server (#1176), on two transports: stdio for
  * `tb-streamer mcp`, and HTTP at `/mcp` inside the streamer
  * (`api/routes/mcp.routes.ts`, `remoteMcp` flag). Both load it lazily so
  * `serve` never pays for the SDK.
@@ -12,6 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getVersion } from "../version";
 import { StreamerClient, type StreamerClientOptions, type StreamerTool } from "./client";
+import { handoffTools } from "./handoff";
 import { listProjectsTools } from "./list-projects";
 import { listSessionsTools } from "./list-sessions";
 import { readConversationTools } from "./read-conversation";
@@ -28,6 +29,7 @@ const TOOLS: StreamerTool[] = [
   ...searchConversationsTools,
   ...listProjectsTools,
   ...waitForTurnTools,
+  ...handoffTools,
 ];
 
 export function createMcpServer(opts: StreamerClientOptions): McpServer {
@@ -39,7 +41,7 @@ export function createMcpServer(opts: StreamerClientOptions): McpServer {
       {
         description: tool.description,
         inputSchema: tool.inputSchema,
-        annotations: { readOnlyHint: true },
+        annotations: tool.annotations ?? { readOnlyHint: true },
       },
       // A thrown Error becomes an `isError` result with its message as the text.
       (args, extra) => tool.handler(args, client, extra.signal),
