@@ -24,7 +24,15 @@ import {
 import { createTestServer, FIXTURES_DIR, TEST_API_KEY } from "./contracts/test-helpers";
 
 const FIXTURE_DIR = join(FIXTURES_DIR, "contract-projects");
-const TOOL_NAMES = ["streamer_info", "read_conversation", "list_sessions", "tail_terminal"];
+const TOOL_NAMES = [
+  "streamer_info",
+  "read_conversation",
+  "list_sessions",
+  "tail_terminal",
+  "search_conversations",
+  "list_projects",
+  "wait_for_turn",
+];
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
 // The streamer is in-process, so real discovery would list this host's agents.
@@ -148,7 +156,7 @@ describe("/mcp with the remoteMcp flag on", () => {
     expect(await res.text()).toBe(await api.text());
   });
 
-  it("lists exactly the stdio shim's four read-only tools", async () => {
+  it("lists exactly the stdio shim's read-only tools", async () => {
     const { client } = await connectRemote(baseUrl);
     const local = await connectLocal(port);
     const { tools } = await client.listTools();
@@ -163,6 +171,8 @@ describe("/mcp with the remoteMcp flag on", () => {
     ["list_sessions", { provider: "claude-code", limit: 1 }],
     ["read_conversation", { id: "sess-contract-tools", limit: 2 }],
     ["tail_terminal", { sessionId: SESSION_ID }],
+    ["search_conversations", { q: "contract", limit: 2 }],
+    ["list_projects", { limit: 2 }],
   ])("answers %s %j with what the stdio shim answers", async (name, args) => {
     const { client } = await connectRemote(baseUrl);
     const remote = await callText(client, name, args);
@@ -185,6 +195,7 @@ describe("/mcp with the remoteMcp flag on", () => {
   it.each([
     ["read_conversation", { id: "no-such-session" }],
     ["tail_terminal", { sessionId: "no-such-session" }],
+    ["wait_for_turn", { sessionId: "no-such-session", timeoutSeconds: 1 }],
   ])("%s turns an unknown session id into a tool error and keeps serving", async (name, args) => {
     const { client } = await connectRemote(baseUrl);
     const { isError, text } = await callText(client, name, args);
