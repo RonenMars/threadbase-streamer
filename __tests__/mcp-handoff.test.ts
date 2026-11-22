@@ -7,7 +7,7 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer } from "../cli/mcp";
+import { createMcpServer } from "../src/mcp";
 import { StreamerHttpError } from "../src/mcp/client";
 import {
   findOwnSession,
