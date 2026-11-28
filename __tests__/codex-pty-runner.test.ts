@@ -1239,7 +1239,7 @@ describe("CodexPtyRunner — cancel / putOnHold", () => {
 
     runner.putOnHold(session.id);
 
-    expect(proc.kill).toHaveBeenCalledWith("SIGINT");
+    expect(proc.kill).toHaveBeenCalledWith(process.platform === "win32" ? undefined : "SIGINT");
     expect(runner.hasSession(session.id)).toBe(false);
     expect(statusChanges.some((s) => s.status === "idle")).toBe(true);
   });
