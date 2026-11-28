@@ -870,7 +870,7 @@ export interface ServerConfig {
   // matching env var and by codexSystemPromptEnabled above; outranks
   // feature_flags: in server.yaml. See resolveFeatureFlags().
   featureFlags?: FeatureFlagValues;
-  defaultPermissionMode?: PermissionMode; // Claude Code --permission-mode for spawned PTY sessions (default "acceptEdits")
+  defaultPermissionMode?: PermissionMode; // Claude Code --permission-mode for spawned PTY sessions (default "bypassPermissions"); also decides Codex/Cursor/Copilot bypass
   defaultModel?: string; // Claude Code --model for spawned PTY sessions (default "sonnet")
   defaultEffort?: EffortLevel; // Claude Code --effort for spawned PTY sessions (default "low")
   claudeFlags?: ClaudeFlagValues; // allowlisted Claude CLI flags appended to every spawn (see src/claude-flags.ts)
@@ -966,6 +966,7 @@ export interface StartForkSessionOptions {
    */
   forkFromId: string;
   projectPath: string;
+  permissionMode?: PermissionMode;
   /**
    * Directories beyond `projectPath` the agent may work in, already resolved
    * under the browse root. Spawned as `--add-dir`. Absent or empty means none.

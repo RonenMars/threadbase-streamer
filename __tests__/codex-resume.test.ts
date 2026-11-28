@@ -144,7 +144,14 @@ describe("Codex resume", () => {
         expect(body.provider).toBe("codex-cli");
         const [exe, args] = ptySpawn.mock.calls[0];
         expect(exe).toMatch(/codex/);
-        expect(args).toEqual(["resume", CODEX_SESSION_ID, "--cd", liveCwd, "--no-alt-screen"]);
+        expect(args).toEqual([
+          "resume",
+          CODEX_SESSION_ID,
+          "--cd",
+          liveCwd,
+          "--no-alt-screen",
+          "--dangerously-bypass-approvals-and-sandbox",
+        ]);
       } else {
         expect([201, 404, 500]).toContain(res.status);
       }
@@ -206,7 +213,14 @@ describe("Codex resume", () => {
       expect(ptySpawn).toHaveBeenCalledTimes(1);
       const [exe, args] = ptySpawn.mock.calls[0];
       expect(exe).toMatch(/codex/);
-      expect(args).toEqual(["resume", CODEX_SESSION_ID, "--cd", liveCwd, "--no-alt-screen"]);
+      expect(args).toEqual([
+        "resume",
+        CODEX_SESSION_ID,
+        "--cd",
+        liveCwd,
+        "--no-alt-screen",
+        "--dangerously-bypass-approvals-and-sandbox",
+      ]);
     } finally {
       delete process.env.TB_SCANNER_DB;
       await server.close();

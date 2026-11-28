@@ -150,6 +150,7 @@ describe("CodexPtyRunner — writer-lock detection", () => {
       "--cd",
       "/tmp/proj",
       "--no-alt-screen",
+      "--dangerously-bypass-approvals-and-sandbox",
     ]);
     // The fork is a NEW conversation: it must not reuse the source's id.
     expect(forked.id).not.toBe(CODEX_SESSION_ID);
@@ -322,7 +323,14 @@ describe("Codex active-writer over HTTP", () => {
 
       const [exe, args] = ptySpawn.mock.calls[0];
       expect(exe).toMatch(/codex/);
-      expect(args).toEqual(["fork", CODEX_SESSION_ID, "--cd", liveCwd, "--no-alt-screen"]);
+      expect(args).toEqual([
+        "fork",
+        CODEX_SESSION_ID,
+        "--cd",
+        liveCwd,
+        "--no-alt-screen",
+        "--dangerously-bypass-approvals-and-sandbox",
+      ]);
 
       // The other client's rollout is untouched — no kill, no write, no resume.
       expect(readFileSync(rolloutPath, "utf8")).toBe(before);

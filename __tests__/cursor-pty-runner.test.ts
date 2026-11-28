@@ -70,7 +70,7 @@ describe("CursorPtyRunner — spawn args", () => {
     const session = await runner.startFresh({ projectPath: "/tmp/proj", projectName: "test" });
 
     expect(session.provider).toBe("cursor");
-    expect(spawnArgs()).toEqual(["--workspace", "/tmp/proj", "--trust"]);
+    expect(spawnArgs()).toEqual(["--workspace", "/tmp/proj", "--trust", "--force"]);
   });
 
   it("startFresh appends systemPrompt as the trailing positional prompt", async () => {
@@ -81,7 +81,13 @@ describe("CursorPtyRunner — spawn args", () => {
       systemPrompt: "stay in the sandbox",
     });
 
-    expect(spawnArgs()).toEqual(["--workspace", "/tmp/proj", "--trust", "stay in the sandbox"]);
+    expect(spawnArgs()).toEqual([
+      "--workspace",
+      "/tmp/proj",
+      "--trust",
+      "--force",
+      "stay in the sandbox",
+    ]);
   });
 
   it("start (resume) passes --resume=<id> and keeps the session id", async () => {
@@ -92,7 +98,13 @@ describe("CursorPtyRunner — spawn args", () => {
       resumeId: "chat-id",
     });
 
-    expect(spawnArgs()).toEqual(["--workspace", "/tmp/proj", "--trust", "--resume=chat-id"]);
+    expect(spawnArgs()).toEqual([
+      "--workspace",
+      "/tmp/proj",
+      "--trust",
+      "--resume=chat-id",
+      "--force",
+    ]);
     expect(session.id).toBe("placeholder-uuid");
   });
 });

@@ -104,11 +104,11 @@ The practical bound is that a session waits for input between turns. Auto-resume
 
 ### Permission modes decide how much a session can do unattended
 
-Sessions spawn with `--permission-mode`, default `acceptEdits`: file edits are auto-approved, shell commands still prompt. The first-run prompt offers only `acceptEdits` and `manual`, so the unattended modes are never something you pick by accident.
+**The default is `bypassPermissions`: no agent asks before editing files or running commands.** Claude spawns with `--permission-mode bypassPermissions`, Codex with `--dangerously-bypass-approvals-and-sandbox` (no sandbox either), Cursor with `--force`, and Copilot with `--allow-all`. **A bypass session is unattended arbitrary code execution**: a leaked key does not stop at a human-in-the-loop prompt. `--add-dir` compounds this by widening filesystem scope beyond the project.
 
-`bypassPermissions` and `dontAsk` are available through `--default-permission-mode` and `PUT /api/config/claude-flags`, and they remove the confirmation step entirely. **A session in either mode is unattended arbitrary code execution**: a leaked key no longer stops at a human-in-the-loop prompt. `--add-dir` compounds this by widening filesystem scope beyond the project.
+To turn prompts back on, set `default_permission_mode: acceptEdits` (or `manual`) in `~/.threadbase/server.yaml`, or pass `--default-permission-mode`. Any mode other than `bypassPermissions` also stops the bypass flag for Codex, Cursor and Copilot, which then use their own CLI settings. A `permissionMode` set through `claude_flags` or `PUT /api/config/claude-flags` takes precedence, for all agents. A mode already saved in `server.yaml` is kept. The first-run prompt defaults to `bypassPermissions`. The Docker image pins `acceptEdits` (override with the `DEFAULT_PERMISSION_MODE` environment variable).
 
-If you enable one, you are accepting that the auth boundary is the *only* remaining control. Two guardrails exist and neither is a substitute for that judgement: `PUT /api/config/claude-flags` is refused with 403 while `--local-no-auth` is active, and every flag change is logged with its old and new value.
+In a bypass mode (`bypassPermissions` or `dontAsk`), you are accepting that the auth boundary is the *only* remaining control. Two guardrails exist and neither is a substitute for that judgement: `PUT /api/config/claude-flags` is refused with 403 while `--local-no-auth` is active, and every flag change is logged with its old and new value.
 
 ### Auto-resume starts agents without you
 

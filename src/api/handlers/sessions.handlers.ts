@@ -902,6 +902,7 @@ export class SessionHandlers {
         // The rollout id, never the placeholder the client navigated to — it is
         // the only id `codex fork` accepts.
         forkFromId: target.historyId,
+        permissionMode: this.deps.spawnFlagOverrides().permissionMode,
         projectPath: target.projectPath,
         ...(additionalPaths.length > 0 && { additionalPaths }),
         projectName: body.projectName,
@@ -1171,6 +1172,7 @@ export class SessionHandlers {
       ...(historyId !== sessionId && { resumeId: historyId }),
       claudeFlags: this.claudeFlags,
       claudeExtraArgs: this.claudeExtraArgs,
+      permissionMode: this.deps.spawnFlagOverrides().permissionMode,
       ...(provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
     });
     // Carry the binding onto the live session before it is recorded:
@@ -3192,6 +3194,7 @@ export class SessionHandlers {
       ...(owner.resumeId != null && { resumeId: owner.resumeId }),
       claudeFlags: this.claudeFlags,
       claudeExtraArgs: this.claudeExtraArgs,
+      permissionMode: this.deps.spawnFlagOverrides().permissionMode,
       ...(owner.provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
     });
 
@@ -3437,6 +3440,7 @@ export class SessionHandlers {
         ...(includeSystemPrompt && { systemPrompt: systemPromptParts.join("\n") }),
         claudeFlags: this.claudeFlags,
         claudeExtraArgs: this.claudeExtraArgs,
+        permissionMode: this.deps.spawnFlagOverrides().permissionMode,
         ...(provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
       });
 

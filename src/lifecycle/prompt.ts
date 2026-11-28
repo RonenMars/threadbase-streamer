@@ -55,18 +55,20 @@ export const interactivePrompt: PromptFn = async ({ prodPort, suggestedAltPort, 
   }
 };
 
-export type PermissionModePromptFn = () => Promise<"acceptEdits" | "manual">;
+export type PermissionModePromptFn = () => Promise<"bypassPermissions" | "acceptEdits" | "manual">;
 
 export const interactivePermissionModePrompt: PermissionModePromptFn = async () => {
   const rl = createInterface({ input: stdin, output: stdout });
   try {
     stdout.write(
-      "\nWhich permission mode should spawned Claude Code sessions use?\n" +
-        "  [a] acceptEdits — auto-approve file edits, still prompt for shell commands (default)\n" +
+      "\nWhich permission mode should spawned agent sessions use?\n" +
+        "  [b] bypassPermissions — no prompts for any edit or command, all agents (default)\n" +
+        "  [a] acceptEdits — Claude auto-approves file edits and prompts for shell commands\n" +
         "  [m] manual — prompt for every edit and command\n",
     );
-    const ans = (await rl.question("Choice [a/m] (default a): ")).trim().toLowerCase();
-    return ans === "m" ? "manual" : "acceptEdits";
+    const ans = (await rl.question("Choice [b/a/m] (default b): ")).trim().toLowerCase();
+    if (ans === "a") return "acceptEdits";
+    return ans === "m" ? "manual" : "bypassPermissions";
   } finally {
     rl.close();
   }

@@ -22,6 +22,7 @@ import {
 import {
   CLAUDE_FLAGS,
   type ClaudeFlagValues,
+  DEFAULT_PERMISSION_MODE,
   EFFORT_LEVELS,
   effectivePermissionMode,
   findFlag,
@@ -352,7 +353,7 @@ program
     // resolves permissionMode from there, so warn on what will really be spawned.
     const spawnMode = effectivePermissionMode(
       claudeFlags,
-      resolvedDefaultPermissionMode ?? loadDefaultPermissionMode(),
+      resolvedDefaultPermissionMode ?? loadDefaultPermissionMode() ?? DEFAULT_PERMISSION_MODE,
     );
     if (spawnMode !== undefined && isDangerousPermissionMode(spawnMode)) {
       log.warn(

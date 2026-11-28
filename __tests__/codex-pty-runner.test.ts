@@ -252,7 +252,12 @@ describe("CodexPtyRunner — spawn args", () => {
 
     expect(session.provider).toBe("codex-cli");
     const args = spawnArgs();
-    expect(args).toEqual(["--cd", "/tmp/proj", "--no-alt-screen"]);
+    expect(args).toEqual([
+      "--cd",
+      "/tmp/proj",
+      "--no-alt-screen",
+      "--dangerously-bypass-approvals-and-sandbox",
+    ]);
   });
 
   it("startFresh appends systemPrompt as the trailing positional [PROMPT] arg", async () => {
@@ -264,7 +269,13 @@ describe("CodexPtyRunner — spawn args", () => {
     });
 
     const args = spawnArgs();
-    expect(args).toEqual(["--cd", "/tmp/proj", "--no-alt-screen", "stay in the sandbox"]);
+    expect(args).toEqual([
+      "--cd",
+      "/tmp/proj",
+      "--no-alt-screen",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "stay in the sandbox",
+    ]);
   });
 
   it("start (resume) spawns codex resume <sessionId> --cd <projectPath> --no-alt-screen", async () => {
@@ -272,7 +283,14 @@ describe("CodexPtyRunner — spawn args", () => {
     await runner.start("abc-123", { projectPath: "/tmp/proj", projectName: "test" });
 
     const args = spawnArgs();
-    expect(args).toEqual(["resume", "abc-123", "--cd", "/tmp/proj", "--no-alt-screen"]);
+    expect(args).toEqual([
+      "resume",
+      "abc-123",
+      "--cd",
+      "/tmp/proj",
+      "--no-alt-screen",
+      "--dangerously-bypass-approvals-and-sandbox",
+    ]);
   });
 
   it("start (resume) puts resumeId in argv while the session keeps its own id", async () => {
@@ -283,7 +301,14 @@ describe("CodexPtyRunner — spawn args", () => {
       resumeId: "rollout-id",
     });
 
-    expect(spawnArgs()).toEqual(["resume", "rollout-id", "--cd", "/tmp/proj", "--no-alt-screen"]);
+    expect(spawnArgs()).toEqual([
+      "resume",
+      "rollout-id",
+      "--cd",
+      "/tmp/proj",
+      "--no-alt-screen",
+      "--dangerously-bypass-approvals-and-sandbox",
+    ]);
     // The mobile invariant: only argv changes, never the session's identity.
     expect(session.id).toBe("placeholder-uuid");
   });
@@ -306,6 +331,7 @@ describe("CodexPtyRunner — spawn args", () => {
       "--add-dir",
       "/tmp/b",
       "--no-alt-screen",
+      "--dangerously-bypass-approvals-and-sandbox",
       "stay in the sandbox",
     ]);
     expect(session.additionalPaths).toEqual(["/tmp/a", "/tmp/b"]);
@@ -322,6 +348,7 @@ describe("CodexPtyRunner — spawn args", () => {
       "--add-dir",
       "/tmp/a",
       "--no-alt-screen",
+      "--dangerously-bypass-approvals-and-sandbox",
     ]);
 
     await runner.startFork({
@@ -337,6 +364,7 @@ describe("CodexPtyRunner — spawn args", () => {
       "--add-dir",
       "/tmp/a",
       "--no-alt-screen",
+      "--dangerously-bypass-approvals-and-sandbox",
     ]);
   });
 });

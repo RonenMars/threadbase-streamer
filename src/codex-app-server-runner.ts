@@ -1,4 +1,5 @@
 import { basename } from "path";
+import { bypassesPermissions } from "./claude-flags";
 import {
   type AppServerTransport,
   JsonRpcClient,
@@ -79,9 +80,16 @@ export class CodexAppServerRunner implements SessionRunner {
         capabilities: { experimentalApi: false },
       });
       client.notify("initialized");
+      const thread = {
+        cwd: options.projectPath,
+        ...(bypassesPermissions(options.permissionMode) && {
+          approvalPolicy: "never",
+          sandbox: "danger-full-access",
+        }),
+      };
       const res = resumeId
-        ? await client.request("thread/resume", { threadId: resumeId, cwd: options.projectPath })
-        : await client.request("thread/start", { cwd: options.projectPath });
+        ? await client.request("thread/resume", { threadId: resumeId, ...thread })
+        : await client.request("thread/start", thread);
       const threadId: string = res.thread.id;
       const live: Live = {
         id: threadId,

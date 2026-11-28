@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { basename } from "path";
+import { bypassesPermissions } from "./claude-flags";
 import { getLogger, type Logger } from "./logger";
 import { clearCopilotExeCache, resolveCopilotExe } from "./platform";
 import { COPILOT_PROVIDER } from "./providers";
@@ -144,6 +145,7 @@ export class CopilotPtyRunner implements SessionRunner {
     refuseIfDisposed(this.disposed);
     const args = ["-C", options.projectPath, ...sessionArgs];
     if (options.model) args.push("--model", options.model);
+    if (bypassesPermissions(options.permissionMode)) args.push("--allow-all");
     let proc: ReturnType<typeof nodePty.spawn>;
     try {
       proc = nodePty.spawn(resolveCopilotExe(), args, {

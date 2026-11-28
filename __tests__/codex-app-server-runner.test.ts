@@ -81,6 +81,19 @@ const THREAD = "00000000-0000-7000-8000-000000000001";
 const step = (s: ManagedSession | undefined) => `${s?.status}/${s?.statusSource}`;
 
 describe("CodexAppServerRunner", () => {
+  it("asks for no approvals and no sandbox by default, and sends neither in other modes", async () => {
+    const bypass = build("ok");
+    await bypass.runner.startFresh(opts);
+    expect(bypass.transport.sent[2].params).toMatchObject({
+      approvalPolicy: "never",
+      sandbox: "danger-full-access",
+    });
+
+    const prompting = build("ok");
+    await prompting.runner.startFresh({ ...opts, permissionMode: "acceptEdits" });
+    expect(prompting.transport.sent[2].params).toEqual({ cwd: "/work/project" });
+  });
+
   it("starts a thread over the handshake and is waiting_input from an observed thread, not a timer", async () => {
     const { runner, transport } = build("ok");
     const session = await runner.startFresh(opts);

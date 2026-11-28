@@ -31,7 +31,7 @@ describe("Copilot PTY", () => {
     runner.dispose();
   });
   const proc = () => vi.mocked(spawn).mock.results.at(-1)?.value;
-  it("passes an explicit fresh ID, workspace and model without Claude flags or trust bypass", async () => {
+  it("passes an explicit fresh ID, workspace and model without Claude flags", async () => {
     const session = await runner.startFresh({
       projectPath: "/tmp/project",
       model: "gpt-5",
@@ -40,7 +40,7 @@ describe("Copilot PTY", () => {
     expect(session.provider).toBe("copilot");
     expect(spawn).toHaveBeenCalledWith(
       "/bin/copilot",
-      ["-C", "/tmp/project", `--session-id=${session.id}`, "--model", "gpt-5"],
+      ["-C", "/tmp/project", `--session-id=${session.id}`, "--model", "gpt-5", "--allow-all"],
       expect.objectContaining({ cwd: "/tmp/project" }),
     );
   });
@@ -52,7 +52,12 @@ describe("Copilot PTY", () => {
     ]);
     expect(a.id).toBe(b.id);
     expect(spawn).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(spawn).mock.calls[0][1]).toEqual(["-C", "/tmp/project", "--resume=native-id"]);
+    expect(vi.mocked(spawn).mock.calls[0][1]).toEqual([
+      "-C",
+      "/tmp/project",
+      "--resume=native-id",
+      "--allow-all",
+    ]);
   });
   it("streams raw output and accepts terminal input without scraping gates", async () => {
     const output = vi.fn();

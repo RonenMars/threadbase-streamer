@@ -641,8 +641,8 @@ describe("PTYManager — additional directories", () => {
 });
 
 describe("PTYManager — spawn permission flags", () => {
-  // acceptEdits stays the DEFAULT (auto-approves file edits, still prompts for
-  // shell commands), and we never pass --dangerously-skip-permissions: bypass is
+  // bypassPermissions is the DEFAULT, and we never pass
+  // --dangerously-skip-permissions: bypass is
   // requested through --permission-mode instead. All six CLI modes are accepted;
   // the bypass ones additionally get skipDangerousModePermissionPrompt in the
   // --settings blob so the blocking boot warning can't strand the PTY.
@@ -656,19 +656,19 @@ describe("PTYManager — spawn permission flags", () => {
     (mockSpawn as any).mockClear();
   });
 
-  it("startFresh spawns with --permission-mode acceptEdits, not --dangerously-skip-permissions", async () => {
+  it("startFresh spawns with --permission-mode bypassPermissions, not --dangerously-skip-permissions", async () => {
     const mgr = new PTYManager();
     await mgr.startFresh({ projectPath: "/tmp/test", projectName: "test" });
     const args = spawnArgs();
 
     expect(args).toContain("--permission-mode");
-    expect(args[args.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
     expect(args).toContain("--session-id");
     expect(args).not.toContain("--dangerously-skip-permissions");
     mgr.dispose();
   });
 
-  it("resume (start) spawns with --permission-mode acceptEdits, not --dangerously-skip-permissions", async () => {
+  it("resume (start) spawns with --permission-mode bypassPermissions, not --dangerously-skip-permissions", async () => {
     const mgr = new PTYManager();
     await mgr.start("uuid-resume", {
       projectPath: "/tmp/test",
@@ -678,7 +678,7 @@ describe("PTYManager — spawn permission flags", () => {
     const args = spawnArgs();
 
     expect(args).toContain("--permission-mode");
-    expect(args[args.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
     expect(args).not.toContain("--dangerously-skip-permissions");
     mgr.dispose();
   });
@@ -730,7 +730,11 @@ describe("PTYManager — spawn permission flags", () => {
 
   it("leaves the --settings blob unchanged for non-bypass modes", async () => {
     const mgr = new PTYManager();
-    await mgr.startFresh({ projectPath: "/tmp/test", projectName: "test" });
+    await mgr.startFresh({
+      projectPath: "/tmp/test",
+      projectName: "test",
+      permissionMode: "acceptEdits",
+    });
     const settings = JSON.parse(spawnArgs()[spawnArgs().indexOf("--settings") + 1]);
 
     expect(settings.spinnerTipsEnabled).toBe(false);

@@ -109,8 +109,8 @@ fi
 # Non-root (uid 10001) plus IS_SANDBOX: Claude CLI treats the process as an
 # isolated sandbox and relaxes some safety checks that would otherwise trip on
 # containerised launches. The Fly machine is an isolated single-tenant VM.
-# Spawned sessions use `--permission-mode dontAsk` (see src/pty-manager.ts);
-# IS_SANDBOX is defense-in-depth against a future revert to a danger flag.
+# The serve command below pins `acceptEdits`, not the streamer's bypass default,
+# because the demo image can fall back to a publicly known API key.
 export IS_SANDBOX=1
 
 cd /opt/tb-streamer
@@ -118,4 +118,5 @@ exec node dist/cli.cjs serve \
     --port "${PORT}" \
     --prod \
     --no-pair-qr \
+    --default-permission-mode "${DEFAULT_PERMISSION_MODE:-acceptEdits}" \
     --browse-root "${BROWSE_ROOT}"

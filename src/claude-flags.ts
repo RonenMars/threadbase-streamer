@@ -26,6 +26,17 @@ export const PERMISSION_MODES = [
 
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
+/**
+ * The mode every agent spawns with when none is configured. Claude takes it as
+ * `--permission-mode`; Codex, Cursor and Copilot turn their own bypass flag on
+ * for `bypassPermissions` and pass none for any other mode.
+ */
+export const DEFAULT_PERMISSION_MODE: PermissionMode = "bypassPermissions";
+
+export function bypassesPermissions(mode: PermissionMode | undefined): boolean {
+  return (mode ?? DEFAULT_PERMISSION_MODE) === "bypassPermissions";
+}
+
 export function isPermissionMode(value: unknown): value is PermissionMode {
   return typeof value === "string" && (PERMISSION_MODES as readonly string[]).includes(value);
 }

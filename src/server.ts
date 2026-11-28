@@ -56,6 +56,7 @@ import {
 import {
   CLAUDE_FLAGS,
   type ClaudeFlagValues,
+  DEFAULT_PERMISSION_MODE,
   EFFORT_LEVELS,
   type EffortLevel,
   isEffortLevel,
@@ -666,7 +667,7 @@ export class StreamerServer {
     this.featureFlagSources = flagResolution.sources;
     this.codexSystemPromptEnabled = this.featureFlags.codexSystemPrompt;
     this.defaultPermissionMode =
-      config.defaultPermissionMode ?? loadDefaultPermissionMode() ?? "acceptEdits";
+      config.defaultPermissionMode ?? loadDefaultPermissionMode() ?? DEFAULT_PERMISSION_MODE;
     this.defaultModel = config.defaultModel ?? "sonnet";
     this.defaultEffort = config.defaultEffort ?? "low";
     this.claudeFlagsPersistable = config.claudeFlags === undefined;

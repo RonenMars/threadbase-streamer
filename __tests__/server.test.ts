@@ -14,6 +14,7 @@ import WebSocket from "ws";
 import { CodexPtyRunner } from "../src/codex-pty-runner";
 import { ConversationCache } from "../src/conversation-cache";
 import { CopilotPtyRunner } from "../src/copilot-pty-runner";
+import { CursorPtyRunner } from "../src/cursor-pty-runner";
 import { FEATURE_FLAG_LIST } from "../src/feature-flags";
 import { CLAUDE_CODE_PROVIDER, CODEX_CLI_PROVIDER } from "../src/providers";
 import { PTYManager } from "../src/pty-manager";
@@ -621,6 +622,31 @@ describe("StreamerServer", () => {
         expect(spy).not.toHaveBeenCalled();
         spy.mockRestore();
       });
+    });
+
+    // Runners bypass when given no mode, so a handler that drops it would
+    // silently ignore the operator turning prompts back on.
+    it("passes the configured permission mode to every provider", async () => {
+      (server as any).defaultPermissionMode = "acceptEdits";
+      for (const [provider, Runner] of [
+        ["claude-code", PTYManager],
+        ["codex-cli", CodexPtyRunner],
+        ["cursor", CursorPtyRunner],
+        ["copilot", CopilotPtyRunner],
+      ] as const) {
+        const spy = vi.spyOn(Runner.prototype, "startFresh").mockRejectedValue(new Error("stop"));
+
+        await fetch(`${baseUrl}/api/sessions/start`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ path: "project", provider }),
+        });
+
+        expect(spy, provider).toHaveBeenCalledWith(
+          expect.objectContaining({ permissionMode: "acceptEdits" }),
+        );
+        spy.mockRestore();
+      }
     });
 
     it("rejects invalid providers before starting a PTY", async () => {

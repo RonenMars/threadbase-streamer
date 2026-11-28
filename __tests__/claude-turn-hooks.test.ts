@@ -125,9 +125,13 @@ describe("claudeTurnHooks flag", () => {
 
   it("spawns Claude with the unchanged settings blob while off", async () => {
     for (const mgr of [new PTYManager({}), new PTYManager({}, { claudeTurnHooks: false })]) {
-      await mgr.startFresh({ projectPath: "/tmp", projectName: "proj" });
+      const permissionMode = "acceptEdits" as const;
+      await mgr.startFresh({ projectPath: "/tmp", projectName: "proj", permissionMode });
       expect(lastSettings()).toEqual(JSON.parse(buildSettingsJson("acceptEdits")));
-      await mgr.start("6f1c3c5e-0000-4000-8000-000000000001", { projectPath: "/tmp" });
+      await mgr.start("6f1c3c5e-0000-4000-8000-000000000001", {
+        projectPath: "/tmp",
+        permissionMode,
+      });
       expect(lastSettings()).toEqual(JSON.parse(buildSettingsJson("acceptEdits")));
       mgr.dispose();
     }

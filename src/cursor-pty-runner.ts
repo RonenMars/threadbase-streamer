@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { existsSync } from "fs";
 import { basename } from "path";
+import { bypassesPermissions, type PermissionMode } from "./claude-flags";
 import { getLogger, type Logger } from "./logger";
 import { clearCursorExeCache, resolveCursorExe } from "./platform";
 import { CURSOR_PROVIDER } from "./providers";
@@ -134,14 +135,17 @@ export class CursorPtyRunner implements SessionRunner {
     const resumeId = options.resumeId ?? sessionId;
     return this.launch(
       sessionId,
-      this.baseArgs(options.projectPath, [`--resume=${resumeId}`]),
+      this.baseArgs(options.projectPath, [
+        `--resume=${resumeId}`,
+        ...cursorBypassArgs(options.permissionMode),
+      ]),
       options,
     );
   }
 
   async startFresh(options: StartFreshSessionOptions): Promise<ManagedSession> {
     const sessionId = randomUUID();
-    const args = this.baseArgs(options.projectPath);
+    const args = this.baseArgs(options.projectPath, cursorBypassArgs(options.permissionMode));
     if (options.systemPrompt) args.push(options.systemPrompt);
     return this.launch(sessionId, args, options);
   }
@@ -661,6 +665,10 @@ export class CursorPtyRunner implements SessionRunner {
     this.awaitingStart.delete(sessionId);
     this.lastChunkAt.delete(sessionId);
   }
+}
+
+function cursorBypassArgs(mode: PermissionMode | undefined): string[] {
+  return bypassesPermissions(mode) ? ["--force"] : [];
 }
 
 function toPublicSession(s: InternalSession): ManagedSession {

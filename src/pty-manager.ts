@@ -6,6 +6,7 @@ import { basename, join } from "path";
 import {
   buildFlagArgs,
   buildSettingsJson,
+  DEFAULT_PERMISSION_MODE,
   resolveEffectiveModelEffort,
   withAdditionalDirs,
 } from "./claude-flags";
@@ -378,9 +379,9 @@ export class PTYManager implements SessionRunner {
 
   // Resume an existing Claude conversation. sessionId is the JSONL UUID.
   //
-  // options.permissionMode defaults to `acceptEdits` — the safe default that
-  // auto-approves file edits while still prompting for shell commands. All six
-  // Claude CLI modes are accepted (see PERMISSION_MODES in claude-flags.ts).
+  // options.permissionMode defaults to DEFAULT_PERMISSION_MODE
+  // (`bypassPermissions`). All six Claude CLI modes are accepted (see
+  // PERMISSION_MODES in claude-flags.ts).
   //
   // On the bypass modes: `bypassPermissions`/`dontAsk` DO trigger a blocking
   // "Bypass Permissions mode" warning menu at boot ("1. No, exit" /
@@ -417,7 +418,7 @@ export class PTYManager implements SessionRunner {
     refuseIfDisposed(this.disposed);
     const projectName = options.projectName ?? basename(options.projectPath);
 
-    const permissionMode = options.permissionMode ?? "acceptEdits";
+    const permissionMode = options.permissionMode ?? DEFAULT_PERMISSION_MODE;
     const args = [
       "--permission-mode",
       permissionMode,
@@ -513,9 +514,8 @@ export class PTYManager implements SessionRunner {
     const sessionId = randomUUID();
     const projectName = options.projectName ?? basename(options.projectPath);
 
-    // `--permission-mode` defaults to acceptEdits for the same reason as start()
-    // above. Guarded by __tests__/pty-ready-detection.test.ts.
-    const permissionMode = options.permissionMode ?? "acceptEdits";
+    // `--permission-mode` takes the same default as start() above. Guarded by __tests__/pty-ready-detection.test.ts.
+    const permissionMode = options.permissionMode ?? DEFAULT_PERMISSION_MODE;
     const args = [
       "--permission-mode",
       permissionMode,

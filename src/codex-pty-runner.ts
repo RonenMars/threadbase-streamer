@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { existsSync } from "fs";
 import { basename } from "path";
+import { bypassesPermissions, type PermissionMode } from "./claude-flags";
 import { getLogger, type Logger } from "./logger";
 import { clearCodexExeCache, resolveCodexExe } from "./platform";
 import { CODEX_CLI_PROVIDER } from "./providers";
@@ -245,6 +246,7 @@ export class CodexPtyRunner implements SessionRunner {
         options.projectPath,
         ...addDirArgs(options.additionalPaths),
         "--no-alt-screen",
+        ...codexBypassArgs(options.permissionMode),
       ],
       options,
     );
@@ -337,6 +339,7 @@ export class CodexPtyRunner implements SessionRunner {
       options.projectPath,
       ...addDirArgs(options.additionalPaths),
       "--no-alt-screen",
+      ...codexBypassArgs(options.permissionMode),
     ];
     if (options.systemPrompt) {
       args.push(options.systemPrompt);
@@ -367,6 +370,7 @@ export class CodexPtyRunner implements SessionRunner {
         options.projectPath,
         ...addDirArgs(options.additionalPaths),
         "--no-alt-screen",
+        ...codexBypassArgs(options.permissionMode),
       ],
       options,
     );
@@ -1467,6 +1471,10 @@ export class CodexPtyRunner implements SessionRunner {
 // 0.160.1, for the top-level command and for `resume` / `fork`).
 function addDirArgs(paths: readonly string[] | undefined): string[] {
   return (paths ?? []).flatMap((p) => ["--add-dir", p]);
+}
+
+function codexBypassArgs(mode: PermissionMode | undefined): string[] {
+  return bypassesPermissions(mode) ? ["--dangerously-bypass-approvals-and-sandbox"] : [];
 }
 
 function toPublicSession(s: InternalSession): ManagedSession {
