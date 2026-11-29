@@ -152,6 +152,48 @@ describe("readSubagentInfo", () => {
     expect((await readSubagentInfo(f, quiet, now)).subagentActive).toBe(false);
   });
 
+  // Claude Code 2.1.332 writes hundreds of KB of `attachment` and `api-request*`
+  // records after a tool result, and an api-request-blob carries message.content.
+  const bulk = (type: string, content?: unknown) =>
+    JSON.stringify({ type, pad: "x".repeat(300_000), message: content ? { content } : undefined });
+
+  it("finds a pending background task buried under large non-message records", async () => {
+    const f = transcript(
+      "buried",
+      use("t1"),
+      bgLaunch("t1", "b1"),
+      bulk("attachment"),
+      bulk("api-request-blob", [{ type: "text", text: "request" }]),
+    );
+    finishedSidecar("buried");
+    expect((await readSubagentInfo(f, quiet, now)).subagentActive).toBe(true);
+  });
+
+  it("finds a pending background task behind later large tool output", async () => {
+    const big = JSON.stringify({
+      type: "user",
+      message: {
+        content: [{ type: "tool_result", tool_use_id: "t2", content: "y".repeat(300_000) }],
+      },
+    });
+    const f = transcript("later", use("t1"), bgLaunch("t1", "b1"), use("t2"), big);
+    finishedSidecar("later");
+    expect((await readSubagentInfo(f, quiet, now)).subagentActive).toBe(true);
+  });
+
+  it("finds an open tool call buried under large non-message records", async () => {
+    const f = transcript("openburied", use("t1"), bulk("attachment"));
+    expect((await readSubagentInfo(f, quiet, now)).subagentActive).toBe(true);
+  });
+
+  it("ignores a launch that appears only in a non-message record", async () => {
+    // A request blob repeats earlier messages; it must not count as a launch.
+    const blob = bulk("api-request-blob", JSON.parse(bgLaunch("t1", "b1")).message.content);
+    const f = transcript("blobonly", use("t1"), result("t1"), blob);
+    finishedSidecar("blobonly");
+    expect((await readSubagentInfo(f, quiet, now)).subagentActive).toBe(false);
+  });
+
   it("stays active through a long tool call that has no result yet", async () => {
     const f = transcript("open", use("t1"), result("t1"), use("t2"));
     expect((await readSubagentInfo(f, quiet, now)).subagentActive).toBe(true);

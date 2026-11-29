@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { open, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { z } from "zod";
 
 // A sub-agent has no PTY, so recent writes are the fallback signal. Claude's
@@ -15,7 +15,6 @@ export const SUBAGENT_TOOL_CALL_MAX_MS = 10 * 60_000;
 // agent whose task never reports stops reading as running; a task that
 // outlives it reads as finished until the agent writes again.
 export const SUBAGENT_BG_WAIT_MAX_MS = 60 * 60_000;
-const TAIL_BYTES = 64 * 1024;
 
 const sidecar = z.object({
   agentType: z.string().optional(),
@@ -36,37 +35,32 @@ export interface SubagentInfo {
   subagentActive: boolean;
 }
 
-async function readTail(filePath: string): Promise<string[]> {
-  const fh = await open(filePath, "r");
-  try {
-    const { size } = await fh.stat();
-    const start = Math.max(0, size - TAIL_BYTES);
-    const buf = Buffer.alloc(size - start);
-    await fh.read(buf, 0, buf.length, start);
-    return buf.toString("utf8").split("\n");
-  } finally {
-    await fh.close();
-  }
-}
-
 type Block = { type?: string; id?: string; tool_use_id?: string; content?: unknown };
 
-/** Parsed content of every line in the tail; a line cut by the window is skipped. */
-function tailContents(lines: string[]): unknown[] {
+/**
+ * Content of every `user` and `assistant` line. Claude also writes `attachment`
+ * and `api-request*` records, hundreds of KB after a single tool result, so no
+ * fixed tail window is sure to hold the line we need. Their copies of earlier
+ * messages are skipped. A line that does not parse is skipped too.
+ * ponytail: reads the whole transcript on each call; cache by mtime if large
+ * sub-agent transcripts make the sub-agent list slow.
+ */
+async function messageContents(filePath: string): Promise<unknown[]> {
   const out: unknown[] = [];
-  for (const l of lines) {
+  for (const l of (await readFile(filePath, "utf8")).split("\n")) {
     try {
-      out.push((JSON.parse(l) as { message?: { content?: unknown } }).message?.content);
+      const line = JSON.parse(l) as { type?: string; message?: { content?: unknown } };
+      if (line.type === "user" || line.type === "assistant") out.push(line.message?.content);
     } catch {}
   }
   return out;
 }
 
-/** True when the transcript's tail holds a tool_use with no tool_result. */
+/** True when the transcript holds a tool_use with no tool_result. */
 async function hasOpenToolCall(filePath: string): Promise<boolean> {
   const uses = new Set<string>();
   const results = new Set<string>();
-  for (const content of tailContents(await readTail(filePath))) {
+  for (const content of await messageContents(filePath)) {
     if (!Array.isArray(content)) continue;
     for (const b of content as Block[]) {
       if (b.type === "tool_use" && b.id) uses.add(b.id);
@@ -80,13 +74,13 @@ const BG_LAUNCHED = /Command running in background with ID: (\w+)/;
 const BG_REPORTED = /<task-id>(\w+)<\/task-id>/;
 
 /**
- * True when the tail holds a background Bash launch whose task id has no
+ * True when the transcript holds a background Bash launch whose task id has no
  * `<task-id>` notification after it. Only Bash launches are recognised.
  */
 async function hasPendingBackgroundTask(filePath: string): Promise<boolean> {
   const launched = new Set<string>();
   const reported = new Set<string>();
-  for (const content of tailContents(await readTail(filePath))) {
+  for (const content of await messageContents(filePath)) {
     if (typeof content === "string") {
       const id = BG_REPORTED.exec(content)?.[1];
       if (id) reported.add(id);
