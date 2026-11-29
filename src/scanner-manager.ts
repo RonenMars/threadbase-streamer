@@ -258,6 +258,8 @@ export class ScannerManager {
    * the slot while the warm-up scan ran.
    */
   adoptIfUnclaimed(scanner: ConversationScanner): boolean {
+    // A finished warm-up scan is worth storing whether or not it takes the slot.
+    this.persistSearchText(scanner);
     if (this.scannerReady || this.scanner) {
       this.allScanners.delete(scanner);
       return false;
@@ -336,7 +338,11 @@ export class ScannerManager {
   /** Persist a finished scan's search bodies so the next boot can seed them. */
   persistSearchText(scanner: ConversationScanner): void {
     try {
-      this.deps.cache()?.replaceSearchTexts(scanner.exportSearchContents());
+      // A seeded body outlives its transcript in the scanner's map, so store only
+      // what this scan found; otherwise deleted text is never removed.
+      const found = new Set([...scanner.getMetadataCache().values()].map((m) => m.id));
+      const texts = [...scanner.exportSearchContents()].filter(([id]) => found.has(id));
+      this.deps.cache()?.replaceSearchTexts(new Map(texts));
     } catch {
       // Best effort: a failed write only costs body search after the next restart.
     }

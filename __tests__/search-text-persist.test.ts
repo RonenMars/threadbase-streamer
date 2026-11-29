@@ -1,4 +1,4 @@
-import { ConversationScanner } from "@threadbase-sh/scanner";
+import { ConversationScanner, search } from "@threadbase-sh/scanner";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -72,5 +72,126 @@ describe("search text survives a restart (#1311)", () => {
     await m.refreshFileAfterWrite(scanner, file);
     expect([...cache.getSearchTexts().values()].join(" ")).toContain("quokkaword");
     await m.close();
+  });
+});
+
+// Real scanner, real cache, and a new ScannerManager per "boot".
+describe("search text across scanner boots (#1311)", () => {
+  const KEPT = "9c1f0e2a-1111-4222-8333-444455556666";
+  const DOOMED = "9c1f0e2a-7777-4222-8333-444455556666";
+  let dir: string;
+  let cache: ConversationCache;
+  let profiles: object[];
+  let managers: ScannerManager[];
+
+  // The word sits mid-transcript, so only message-body search can find it.
+  const write = (id: string, word: string) => {
+    const texts = ["opening", "answer", `middle ${word} text`, "answer", "closing", "answer"];
+    const lines = texts.map((text, n) => {
+      const role = n % 2 ? "assistant" : "user";
+      return JSON.stringify({
+        type: role,
+        sessionId: id,
+        uuid: `${id}-${n}`,
+        cwd: dir,
+        timestamp: `2026-09-07T12:00:0${n}.000Z`,
+        message: { role, content: [{ type: "text", text }] },
+      });
+    });
+    const file = join(dir, "projects", "fixture", `${id}.jsonl`);
+    writeFileSync(file, `${lines.join("\n")}\n`);
+    return file;
+  };
+  const manager = () => {
+    const m = new ScannerManager({
+      scanProfiles: profiles,
+      codexRoots: [],
+      cursorRoots: [],
+      directoryDebounceMs: 0,
+      persistenceDisabled: false,
+      cache: () => cache,
+      cacheMonitor: () => null,
+      projectsRepo: () => null,
+    } as never);
+    managers.push(m);
+    return m;
+  };
+  // What the server does after a boot: scan, then cache the stats the next boot reads.
+  const boot = async () => {
+    const m = manager();
+    const scanner = await m.get();
+    cache.upsertFromScannerMeta([...scanner.getMetadataCache().values()] as never[]);
+    return { m, scanner };
+  };
+  const hits = async (scanner: ConversationScanner, q: string) =>
+    (await search(q, { include: "conversations", profiles } as never, scanner)).length;
+  const stored = () => cache.getSearchTexts();
+  const storedText = () => [...stored().values()].join(" ");
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "search-boot-"));
+    mkdirSync(join(dir, "projects", "fixture"), { recursive: true });
+    cache = ConversationCache.open(join(dir, "cache.db"), 3);
+    profiles = [{ id: "t", label: "t", configDir: dir, enabled: true, emoji: "t" }];
+    managers = [];
+  });
+  afterEach(async () => {
+    for (const m of managers) await m.close();
+    cache.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("the first scan stores the text, and a restart searches that stored copy", async () => {
+    write(KEPT, "zebrafish");
+    await boot();
+    expect(storedText()).toContain("zebrafish");
+    // A word that exists only in the stored copy proves the restart did not reparse.
+    cache.upsertSearchText([...stored().keys()][0], "storedonlyword");
+    const { scanner } = await boot();
+    expect(await hits(scanner, "storedonlyword")).toBe(1);
+  });
+
+  it("an existing cache with no stored text is reparsed on the next boot", async () => {
+    write(KEPT, "zebrafish");
+    await boot();
+    cache.replaceSearchTexts(new Map());
+    const { scanner } = await boot();
+    expect(await hits(scanner, "zebrafish")).toBe(1);
+  });
+
+  it("a rescan stores the text it found", async () => {
+    write(KEPT, "zebrafish");
+    const { m } = await boot();
+    write(DOOMED, "narwhal");
+    await m.rescanForRefresh();
+    expect(storedText()).toContain("narwhal");
+  });
+
+  it.each([
+    ["adopted", false],
+    ["not adopted", true],
+  ])("a warm-up scanner that is %s stores its text", async (_label, slotTaken) => {
+    write(KEPT, "zebrafish");
+    const m = manager();
+    const warmup = m.newScanner({ persistent: false });
+    await warmup.scan({ profiles, codexRoots: [] } as never);
+    if (slotTaken) {
+      await m.get();
+      cache.replaceSearchTexts(new Map());
+    }
+    expect(m.adoptIfUnclaimed(warmup)).toBe(!slotTaken);
+    expect(storedText()).toContain("zebrafish");
+  });
+
+  it("drops the stored text of a deleted transcript, and keeps the rest", async () => {
+    write(KEPT, "zebrafish");
+    const doomed = write(DOOMED, "narwhal");
+    await boot();
+    expect(stored().size).toBe(2);
+    expect(storedText()).toContain("narwhal");
+    rmSync(doomed);
+    await boot();
+    expect(stored().size).toBe(1);
+    expect(storedText()).toContain("zebrafish");
   });
 });
