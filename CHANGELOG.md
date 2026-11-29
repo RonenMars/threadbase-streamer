@@ -1,3 +1,9 @@
+## [1.153.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.153.3...v1.153.4) (2026-11-29)
+
+### Bug Fixes
+
+* **scanner:** release superseded scanners after a rescan ([#1355](https://github.com/RonenMars/threadbase-streamer/issues/1355)) ([15de14f](https://github.com/RonenMars/threadbase-streamer/commit/15de14f5c49804878d444110cbcf1c29cfc97340)), closes [#1348](https://github.com/RonenMars/threadbase-streamer/issues/1348)
+
 ## [1.153.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.153.2...v1.153.3) (2026-11-27)
 
 ## [1.153.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.153.1...v1.153.2) (2026-11-27)
