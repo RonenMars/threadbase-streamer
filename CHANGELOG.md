@@ -1,3 +1,9 @@
+## [1.156.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.155.1...v1.156.0) (2026-11-29)
+
+### Features
+
+* **sessions:** add session-relative file listing and search ([#1325](https://github.com/RonenMars/threadbase-streamer/issues/1325)) ([c464d70](https://github.com/RonenMars/threadbase-streamer/commit/c464d700fdcd3d42adfc36e9b6fa9c4a8b97f626))
+
 ## [1.155.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.155.0...v1.155.1) (2026-11-29)
 
 ### Bug Fixes
