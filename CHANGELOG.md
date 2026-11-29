@@ -1,3 +1,9 @@
+## [1.154.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.153.5...v1.154.0) (2026-11-29)
+
+### Features
+
+* **sessions:** report a three-state subagentStatus beside subagentActive ([#1315](https://github.com/RonenMars/threadbase-streamer/issues/1315)) ([ac41d31](https://github.com/RonenMars/threadbase-streamer/commit/ac41d3153a6df54034a121880e51493ee39e3714)), closes [#1310](https://github.com/RonenMars/threadbase-streamer/issues/1310)
+
 ## [1.153.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.153.4...v1.153.5) (2026-11-29)
 
 ### Bug Fixes
