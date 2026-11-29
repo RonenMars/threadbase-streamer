@@ -258,7 +258,12 @@ export class ScannerManager {
    * the slot while the warm-up scan ran.
    */
   adoptIfUnclaimed(scanner: ConversationScanner): boolean {
-    if (this.scannerReady || this.scanner) return false;
+    if (this.scannerReady || this.scanner) {
+      this.allScanners.delete(scanner);
+      return false;
+    }
+    // Registered like a built one, so the next rescan releases it.
+    this.registerBuilt(scanner);
     this.scanner = scanner;
     this.scannerReady = Promise.resolve();
     return true;
@@ -509,12 +514,24 @@ export class ScannerManager {
     state.active = null;
     if (fulfilled) state.completedAt = Date.now();
     const queued = state.queued;
-    if (!queued) return;
+    if (!queued) {
+      if (this.scanner && state.scanner !== this.scanner) this.refreshState.delete(key);
+      return;
+    }
     state.queued = null;
     // Started synchronously with the settle — not through a microtask hop —
     // so nothing can slip into the gap and open a second parallel parse, and
     // so a rejected pass still gets its follow-up attempted exactly once.
     queued.settle(this.startRefreshPass(state, key));
+  }
+
+  // An entry holds its scanner, and with it that scanner's whole index, so an
+  // idle entry for any scanner but the live one has to go (#1348). Busy entries
+  // stay, and finishRefreshPass drops them when their last pass settles.
+  private dropSupersededRefreshState(): void {
+    for (const [key, state] of this.refreshState) {
+      if (state.scanner !== this.scanner && !state.active) this.refreshState.delete(key);
+    }
   }
 
   // Let every outstanding pass finish before the scanners it indexes into are
@@ -605,6 +622,7 @@ export class ScannerManager {
     // in the microtask between the await and the return.
     const scanner = this.scanner;
     if (!scanner) return this.get();
+    this.dropSupersededRefreshState();
     return scanner;
   }
 
@@ -652,6 +670,7 @@ export class ScannerManager {
       throw err;
     }
     this.scanner = shadow;
+    this.dropSupersededRefreshState();
     return shadow;
   }
 
