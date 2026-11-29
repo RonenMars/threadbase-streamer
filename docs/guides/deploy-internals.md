@@ -95,6 +95,15 @@ Windows differs.
 Only the updater layout (`current\`, `releases\<semver>\`) can still be loaded by a host, so those are protected by the host's loaded modules, and kept whole if the modules cannot be read.
 `scripts/deploy.ps1` and its pruner were reviewed and parsed but not executed on Windows when this was written.
 
+## Restarting the pty-host with a local deploy (macOS)
+
+`scripts/deploy-restart-host.sh [--no-resume] <session-id>...` deploys the checkout it lives in with `npm run deploy:force` and replaces the pty-host, which a plain deploy keeps while it holds a session.
+It stops every live managed session, deploys, checks that the host PID changed, and resumes the sessions.
+Name each session you agree to stop: another live one, an unreadable session list, or a dirty tree ends the run before anything changes.
+It backs up `runtime.db` and `server.yaml` to `~/.threadbase/backups/pre-deploy-<time>/` and writes the deploy log there.
+It skips lint and tests, so run them first.
+From a Threadbase session, start it detached with the command in the script's header.
+
 ## Windows local deploys
 
 Use `npm run deploy:windows` for the normal linted and tested deployment, or `npm run deploy:windows:force` when intentionally deploying a non-main integration checkout. The force path visibly skips lint, tests, the dirty-tree guard, and the advisory npm published-version lookup, so it never waits on an unavailable npm registry before building the selected checkout.
