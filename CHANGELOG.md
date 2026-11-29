@@ -1,3 +1,9 @@
+## [1.155.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.154.0...v1.155.0) (2026-11-29)
+
+### Features
+
+* **sessions:** add GET /api/peers listing messageable Claude sessions ([#1313](https://github.com/RonenMars/threadbase-streamer/issues/1313)) ([bfb1adb](https://github.com/RonenMars/threadbase-streamer/commit/bfb1adb068cc25d0f46082c56f1f931166dbe9af)), closes [#1302](https://github.com/RonenMars/threadbase-streamer/issues/1302)
+
 ## [1.154.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.153.5...v1.154.0) (2026-11-29)
 
 ### Features
