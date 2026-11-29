@@ -1,7 +1,7 @@
+import { ConversationScanner } from "@threadbase-sh/scanner";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { ConversationScanner } from "@threadbase-sh/scanner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConversationCache } from "../src/conversation-cache";
 import { ScannerManager } from "../src/scanner-manager";
