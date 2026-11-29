@@ -1,3 +1,9 @@
+## [1.153.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.153.4...v1.153.5) (2026-11-29)
+
+### Bug Fixes
+
+* **conversations:** keep a sub-agent active while it waits on a background task ([#1310](https://github.com/RonenMars/threadbase-streamer/issues/1310)) ([e76928c](https://github.com/RonenMars/threadbase-streamer/commit/e76928c2cd482a6430b733080619784aaafd4ee5))
+
 ## [1.153.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.153.3...v1.153.4) (2026-11-29)
 
 ### Bug Fixes
