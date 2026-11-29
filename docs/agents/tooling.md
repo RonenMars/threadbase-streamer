@@ -19,7 +19,7 @@ They load as `threadbase-skills:add-provider` and `threadbase-skills:integration
 
 ## Codex
 
-Codex discovers the same four operational workflows, plus the two shared skills, from `.agents/skills/`. The shared two are a byte-for-byte mirror of the plugin at a pinned umbrella commit; `.github/workflows/shared-skills.yml` fails if they differ. To adopt a newer plugin, run `scripts/sync-agents-skills.sh .agents/skills` from an umbrella checkout and move the pin in that workflow in the same PR. Keep general-purpose plugins and skills at user scope so this repository does not enlarge every session's initial skill catalog.
+Codex discovers the same four operational workflows, plus the three shared skills, from `.agents/skills/`. The shared three are a byte-for-byte mirror of the plugin at a pinned umbrella commit; `.github/workflows/shared-skills.yml` fails if they differ. To adopt a newer plugin, run `scripts/sync-agents-skills.sh .agents/skills` from an umbrella checkout and move the pin in that workflow in the same PR. Keep general-purpose plugins and skills at user scope so this repository does not enlarge every session's initial skill catalog.
 
 ## Other agents
 
