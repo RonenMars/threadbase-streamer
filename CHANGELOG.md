@@ -1,3 +1,9 @@
+## [1.155.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.155.0...v1.155.1) (2026-11-29)
+
+### Bug Fixes
+
+* **browse:** expand ~ and check the symlink-resolved path against the root ([#1321](https://github.com/RonenMars/threadbase-streamer/issues/1321)) ([346e560](https://github.com/RonenMars/threadbase-streamer/commit/346e56094fd7c8460a9264af17914e113b78aca2))
+
 ## [1.155.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.154.0...v1.155.0) (2026-11-29)
 
 ### Features
