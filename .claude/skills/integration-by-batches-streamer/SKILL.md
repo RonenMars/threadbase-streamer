@@ -111,6 +111,25 @@ The dependabot trap applies, and `land-pr.sh` returns `HELD` on it. In October a
 
 Most of `../tb-streamer-worktrees/` belongs to other sessions; remove only what this run created. Also verify neither the local service nor the demo app is left running an integration build: `/healthz` `version` is a release and `dirty` is false.
 
+## Tracking QA on GitHub
+
+The shared skill's "Remote QA tracking" section and its `github-tracking.md` apply, with `"repo": "threadbase-streamer"`. What this repo adds:
+
+- **`Ready for QA` only after `/healthz` on the chosen target reports the expected version, not dirty.** A deploy command that exited 0 is not enough. Fill `build` with:
+
+  | Spec field | Value |
+  |---|---|
+  | `sha` | the batch tip that was deployed |
+  | `contains` | each PR with its `qa_head` SHA |
+  | `version`, `verification.healthVersion` | the `/healthz` `version` |
+  | `verification.dirty` | what `/healthz` reported; it must be `false` |
+  | `target` | `local` or `demo` |
+  | `checkpoint` | deploy time and what was checked after it; for `demo`, also that it was deployed from the batch worktree at `sha` |
+
+- `checkpoint` and notes are public: no hostname, URL, address, path, key or log excerpt.
+- **When the QA deployment goes away** (`main` redeployed, prod restored, or another deploy replaced it), add `build.retired: true`, `publish` again, and run `deps --apply` for batches that depended on it. One that still needs the change gets a record of what is running now, or a `merged` condition if the merge is all it needs.
+- **Publish the streamer record before a mobile batch that depends on it,** so there is an issue number to point at. If this batch also needs mobile QA before it lands, publish a `kind: "availability"` record for the mobile batch to depend on; two batches never block each other.
+
 ## Traps that recurred
 
 | Trap | Guard |
