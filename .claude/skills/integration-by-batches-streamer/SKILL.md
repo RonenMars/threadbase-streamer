@@ -1,6 +1,6 @@
 ---
 name: integration-by-batches-streamer
-description: The tb-streamer half of landing open PRs in QA-gated batches: the QA targets (this machine or the demo Fly app), the gate commands, the subsystem seams, and how a PR lands here (release-commit wait, hooksPath rebase, check matrix). Use together with the shared `threadbase-skills:integration-by-batches` when the user says "batch the open PRs", "integrate in batches", "group the PRs and QA each group", or "bulk process the PRs" in this repo.
+description: The tb-streamer half of landing open PRs in QA-gated batches: the QA targets (this machine or the demo Fly app), the gate commands, the subsystem seams, and how a PR lands here (release-commit wait, hooksPath rebase, check matrix). Use together with the shared `threadbase-skills:integration-by-batches` when the user says "batch the open PRs", "integrate in batches", "group the PRs and QA each group", or "bulk process the PRs", or asks for a ThreadWave or Wave Run, in this repo.
 ---
 
 # Integration by batches (tb-streamer)
