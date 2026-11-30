@@ -598,6 +598,8 @@ program
             "../src/services/external-control/repository"
           );
           new ExternalControlGrantsRepository(store.getDatabase()).revokeForDevice(deviceId);
+          const { WorkspacesRepository } = await import("../src/workspaces/repository");
+          new WorkspacesRepository(store.getDatabase()).revokeGrantsForDevice(deviceId);
         }
         store.close();
         if (dropped) log.info(`Deleted ${dropped} push token(s).`, undefined, "console");
@@ -885,6 +887,99 @@ program
         );
         const store = RuntimeStore.open(resolveRuntimeDbPath(opts.db));
         const ok = new ExternalControlGrantsRepository(store.getDatabase()).revoke(grantId);
+        store.close();
+        console.log(ok ? `Revoked ${grantId}.` : `No active grant: ${grantId}`);
+        if (!ok) process.exitCode = 1;
+      }),
+  );
+
+program
+  .command("workspaces")
+  .description("tmux Workspaces: local setup and per-device grants")
+  .addCommand(
+    new Command("setup")
+      .description("Enable tmux Workspaces on this machine, or turn them off with --disable")
+      .option("--disable", "Turn tmux Workspaces off (running workspaces are not touched)", false)
+      .option("--socket <path>", "Socket for the dedicated tmux server (absolute, short)")
+      .action(async (opts) => {
+        const { runWorkspacesSetup } = await import("./workspaces");
+        const { readTmuxVersion } = await import("../src/tmux/client");
+        const { writeWorkspacesConfig } = await import("../src/workspaces/config");
+        const code = await runWorkspacesSetup(opts, {
+          log: { info: (m) => console.log(m), error: (m) => console.error(m) },
+          tmuxVersion: readTmuxVersion,
+          write: writeWorkspacesConfig,
+        });
+        process.exit(code);
+      }),
+  )
+  .addCommand(
+    new Command("grant")
+      .description("Let one paired device read (or also create) workspaces")
+      .requiredOption("--device <id>", "Paired device id (see: tb-streamer devices list)")
+      .option("--scope <scopes>", "read, control, or read,control", "read")
+      .option("--db <path>", "runtime.db path (default: ~/.threadbase/runtime.db)")
+      .action(async (opts) => {
+        const { parseScopes } = await import("./workspaces");
+        const scopes = parseScopes(opts.scope);
+        if (!scopes) {
+          console.error("--scope must be read, control, or read,control.");
+          process.exit(1);
+        }
+        const { RuntimeStore, resolveRuntimeDbPath } = await import("../src/db/runtime-store");
+        const { DevicesRepository } = await import("../src/db/repositories/devices.repository");
+        const { WorkspacesRepository } = await import("../src/workspaces/repository");
+        const store = RuntimeStore.open(resolveRuntimeDbPath(opts.db));
+        const device = new DevicesRepository(store.getDatabase())
+          .list()
+          .find((d) => d.deviceId === opts.device);
+        let code = 0;
+        if (!device) {
+          console.error(`No such device: ${opts.device}`);
+          code = 1;
+        } else if (device.revokedAt) {
+          console.error(`Device ${opts.device} is revoked.`);
+          code = 1;
+        } else if (!device.capabilities.includes("session:control")) {
+          console.error(`Device ${opts.device} is read-only and cannot reach /api/workspaces.`);
+          code = 1;
+        } else {
+          const g = new WorkspacesRepository(store.getDatabase()).createGrant(opts.device, scopes);
+          console.log(
+            `Granted ${g.grantId}: ${device.name ?? "(unnamed)"} (${opts.device}) [${scopes.join(", ")}]. ` +
+              `Revoke with: tb-streamer workspaces revoke ${g.grantId}`,
+          );
+        }
+        store.close();
+        process.exit(code);
+      }),
+  )
+  .addCommand(
+    new Command("list")
+      .description("Show workspace grants")
+      .option("--db <path>", "runtime.db path (default: ~/.threadbase/runtime.db)")
+      .action(async (opts) => {
+        const { RuntimeStore, resolveRuntimeDbPath } = await import("../src/db/runtime-store");
+        const { WorkspacesRepository } = await import("../src/workspaces/repository");
+        const store = RuntimeStore.open(resolveRuntimeDbPath(opts.db));
+        const rows = new WorkspacesRepository(store.getDatabase()).listGrants();
+        store.close();
+        if (rows.length === 0) console.log("No workspace grants.");
+        for (const g of rows) {
+          console.log(`${g.grantId}  device ${g.deviceId}  [${g.scopes.join(", ")}]`);
+        }
+      }),
+  )
+  .addCommand(
+    new Command("revoke")
+      .argument("<grantId>")
+      .description("End a workspace grant now; workspaces keep running")
+      .option("--db <path>", "runtime.db path (default: ~/.threadbase/runtime.db)")
+      .action(async (grantId: string, opts) => {
+        const { RuntimeStore, resolveRuntimeDbPath } = await import("../src/db/runtime-store");
+        const { WorkspacesRepository } = await import("../src/workspaces/repository");
+        const store = RuntimeStore.open(resolveRuntimeDbPath(opts.db));
+        const ok = new WorkspacesRepository(store.getDatabase()).revokeGrant(grantId);
         store.close();
         console.log(ok ? `Revoked ${grantId}.` : `No active grant: ${grantId}`);
         if (!ok) process.exitCode = 1;

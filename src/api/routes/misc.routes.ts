@@ -398,11 +398,16 @@ export const createMiscRoutes = (
     | "expoPushEnabled"
     | "expoPushSender"
     | "featureFlagsConfig"
-  >,
+  > &
+    Partial<Pick<ApiDeps, "workspaceService">>,
 ) => {
   const app = new Hono<AppEnv>();
 
-  app.get("/api/info", (c) => {
+  app.get("/api/info", async (c) => {
+    const tmuxWorkspaces =
+      deps.featureFlagsConfig().values.tmuxWorkspaces === true && deps.workspaceService
+        ? await deps.workspaceService().capability()
+        : null;
     const ptyIds = deps.ptyAttachedIds();
     const handoff = readHandoffConfig();
     const terminalApp = handoff && installedTerminal(handoff.terminal);
@@ -499,6 +504,10 @@ export const createMiscRoutes = (
       // mobile shows no Connect live entry. Whether one session is eligible is
       // that endpoint's answer, not this one's.
       ...(externalControl && { externalControl: { runtime: "tmux", screen: true, input: false } }),
+      // Present whenever the tmuxWorkspaces flag is on, with `supported: false`
+      // and a reason when this host cannot offer them (not set up, a systemd
+      // service cgroup, an old tmux). Absent with the flag off.
+      ...(tmuxWorkspaces && { tmuxWorkspaces }),
     });
   });
 

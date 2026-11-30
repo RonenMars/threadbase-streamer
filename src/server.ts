@@ -26,6 +26,7 @@ import {
 import { SessionHandlers } from "./api/handlers/sessions.handlers";
 import { describeE2eeCapability, E2EE_OFF_SWITCH } from "./api/routes/misc.routes";
 import { ALREADY_HANDLED } from "./api/routes/sessions.routes";
+import { buildWorkspaceService } from "./api/routes/workspaces.routes";
 import { mountWebSocket } from "./api/routes/ws.routes";
 import {
   generateApiKey,
@@ -203,6 +204,7 @@ import { parseIsoDateOrNull } from "./utils/dates";
 import { lastTextMessage } from "./utils/lastTextMessage";
 import { createScanProgressThrottle } from "./utils/scanProgressThrottle";
 import { getVersion } from "./version";
+import type { WorkspaceService } from "./workspaces/service";
 import { WSHub } from "./ws-hub";
 
 const DEFAULT_SYSTEM_PROMPT =
@@ -563,6 +565,7 @@ export class StreamerServer {
   // null this repo and silently disable all session persistence.
   private managedSessionsRepo: ManagedSessionsRepository | null = null;
   private runtimeStore: RuntimeStore | null = null;
+  private workspaceService: WorkspaceService | null = null;
   // Identifies this streamer run. A registry row carrying a different id is a
   // session that outlived the process that started it.
   private readonly streamerInstanceId = randomUUID();
@@ -1077,6 +1080,7 @@ export class StreamerServer {
       sessionsRepo: () => this.sessionsRepo,
       cacheMetadataRepo: () => this.cacheMetadataRepo,
       runtimeStore: () => this.runtimeStore,
+      workspaceService: () => this.getWorkspaceService(),
       managedSessionsRepo: () => this.managedSessionsRepo,
       sessionVerdicts: () => this.sessionVerdicts,
       relayState: () => this.relayState(),
@@ -2192,6 +2196,19 @@ export class StreamerServer {
         //
         // Each step bails once close() has begun: a stop can land mid-chain,
         // and anything after teardown would read or write a closed registry.
+        // tmux Workspaces: join stored workspaces to the managed server as it
+        // is now. Read-only by construction (reconcileWorkspace cannot start or
+        // kill anything) and never starts a server; fire-and-forget like the
+        // session reconcile, since nothing else waits on it.
+        if (this.getFeatureFlagsConfig().values.tmuxWorkspaces === true) {
+          void this.getWorkspaceService()
+            .refresh({ force: true })
+            .catch((err) =>
+              this.log.warn("workspaces.boot_reconcile_failed", {
+                error: err instanceof Error ? err.message : String(err),
+              }),
+            );
+        }
         this.bootRecoverySettled = false;
         this.bootRecovery = this.registryBoot.reconcilePreviousSessions().then(async (v) => {
           if (this.closing) return;
@@ -3160,6 +3177,15 @@ export class StreamerServer {
   relayState(): RelayState {
     if (!this.featureFlags.relay) return "disabled";
     return this.relayConnector?.state ?? "not_configured";
+  }
+
+  private getWorkspaceService(): WorkspaceService {
+    this.workspaceService ??= buildWorkspaceService({
+      runtimeStore: () => this.runtimeStore,
+      browseRoot: () => this.browseRoot,
+      browseUnrestricted: () => this.featureFlags.unrestrictedBrowse,
+    });
+    return this.workspaceService;
   }
 
   private getFeatureFlagsConfig(): {

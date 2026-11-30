@@ -41,15 +41,25 @@ function tmuxEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 export function createTmuxExec(
   tmuxPath: string,
-  opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+  opts: {
+    timeoutMs?: number;
+    env?: NodeJS.ProcessEnv;
+    /**
+     * Only for provisioning the dedicated workspace server: drops `-N` so the
+     * command may start a server, which reads this config file and nothing
+     * else (never the user's `~/.tmux.conf`). Every other caller keeps `-N`.
+     */
+    startServer?: { configPath: string };
+  } = {},
 ): TmuxExec {
   const env = tmuxEnv(opts.env ?? process.env);
   const timeout = opts.timeoutMs ?? TMUX_TIMEOUT_MS;
+  const head = opts.startServer ? ["-f", opts.startServer.configPath] : ["-N"];
   return (socketPath, args) =>
     new Promise((resolve, reject) => {
       execFile(
         tmuxPath,
-        ["-N", "-S", socketPath, ...args],
+        [...head, "-S", socketPath, ...args],
         { env, timeout, maxBuffer: TMUX_MAX_BUFFER, encoding: "utf8" },
         (err, stdout, stderr) => {
           if (!err) return resolve(stdout);
@@ -120,4 +130,51 @@ export function hexKeyArgs(paneId: `%${number}`, text: string): string[] {
   if (!isSafeLiteral(text)) throw new Error("unsafe literal");
   const bytes = [...Buffer.from(text, "utf8")].map((b) => b.toString(16).padStart(2, "0"));
   return ["send-keys", "-H", "-t", paneId, ...bytes];
+}
+
+export function isWindowId(value: string): value is `@${number}` {
+  return /^@\d{1,9}$/.test(value);
+}
+
+export function isSessionId(value: string): value is `$${number}` {
+  return /^\$\d{1,9}$/.test(value);
+}
+
+/**
+ * tmux expands formats in some arguments, and `#(...)` in a format runs a shell
+ * command. Measured on tmux 3.4: `new-window -c '/p/x#(touch y)'` and
+ * `new-session -s 'n#(touch y)'` both ran it. `##` is a literal `#`, so this
+ * makes a start directory inert. Names never go through it: workspace code only
+ * passes opaque names (`isManagedSessionName`).
+ */
+export function escapeFormat(value: string): string {
+  return value.replace(/#/g, "##");
+}
+
+/** `tbw-` plus 12 hex: nothing in it tmux's parser or formats react to. */
+export function isManagedSessionName(value: string): boolean {
+  return /^tbw-[0-9a-f]{12}$/.test(value);
+}
+
+/**
+ * A managed pane's process as tmux argv, for after `--`.
+ *
+ * Two hazards, both measured on tmux 3.4:
+ * - tmux runs a command given as ONE argument through `sh -c`. Prefixing
+ *   `/usr/bin/env --` always gives tmux several arguments, which it execs
+ *   directly; `env` then execs the program under the same pid.
+ * - tmux's command parser splits an argument ending in `;` even in argv: a
+ *   `';'` element ended the command and the next element was parsed as a new
+ *   one, so nothing launched. Its `\;` escape also eats backslashes (`x\\;`
+ *   arrived as `x;`), so such elements are refused rather than rewritten.
+ *   `#(...)`, `#{...}`, quotes, `$HOME`, `~` and a `;` mid-argument all arrive
+ *   verbatim.
+ */
+export function directArgv(argv: readonly string[]): string[] {
+  if (argv.length === 0) throw new Error("empty argv");
+  if (!argv[0].startsWith("/")) throw new Error("executable must be an absolute path");
+  for (const a of argv) {
+    if (a.includes("\u0000") || a.endsWith(";")) throw new Error("unsafe argv element");
+  }
+  return ["/usr/bin/env", "--", ...argv];
 }

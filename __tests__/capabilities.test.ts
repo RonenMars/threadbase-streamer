@@ -99,6 +99,14 @@ describe("requiredCapability", () => {
     expect(requiredCapability("/api/sessions/start", "POST")).toBe("session:control");
   });
 
+  it("needs control for every workspace route, reads included", () => {
+    // A workspace names project paths and process state; a read-only device
+    // gets none of it, on top of the local grant the handler checks.
+    expect(requiredCapability("/api/workspaces", "GET")).toBe("session:control");
+    expect(requiredCapability("/api/workspaces", "POST")).toBe("session:control");
+    expect(requiredCapability("/api/workspaces/abc", "GET")).toBe("session:control");
+  });
+
   // The security-critical default. A route nobody classified must be
   // inaccessible, so the omission shows up as a broken feature in review rather
   // than an unguarded endpoint in production.
