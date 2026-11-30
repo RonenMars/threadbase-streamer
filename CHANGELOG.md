@@ -1,3 +1,9 @@
+## [1.157.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.156.3...v1.157.0) (2026-11-30)
+
+### Features
+
+* **sessions:** infer external codex turn state from the rollout ([#1304](https://github.com/RonenMars/threadbase-streamer/issues/1304)) ([753d8d6](https://github.com/RonenMars/threadbase-streamer/commit/753d8d6561238d2c7f9fbb847599ec9eac714f35)), closes [#962](https://github.com/RonenMars/threadbase-streamer/issues/962)
+
 ## [1.156.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.156.2...v1.156.3) (2026-11-30)
 
 ## [1.156.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.156.1...v1.156.2) (2026-11-30)
