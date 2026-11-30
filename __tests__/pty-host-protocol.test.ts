@@ -451,6 +451,23 @@ describe("RemoteSessionRunner — synchronous methods", () => {
     expect(host.sent.find((r) => r.type === "write")).toMatchObject({ input: "hello" });
   });
 
+  // The host reports the running status before it counts the prompt, so that
+  // update carries the old number. A send while running gets no later one.
+  it.each(["status-change", "ready"] as const)(
+    "keeps the prompt count when a %s event carries an older one",
+    async (event) => {
+      const { host, runner } = await connect({
+        status: () => statusOf({ session: mkSession({ promptCount: 0 }), pid: 1 }),
+        write: () => 1,
+      });
+
+      expect(runner.sendInput("sess-1", "first")).toBe(1);
+      host.emit({ type: "event", event, session: mkSession({ promptCount: 0 }) });
+
+      expect(runner.sendInput("sess-1", "second")).toBe(2);
+    },
+  );
+
   it("throws for an unknown session, exactly as an in-process runner does", async () => {
     const { runner } = await connect();
     expect(() => runner.sendInput("nope", "x")).toThrow(/Session not found/);
