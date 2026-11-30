@@ -523,6 +523,8 @@ function managedToResponse(
       statusConfidence: confidenceForSource(s.statusSource),
     }),
     ...(s.statusUpdatedAt != null && { statusUpdatedAt: s.statusUpdatedAt.toISOString() }),
+    // Only a multi-agent session carries currentTurnId (null between turns).
+    ...(s.currentTurnId !== undefined && { multiAgent: true }),
     ...(s.filePath != null && { filePath: s.filePath }),
     ...(s.failureReason != null && { failureReason: s.failureReason }),
     ...(s.resumedFromConversationId != null && {

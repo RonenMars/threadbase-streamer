@@ -10,6 +10,7 @@ import { getLogger } from "../logger";
 import type { ManagedSession } from "../types";
 import type { AgentClient } from "./agent-client";
 import type { AgentConfig } from "./agent-config";
+import type { ConversationWriter } from "./conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "./errors";
 import { mapTailToConversationTurns } from "./history-mapper";
 import { measureSignalPayload, shouldLogTrajectory } from "./payload-guard";
@@ -27,6 +28,7 @@ export interface SendAgentInputDeps {
   cache: ConversationCache;
   agentClient: AgentClient;
   agentConfig: AgentConfig;
+  conversationWriter?: Pick<ConversationWriter, "appendUserTurn"> | null;
 }
 
 export interface SendAgentInputResult {
@@ -114,7 +116,9 @@ export async function handleSendAgentInput(
     };
   }
 
-  // 8. Send signal
+  // 8. Send signal. The prompt's timestamp is taken first so that it sorts
+  // before an answer that lands while we are still here.
+  const sentAt = Date.now();
   try {
     await deps.agentClient.sendUserInput(sessionId, signal);
   } catch (err) {
@@ -124,6 +128,21 @@ export async function handleSendAgentInput(
       status: 503,
       body: agentErrorResponse(AgentErrorCode.TEMPORAL_UNAVAILABLE, message),
     };
+  }
+
+  session.promptCount += 1;
+  // The progress webhook may already have ended this turn.
+  if (session.currentTurnId === turnId) session.status = "running";
+  try {
+    await deps.conversationWriter?.appendUserTurn({
+      sessionId,
+      turnId,
+      content: body.text,
+      timestamp: sentAt,
+    });
+  } catch (err) {
+    // The worker has the prompt, so the request still succeeded.
+    log.warn("could not save the user turn", { sessionId, turnId, err });
   }
 
   return { status: 202, body: { turnId, status: "queued" } };

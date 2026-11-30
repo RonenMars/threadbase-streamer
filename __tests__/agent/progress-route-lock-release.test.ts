@@ -21,6 +21,8 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
   };
   const sessionStore = {
     getManaged: vi.fn(() => session),
+    updateManaged: vi.fn(),
+    get: vi.fn(),
   };
   const wsHub = { broadcast: vi.fn() };
   const conversationWriter = { appendAssistantTurn: vi.fn(async () => undefined) };
@@ -35,6 +37,7 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
     conversationWriter,
     agentConfig,
     session,
+    ptyAttachedIds: () => new Set<string>(),
     pendingPermission: new Map(),
     pendingPermissionKey: new Map(),
   };

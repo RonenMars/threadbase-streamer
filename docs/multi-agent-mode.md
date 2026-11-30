@@ -52,6 +52,22 @@ When `MULTI_AGENT_FLOW=true`, the PTY-oriented endpoints route to the multi-agen
 - **429 `SESSION_BUSY`** is returned when a turn is already in flight for that session; the response body carries `retryAfterMs` (default 1000). Mobile clients should retry after the hint.
 - **413 `SESSION_HISTORY_FULL`** is returned when the composed `UserInputSignal` exceeds the configured payload limit (default 1.5 MB, 75% of Temporal's 2 MB ceiling). The mobile app should branch on this code to prompt "start a new conversation."
 
+### Reading a session back
+
+A session object of a multi-agent session carries `multiAgent: true`; a PTY session has no such field.
+It has no terminal, so a client shows the conversation instead.
+A session started without `path` has an empty `projectPath` and no `failureReason`.
+
+The status is `running` from an accepted input until the turn ends, and `waiting_input` after `stage: "done"` or `terminal_failure` for that turn; both changes are broadcast as `session_update`.
+A late event for an earlier turn changes nothing.
+No push notification is sent when a multi-agent turn ends.
+
+`GET /api/conversations/:id` answers with each accepted prompt and each final answer, in the same shape and with the same `msg_limit` paging as any other conversation.
+They come from `<sessionId>.jsonl` under `THREADBASE_CONVERSATIONS_DIR` (default: `conversations/` beside the cache directory), so they survive a restart.
+A turn that ends in `terminal_failure` keeps its prompt and has no answer.
+`?delete=true` renames the file to `<sessionId>.jsonl.deleted`.
+The conversation list and the search-target endpoint do not include these conversations.
+
 Internal: `session.currentTurnId` (on `ManagedSession`) is set when an input POST acquires the lock and cleared by the webhook receiver when `stage=done` or `terminal_failure` fires for the matching turn. Two-layer race defense: the HTTP-level 429 check plus the orchestrator's signal-queue serialization (milestone B spec §7.2).
 
 Full design and decision rationale: `tb-multi-agent/docs/superpowers/specs/2026-06-04-plan-3.5-multi-agent-ws-wiring.md`.

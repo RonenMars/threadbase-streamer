@@ -1,5 +1,5 @@
 // __tests__/agent/conversation-writer.test.ts
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -92,5 +92,56 @@ describe("ConversationWriter", () => {
     await expect(
       writer.appendAssistantTurn({ sessionId: "s", turnId: "t", content: "" }),
     ).rejects.toThrow(/empty/i);
+  });
+
+  it("reads back user and assistant turns in order", async () => {
+    await writer.appendUserTurn({
+      sessionId: "r",
+      turnId: "t1",
+      content: "question",
+      timestamp: 1,
+    });
+    await writer.appendAssistantTurn({ sessionId: "r", turnId: "t1", content: "answer" });
+    const turns = await writer.readTurns("r");
+    expect(turns.map((t) => [t.role, t.turnId, t.content])).toEqual([
+      ["user", "t1", "question"],
+      ["assistant", "t1", "answer"],
+    ]);
+  });
+
+  it("puts a prompt before its answer even when the answer was written first", async () => {
+    await writer.appendAssistantTurn({ sessionId: "o", turnId: "t1", content: "answer" });
+    await writer.appendUserTurn({
+      sessionId: "o",
+      turnId: "t1",
+      content: "question",
+      timestamp: 1,
+    });
+    expect((await writer.readTurns("o")).map((t) => t.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("reads nothing for a session with no file", async () => {
+    expect(await writer.readTurns("never")).toEqual([]);
+  });
+
+  it("skips lines that are not a turn", async () => {
+    await writer.appendAssistantTurn({ sessionId: "m", turnId: "t", content: "kept" });
+    await appendFile(join(dir, "m.jsonl"), '{"type":"summary"}\nnull\n{"role":"assist');
+    expect((await writer.readTurns("m")).map((t) => t.content)).toEqual(["kept"]);
+  });
+
+  it("stops reading a deleted transcript and keeps its data", async () => {
+    await writer.appendAssistantTurn({ sessionId: "d", turnId: "t", content: "kept on disk" });
+    writer.softDelete("d");
+    expect(await writer.readTurns("d")).toEqual([]);
+    expect(await readFile(join(dir, "d.jsonl.deleted"), "utf8")).toContain("kept on disk");
+    expect(() => writer.softDelete("d")).not.toThrow();
+  });
+
+  it("does not read outside its directory", async () => {
+    const outer = createConversationWriter({ baseDir: dir });
+    await outer.appendAssistantTurn({ sessionId: "secret", turnId: "t", content: "outside" });
+    const inner = createConversationWriter({ baseDir: join(dir, "inner") });
+    expect(await inner.readTurns("../secret")).toEqual([]);
   });
 });
