@@ -202,6 +202,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       // Release the session lock when the turn completes (spec §6).
       if (event.stage === "done" && session.currentTurnId === event.turnId) {
         (session as { currentTurnId: string | null }).currentTurnId = null;
+        setStatus("waiting_input");
       }
     } else if (event.type === "gate_open") {
       const payload = event.payload as unknown as GateOpenPayload;
@@ -240,6 +241,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       // Release the session lock on failure (spec §6).
       if (session.currentTurnId === event.turnId) {
         (session as { currentTurnId: string | null }).currentTurnId = null;
+        setStatus("waiting_input");
       }
     }
 

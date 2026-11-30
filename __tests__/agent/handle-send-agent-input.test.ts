@@ -6,6 +6,8 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
     id: "sess_test",
     conversationId: "conv_test",
     currentTurnId: null,
+    status: "waiting_input",
+    promptCount: 0,
     ...sessionOverrides,
   };
   const sessionStore = {
@@ -22,7 +24,8 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
     payload: { limitBytes: 1572864, trajectoryLogBytes: 512000, trajectoryLogTurns: 20 },
     sessionBusyRetryMs: 1000,
   };
-  return { sessionStore, cache, agentClient, agentConfig, session };
+  const conversationWriter = { appendUserTurn: vi.fn(async () => undefined) };
+  return { sessionStore, cache, agentClient, agentConfig, conversationWriter, session };
 }
 
 describe("handleSendAgentInput", () => {
@@ -92,5 +95,45 @@ describe("handleSendAgentInput", () => {
     expect(result.body.code).toBe("TEMPORAL_UNAVAILABLE");
     // Lock must be released after Temporal failure so the next POST can proceed.
     expect(deps.session.currentTurnId).toBeNull();
+  });
+});
+
+describe("handleSendAgentInput — an accepted turn", () => {
+  it("saves the prompt, counts it and sets the session running", async () => {
+    const deps = makeDeps();
+    const result = await handleSendAgentInput("sess_test", { text: "hello" }, deps as any);
+    expect(deps.conversationWriter.appendUserTurn).toHaveBeenCalledWith({
+      sessionId: "sess_test",
+      turnId: result.body.turnId,
+      content: "hello",
+      timestamp: expect.any(Number),
+    });
+    expect(deps.session.promptCount).toBe(1);
+    expect(deps.session.status).toBe("running");
+  });
+
+  it("does none of that when the signal fails", async () => {
+    const deps = makeDeps();
+    deps.agentClient.sendUserInput.mockRejectedValueOnce(new Error("temporal down"));
+    await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(deps.conversationWriter.appendUserTurn).not.toHaveBeenCalled();
+    expect(deps.session.promptCount).toBe(0);
+    expect(deps.session.status).toBe("waiting_input");
+  });
+
+  it("does not set running again when the turn already ended", async () => {
+    const deps = makeDeps();
+    deps.agentClient.sendUserInput.mockImplementationOnce(async () => {
+      (deps.session as { currentTurnId: string | null }).currentTurnId = null;
+    });
+    await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(deps.session.status).toBe("waiting_input");
+  });
+
+  it("still answers 202 when the prompt cannot be saved", async () => {
+    const deps = makeDeps();
+    deps.conversationWriter.appendUserTurn.mockRejectedValueOnce(new Error("disk full"));
+    const result = await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(result.status).toBe(202);
   });
 });

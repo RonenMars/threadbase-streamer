@@ -407,3 +407,32 @@ describe("progress route: sign-off gates", () => {
     expect(deps.pendingPermission.has("sess_t")).toBe(false);
   });
 });
+
+describe("progress route — a finished turn leaves the session waiting_input", () => {
+  const ends = [
+    ["stage done", { type: "agent_output", stage: "done", payload: { content: "answer" } }],
+    ["terminal_failure", { type: "terminal_failure", payload: { reason: "boom" } }],
+  ] as const;
+
+  for (const [name, end] of ends) {
+    it(`${name} of the running turn sets and broadcasts waiting_input`, async () => {
+      const deps = makeDeps();
+      deps.session.currentTurnId = "turn_t";
+      const body = event(end as unknown as Partial<ProgressEvent>);
+      await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+      expect(deps.session.status).toBe("waiting_input");
+      expect(deps.broadcastSpy).toHaveBeenCalledWith({
+        type: "session_update",
+        session: { id: "sess_t", status: "waiting_input" },
+      });
+    });
+
+    it(`${name} of another turn leaves the status alone`, async () => {
+      const deps = makeDeps();
+      deps.session.currentTurnId = "turn_newer";
+      const body = event(end as unknown as Partial<ProgressEvent>);
+      await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+      expect(deps.session.status).toBe("running");
+    });
+  }
+});

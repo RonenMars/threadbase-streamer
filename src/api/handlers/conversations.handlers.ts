@@ -13,6 +13,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from "fs";
 import type { IncomingMessage, ServerResponse } from "http";
 import { basename, join } from "path";
 import { createInterface } from "readline";
+import type { AgentTurn } from "../../agent/conversation-writer";
 import { ConversationCache } from "../../conversation-cache";
 import { own } from "../../e2ee/protocol";
 import type { LiveSessionManager } from "../../live-session-manager";
@@ -174,6 +175,8 @@ export type ConversationHandlersDeps = {
   findLiveSessionFilePath: (uuid: string) => string | null;
   isBoundConversationLive: (boundId: string) => boolean;
   attachSubagentTail?: (filePath: string) => void;
+  /** A multi-agent session's turns; empty for every other id. */
+  readAgentTurns?: (id: string) => Promise<AgentTurn[]>;
   /** Refreshes the discovered-process list (TTL-cached, single-flight). */
   refreshDiscovery?: () => Promise<unknown>;
 };
@@ -1114,6 +1117,33 @@ export class ConversationHandlers {
   }
 
   /**
+   * A multi-agent transcript in the shape the paging path serves. `filePath` is
+   * empty so the offset index, which parses provider JSONL, is never consulted.
+   */
+  private agentConversation(id: string, turns: AgentTurn[]): Conversation {
+    const session = this.sessionStore.getManaged(id);
+    const messages = turns.map((turn) => ({
+      uuid: `${turn.turnId}-${turn.role}`,
+      role: turn.role,
+      text: turn.content,
+      timestamp: new Date(turn.timestamp).toISOString(),
+    }));
+    return {
+      id,
+      filePath: "",
+      account: "",
+      projectPath: session?.projectPath ?? "",
+      projectName: session?.projectName ?? "",
+      sessionName: session?.sessionName ?? "",
+      sessionId: id,
+      messages: messages as Conversation["messages"],
+      fullText: "",
+      messageCount: messages.length,
+      timestamp: messages[messages.length - 1].timestamp,
+    };
+  }
+
+  /**
    * The stand-in for a conversation whose own file holds no messages yet but
    * which inherits a history (a fresh fork). Carries the identity fields the
    * response meta needs; `messages` stays empty because the prefix is merged in
@@ -1187,7 +1217,14 @@ export class ConversationHandlers {
     // post-write paths are separate contracts now (ScannerManager
     // .refreshFileForRead / .refreshFileAfterWrite, #806): a read landing here
     // cannot throttle a writer out.
-    const ownFilePath = await this.locateJsonlPath(id, this.deps.resolveConversationLookupId(id));
+    // A multi-agent transcript is not a provider JSONL: nothing below can
+    // locate or parse it, so it is read first.
+    const agentTurns = (await this.deps.readAgentTurns?.(id)) ?? [];
+    const agent = agentTurns.length > 0 ? this.agentConversation(id, agentTurns) : null;
+
+    const ownFilePath = agent
+      ? null
+      : await this.locateJsonlPath(id, this.deps.resolveConversationLookupId(id));
     const inherited =
       ownFilePath && this.isCodexConversation(id, ownFilePath)
         ? await resolveInheritedHistory({
@@ -1198,7 +1235,7 @@ export class ConversationHandlers {
         : null;
 
     // A fork's history spans two files, which one scanner page cannot cover.
-    const boundedPage = inherited ? null : await this.readBoundedPage(id, url);
+    const boundedPage = inherited || agent ? null : await this.readBoundedPage(id, url);
     let conversation: Conversation | null = boundedPage
       ? {
           id,
@@ -1215,7 +1252,7 @@ export class ConversationHandlers {
           messageCount: boundedPage.total,
           fullText: "",
         }
-      : await this.findConversationByUuid(id);
+      : (agent ?? (await this.findConversationByUuid(id)));
 
     // A fork with no turns of its own has no transcript to find, but it is not
     // an empty conversation — its history is the prefix. Stand in a shell for

@@ -556,6 +556,8 @@ export interface ServerWarmingUpResponse {
 }
 
 export interface SessionResponse {
+  /** True for a multi-agent session, which has no terminal. Absent for a PTY one. */
+  multiAgent?: boolean;
   isSubagent?: boolean;
   parentConversationId?: string | null;
   id: string; // JSONL UUID

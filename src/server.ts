@@ -917,29 +917,6 @@ export class StreamerServer {
       ptyAttachedIds: () => this.ptyAttachedIds(),
     });
 
-    this.conversationHandlers = new ConversationHandlers({
-      includeSubagentSessions: () => this.featureFlags.subagentSessions,
-      scannerManager: this.scannerManager,
-      sessionStore: this.sessionStore,
-      ptyManager: this.ptyManager,
-      wsHub: this.wsHub,
-      scanProfiles: this.scanProfiles,
-      // Thunks for the same reason the managers above take them: the cache is
-      // opened during listen() and rebound by the integrity monitor's
-      // reset-and-rescan, and tests swap `log` on the server instance.
-      cache: () => this.cache,
-      log: () => this.log,
-      rejectIfWarmingUp: (res, serveCached) => this.rejectIfWarmingUp(res, serveCached),
-      warmupState: () => this.currentWarmupState(),
-      withWarmup: (state, operation) => this.withWarmup(state, operation),
-      trackCacheWrite: (task) => this.trackCacheWrite(task),
-      resolveConversationLookupId: (uuid) => this.resolveConversationLookupId(uuid),
-      findLiveSessionFilePath: (uuid) => this.findLiveSessionFilePath(uuid),
-      isBoundConversationLive: (boundId) => this.isBoundConversationLive(boundId),
-      attachSubagentTail: (filePath) => this.externalTailManager.attachSubagentTail(filePath),
-      refreshDiscovery: () => this.sessionHandlers.refreshDiscovery(),
-    });
-
     // ─── Multi-agent mode bootstrap ──────────────────────────────────
     // When MULTI_AGENT_FLOW is on, construct the Temporal client + JSONL
     // writer. We use Connection.lazy() so the constructor stays sync —
@@ -969,6 +946,30 @@ export class StreamerServer {
     }
     const agentClient = this.agentClient;
 
+    this.conversationHandlers = new ConversationHandlers({
+      includeSubagentSessions: () => this.featureFlags.subagentSessions,
+      scannerManager: this.scannerManager,
+      sessionStore: this.sessionStore,
+      ptyManager: this.ptyManager,
+      wsHub: this.wsHub,
+      scanProfiles: this.scanProfiles,
+      // Thunks for the same reason the managers above take them: the cache is
+      // opened during listen() and rebound by the integrity monitor's
+      // reset-and-rescan, and tests swap `log` on the server instance.
+      cache: () => this.cache,
+      log: () => this.log,
+      rejectIfWarmingUp: (res, serveCached) => this.rejectIfWarmingUp(res, serveCached),
+      warmupState: () => this.currentWarmupState(),
+      withWarmup: (state, operation) => this.withWarmup(state, operation),
+      trackCacheWrite: (task) => this.trackCacheWrite(task),
+      resolveConversationLookupId: (uuid) => this.resolveConversationLookupId(uuid),
+      findLiveSessionFilePath: (uuid) => this.findLiveSessionFilePath(uuid),
+      isBoundConversationLive: (boundId) => this.isBoundConversationLive(boundId),
+      attachSubagentTail: (filePath) => this.externalTailManager.attachSubagentTail(filePath),
+      refreshDiscovery: () => this.sessionHandlers.refreshDiscovery(),
+      readAgentTurns: async (id) => (await conversationWriter?.readTurns(id)) ?? [],
+    });
+
     this.sessionHandlers = new SessionHandlers({
       includeSubagentSessions: () => this.featureFlags.subagentSessions,
       // Collaborators the constructor already built. The Maps and Sets are
@@ -996,6 +997,7 @@ export class StreamerServer {
       sessionSubscribers: this.sessionSubscribers,
       agentConfig: this.agentConfig,
       agentClient: this.agentClient,
+      conversationWriter,
       defaultSystemPrompt: this.defaultSystemPrompt,
       codexSystemPromptEnabled: this.codexSystemPromptEnabled,
       cacheDir: this.cacheDir,

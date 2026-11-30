@@ -8,6 +8,7 @@ import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
+import type { ConversationWriter } from "../../agent/conversation-writer";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
@@ -368,6 +369,7 @@ export type SessionHandlersDeps = {
   sessionSubscribers: Map<string, Set<WebSocket>>;
   agentConfig: AgentConfig;
   agentClient: AgentClient | null;
+  conversationWriter: ConversationWriter | null;
   defaultSystemPrompt: string;
   codexSystemPromptEnabled: boolean;
   cacheDir: string;
@@ -732,7 +734,7 @@ export class SessionHandlers {
       const reconciled = this.deps.withReconciledLifecycle([base])[0];
       const session: SessionResponse = {
         ...base,
-        ...(existsSync(base.projectPath)
+        ...(!base.projectPath || existsSync(base.projectPath)
           ? {}
           : { failureReason: `Project directory not found: ${base.projectPath}` }),
         lifecycle: reconciled.lifecycle,
@@ -1273,8 +1275,13 @@ export class SessionHandlers {
         // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
         agentClient: this.agentClient!,
         agentConfig: this.agentConfig,
+        conversationWriter: this.deps.conversationWriter,
       });
       json(res, result.status, result.body);
+      const session = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
+      if (result.status === 202 && session) {
+        this.wsHub.broadcast({ type: "session_update", session });
+      }
       return;
     }
     const body = await readBody(req);
@@ -2953,6 +2960,8 @@ export class SessionHandlers {
    * call after `putOnHold` has already dropped the live session.
    */
   softDeleteConversation(sessionId: string): void {
+    // A multi-agent transcript has no cache row to mark.
+    this.deps.conversationWriter?.softDelete(sessionId);
     const cache = this.cache;
     if (!cache) return;
     const stored = this.sessionStore.getManaged(sessionId);
