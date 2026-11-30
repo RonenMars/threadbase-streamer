@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { contextRegistry } from "../../e2ee/context";
 import { getLogger } from "../../logger";
 import { ExternalControlGrantsRepository } from "../../services/external-control/repository";
+import { WorkspacesRepository } from "../../workspaces/repository";
 import type { AppEnv } from "../app";
 import type { ApiDeps } from "../types/api-deps";
 
@@ -25,16 +26,23 @@ export const createDeviceRoutes = (
 ) => {
   const app = new Hono<AppEnv>();
 
-  // A revoked device must not keep a Connect live grant waiting for a re-pair.
+  // A revoked device must not keep a Connect live or workspace grant waiting
+  // for a re-pair. Each revoke is tried on its own so one failure cannot skip the other.
   const revokeExternalGrants = (deviceId: string): void => {
     const db = deps.runtimeStore?.()?.getDatabase();
     if (!db) return;
-    try {
-      new ExternalControlGrantsRepository(db).revokeForDevice(deviceId);
-    } catch (err) {
-      log.warn("[external-control] grant revoke on device revoke failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
+    const revokers: Array<[string, () => void]> = [
+      ["external-control", () => new ExternalControlGrantsRepository(db).revokeForDevice(deviceId)],
+      ["workspaces", () => new WorkspacesRepository(db).revokeGrantsForDevice(deviceId)],
+    ];
+    for (const [area, revoke] of revokers) {
+      try {
+        revoke();
+      } catch (err) {
+        log.warn(`[${area}] grant revoke on device revoke failed`, {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   };
 

@@ -30,6 +30,7 @@ import type { Principal } from "../../services/security/capabilities";
 import type { ReconcileVerdict } from "../../services/sessions/reconcileSessions";
 import type { SessionStore } from "../../session-store";
 import type { ServerConfig } from "../../types";
+import type { WorkspaceService } from "../../workspaces/service";
 import type { WSHub } from "../../ws-hub";
 
 export type ApiDeps = {
@@ -98,6 +99,8 @@ export type ApiDeps = {
   cacheMetadataRepo: () => CacheMetadataRepository | null;
   /** Authoritative session registry (~/.threadbase/runtime.db). Null when it failed to open. */
   runtimeStore: () => RuntimeStore | null;
+  /** tmux Workspaces service, shared with the boot reconcile. Optional: tests build their own. */
+  workspaceService?: () => WorkspaceService;
   /** Rows of that registry. Null when it failed to open. */
   managedSessionsRepo: () => ManagedSessionsRepository | null;
   /** This boot's reconcile verdicts, by session id. Empty before it has run. */

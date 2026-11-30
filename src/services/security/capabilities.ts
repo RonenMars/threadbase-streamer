@@ -116,6 +116,10 @@ const ROUTE_CAPABILITIES: ReadonlyArray<[prefix: string, capability: Capability]
   // Browse-screen pins; writes need no more than browsing, like mkdir.
   ["/api/pinned-dirs", "fs:browse"],
   ["/api/upload", "fs:upload"],
+  // tmux Workspaces. Every method, a GET included: a workspace names project
+  // paths and process state, and creating one starts processes. The handler
+  // additionally requires a device principal holding a local workspace grant.
+  ["/api/workspaces", "session:control"],
   ["/api/push", "notifications"],
   // Writes are split off to session:control in requiredCapability().
   ["/api/saved-items", "history:read"],

@@ -19,6 +19,7 @@ Architecture documents for **@threadbase-sh/streamer** — problem framing, alte
 | 2026-07-24 | [device-identity-and-capabilities](2026-07-24-device-identity-and-capabilities.md) | Per-device identity and scoped capabilities, replacing one shared API key that gave every paired device full authority with no revocation or attribution. |
 | 2026-07-27 | [sessions-ownership-path-filter](2026-07-27-sessions-ownership-path-filter.md) | Filter `GET /api/sessions` by `ownership` (streamer-managed) and `projectPath`. |
 | 2026-11-28 | [external-agent-control](2026-11-28-external-agent-control.md) | Connect live: bind a discovered external agent to its exact tmux pane and let a locally granted device read its screen, without adopting or restarting it. Phase 0 tmux findings included. |
+| 2026-11-30 | [tmux-workspaces](2026-11-30-tmux-workspaces.md) | tmux Workspaces phase 0 findings and phase 1: persistent project workspaces on a dedicated tmux server, with create/list/get and a read-only reconciler. Stacked on Connect live's tmux client. |
 
 ## Conventions
 

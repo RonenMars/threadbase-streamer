@@ -179,6 +179,14 @@ export const FEATURE_FLAGS = {
     default: false,
     env: "THREADBASE_FEATURE_EXTERNAL_CONTROL",
   },
+  tmuxWorkspaces: {
+    description:
+      "tmux Workspaces: create, list and inspect persistent project workspaces on a dedicated " +
+      "tmux server. Also needs `tb-streamer workspaces setup` and a per-device grant made on this " +
+      "machine. Turning it off stops remote access only; running workspaces are not touched.",
+    default: false,
+    env: "THREADBASE_FEATURE_TMUX_WORKSPACES",
+  },
 } as const satisfies Record<string, FeatureFlagSpec>;
 
 /**
