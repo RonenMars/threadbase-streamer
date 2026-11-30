@@ -1,3 +1,9 @@
+## [1.156.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.156.1...v1.156.2) (2026-11-30)
+
+### Bug Fixes
+
+* **agent:** report finished multi-agent turns and serve their conversation ([#1359](https://github.com/RonenMars/threadbase-streamer/issues/1359)) ([3d87b01](https://github.com/RonenMars/threadbase-streamer/commit/3d87b0148396cc638e3d93869fe5a52cc73996a5)), closes [#1337](https://github.com/RonenMars/threadbase-streamer/issues/1337)
+
 ## [1.156.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.156.0...v1.156.1) (2026-11-29)
 
 ## [1.156.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.155.1...v1.156.0) (2026-11-29)
