@@ -1,3 +1,9 @@
+## [1.158.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.157.0...v1.158.0) (2026-12-01)
+
+### Features
+
+* **pty:** report a prompt that stayed unsubmitted after the resend ([#1307](https://github.com/RonenMars/threadbase-streamer/issues/1307)) ([e5c444b](https://github.com/RonenMars/threadbase-streamer/commit/e5c444b4f81ebcaa1aaa6907faa707f5387869c6)), closes [#1303](https://github.com/RonenMars/threadbase-streamer/issues/1303)
+
 ## [1.157.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.156.3...v1.157.0) (2026-11-30)
 
 ### Features
