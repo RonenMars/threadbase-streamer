@@ -335,14 +335,14 @@ export class RemoteSessionRunner implements SessionRunner {
           this.output.delete(session.id);
           this.inputHistory.delete(session.id);
         } else {
-          this.sessions.set(session.id, session);
+          this.mirrorSession(session);
         }
         this.options.onStatusChange?.(session);
         break;
       }
       case "ready": {
         const session = reviveSession(event.session);
-        this.sessions.set(session.id, session);
+        this.mirrorSession(session);
         this.options.onReady?.(session);
         break;
       }
@@ -368,6 +368,9 @@ export class RemoteSessionRunner implements SessionRunner {
         this.options.onUserMessage?.(event.sessionId, event.text, event.ts);
         break;
       }
+      case "session-event":
+        this.options.onSessionEvent?.(event.sessionId, event.sessionEvent);
+        break;
       case "exit": {
         // Drop it from the mirror, matching what the in-process runners do on
         // exit — `handleExit` deletes from their map, which is what makes a
@@ -393,6 +396,16 @@ export class RemoteSessionRunner implements SessionRunner {
     return this.adopt(await this.request({ type: "spawn", provider, sessionId: null, options }));
   }
 
+  // A session's promptCount only grows. The host reports `running` before it
+  // counts the prompt, so that event is behind the mirror, and a send while
+  // running gets no later event to correct it. Keeping the higher number keeps
+  // the /input reply equal to the host's, which input_not_submitted names.
+  private mirrorSession(session: ManagedSession): void {
+    const known = this.sessions.get(session.id)?.promptCount ?? 0;
+    session.promptCount = Math.max(session.promptCount, known);
+    this.sessions.set(session.id, session);
+  }
+
   /**
    * Take a spawn answer into the mirror.
    *
@@ -414,9 +427,7 @@ export class RemoteSessionRunner implements SessionRunner {
    *
    * The interface is synchronous, so there is no way to return the host's
    * authoritative count. The increment matches what an in-process runner does
-   * for the same call, and the next `status-change` event overwrites it — so a
-   * mirror that guessed wrong is corrected within one round trip rather than
-   * drifting.
+   * for the same call. See mirrorSession() for how later events merge with it.
    */
   sendInput(sessionId: string, input: string): number {
     const session = this.requireSession(sessionId);

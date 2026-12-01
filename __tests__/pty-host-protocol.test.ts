@@ -323,6 +323,7 @@ describe("RemoteSessionRunner — events", () => {
       onLiveQuestion: (id, qs) => calls.push(`question:${id}:${qs.length}`),
       onLiveQuestionGone: (id) => calls.push(`question-gone:${id}`),
       onUserMessage: (id, text) => calls.push(`message:${id}:${text}`),
+      onSessionEvent: (id, e) => calls.push(`session-event:${id}:${e.type}`),
     };
     const { host } = await connect({}, options);
 
@@ -333,6 +334,12 @@ describe("RemoteSessionRunner — events", () => {
     host.emit({ type: "event", event: "live-question", sessionId: "s", questions: [] as never[] });
     host.emit({ type: "event", event: "live-question-gone", sessionId: "s" });
     host.emit({ type: "event", event: "user-message", sessionId: "s", text: "go", ts: 1 });
+    host.emit({
+      type: "event",
+      event: "session-event",
+      sessionId: "s",
+      sessionEvent: { type: "input_not_submitted", promptCount: 2 },
+    });
 
     // The detectors run in the host, so a missing event here is a feature that
     // silently stops working once the flag is on — not a cosmetic gap.
@@ -344,6 +351,7 @@ describe("RemoteSessionRunner — events", () => {
       "question:s:0",
       "question-gone:s",
       "message:s:go",
+      "session-event:s:input_not_submitted",
     ]);
   });
 
@@ -442,6 +450,23 @@ describe("RemoteSessionRunner — synchronous methods", () => {
     expect(runner.sendInput("sess-1", "hello")).toBe(3);
     expect(host.sent.find((r) => r.type === "write")).toMatchObject({ input: "hello" });
   });
+
+  // The host reports the running status before it counts the prompt, so that
+  // update carries the old number. A send while running gets no later one.
+  it.each(["status-change", "ready"] as const)(
+    "keeps the prompt count when a %s event carries an older one",
+    async (event) => {
+      const { host, runner } = await connect({
+        status: () => statusOf({ session: mkSession({ promptCount: 0 }), pid: 1 }),
+        write: () => 1,
+      });
+
+      expect(runner.sendInput("sess-1", "first")).toBe(1);
+      host.emit({ type: "event", event, session: mkSession({ promptCount: 0 }) });
+
+      expect(runner.sendInput("sess-1", "second")).toBe(2);
+    },
+  );
 
   it("throws for an unknown session, exactly as an in-process runner does", async () => {
     const { runner } = await connect();
