@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Publishes Formula/tb-streamer.rb to the homebrew-threadbase tap repo.
 # Required env:
-#   HOMEBREW_TAP_TOKEN  fine-grained PAT with contents:write on RonenMars/homebrew-threadbase
+#   HOMEBREW_TAP_DEPLOY_KEY  private half of a write-enabled deploy key on RonenMars/homebrew-threadbase
 #   VERSION             release version (e.g. "1.2.0")
 #   FORMULA_PATH        absolute path to the rendered tb-streamer.rb
 # Run from CI after build-formula.mjs has produced FORMULA_PATH.
 
 set -euo pipefail
 
-: "${HOMEBREW_TAP_TOKEN:?HOMEBREW_TAP_TOKEN required}"
+: "${HOMEBREW_TAP_DEPLOY_KEY:?HOMEBREW_TAP_DEPLOY_KEY required}"
 : "${VERSION:?VERSION required}"
 : "${FORMULA_PATH:?FORMULA_PATH required}"
 
@@ -20,18 +20,15 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# Feed the token to git via GIT_ASKPASS instead of embedding it in the remote
-# URL — a tokenless URL can't leak the secret into command echoes or git's
-# error output (which can include the full URL on a failed clone/push). The
-# askpass script prints the token (read from the env) only when git prompts
-# for credentials over HTTPS basic auth, where GitHub accepts a PAT as the
-# password.
-REPO_URL="https://github.com/RonenMars/homebrew-threadbase.git"
-ASKPASS="$WORK/askpass.sh"
-printf '#!/usr/bin/env bash\nprintf "%%s" "$HOMEBREW_TAP_TOKEN"\n' > "$ASKPASS"
-chmod +x "$ASKPASS"
-export GIT_ASKPASS="$ASKPASS"
-export GIT_TERMINAL_PROMPT=0
+# Authenticate over SSH with a repo-scoped deploy key: it never expires (a PAT
+# did, and failed a release), and it can touch only this one repo. The key is
+# written to a file inside $WORK, which the EXIT trap removes. GitHub's host key
+# is trusted on first use, since the runner starts with an empty known_hosts.
+REPO_URL="git@github.com:RonenMars/homebrew-threadbase.git"
+KEY="$WORK/deploy_key"
+printf '%s\n' "$HOMEBREW_TAP_DEPLOY_KEY" > "$KEY"
+chmod 600 "$KEY"
+export GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$WORK/known_hosts"
 
 git clone --depth 1 "$REPO_URL" "$WORK/tap"
 mkdir -p "$WORK/tap/Formula"
