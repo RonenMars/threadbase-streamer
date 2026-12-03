@@ -100,7 +100,12 @@ export type HostRequest =
    * without it, and addressed by `pid`, it is `killPid`. One verb because the
    * host's answer is the same either way: that process is no longer running.
    */
-  | { id: number; type: "kill"; sessionId: string; hold: true }
+  /**
+   * `cause` is who asked ("stop-api", "grace-hold", ...), for the host's log only.
+   * Optional and additive, so it does not bump PTY_HOST_PROTOCOL_VERSION: a bump
+   * replaces the running host and kills every live session.
+   */
+  | { id: number; type: "kill"; sessionId: string; hold: true; cause?: string }
   | { id: number; type: "kill"; pid: number; hold?: false }
   | ({ id: number; type: "heartbeat" } & HostHeartbeatState)
   /** Stop this host after acknowledging the request. Sent on version skew, and to an idle host left by another build. */

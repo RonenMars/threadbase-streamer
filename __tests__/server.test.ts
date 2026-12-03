@@ -1687,6 +1687,8 @@ describe("StreamerServer", () => {
         });
       });
 
+      const info = vi.spyOn((server as any).log, "info");
+
       const res = await fetch(`${baseUrl}/api/sessions/${sessionId}/stop`, {
         method: "POST",
         headers: { Authorization: `Bearer ${API_KEY}` },
@@ -1694,6 +1696,17 @@ describe("StreamerServer", () => {
 
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toContain("ndjson");
+      // The stop is on record with the state it landed on, not only as an http line.
+      expect(info).toHaveBeenCalledWith(
+        expect.stringContaining(sessionId),
+        expect.objectContaining({
+          event: "session.stop_request",
+          sessionId,
+          signal: "SIGINT",
+          status: "running",
+        }),
+      );
+      info.mockRestore();
 
       const text = await res.text();
       const lines = text
@@ -1702,7 +1715,7 @@ describe("StreamerServer", () => {
         .map((l) => JSON.parse(l));
       expect(lines[0]).toEqual({ event: "stopping", sessionId });
       expect(lines[1]).toEqual({ event: "stopped", sessionId });
-      expect(holdSpy).toHaveBeenCalledWith(sessionId, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(sessionId, "SIGINT", "stop-api");
 
       holdSpy.mockRestore();
       getSessionSpy.mockRestore();
@@ -1849,7 +1862,7 @@ describe("StreamerServer", () => {
           .map((l) => JSON.parse(l));
         expect(lines[0]).toEqual({ event: "stopping", sessionId: session.id });
         expect(lines[1]).toEqual({ event: "stopped", sessionId: session.id });
-        expect(holdSpy).toHaveBeenCalledWith(session.id, "SIGINT");
+        expect(holdSpy).toHaveBeenCalledWith(session.id, "SIGINT", "stop-api");
 
         await expectForgotten(session.id);
       });
@@ -1861,7 +1874,7 @@ describe("StreamerServer", () => {
 
         const res = await postStop(session.id);
         expect(res.status).toBe(200);
-        expect(holdSpy).toHaveBeenCalledWith(session.id, "SIGINT");
+        expect(holdSpy).toHaveBeenCalledWith(session.id, "SIGINT", "stop-api");
 
         await expectForgotten(session.id);
       });
@@ -1984,7 +1997,7 @@ describe("StreamerServer", () => {
         .map((l) => JSON.parse(l));
       expect(lines[0]).toEqual({ event: "stopping", sessionId });
       expect(lines[1]).toEqual({ event: "stopped", sessionId });
-      expect(holdSpy).toHaveBeenCalledWith(sessionId, "SIGKILL");
+      expect(holdSpy).toHaveBeenCalledWith(sessionId, "SIGKILL", "kill-api");
 
       holdSpy.mockRestore();
       getSessionSpy.mockRestore();
@@ -2060,7 +2073,7 @@ describe("StreamerServer", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body).toEqual({ status: "killed", sessionId: SID });
-      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "hold-when-idle");
     });
 
     it("arms the latch when still running, and fires on the next idle transition", async () => {
@@ -2075,7 +2088,7 @@ describe("StreamerServer", () => {
       expect((server as any).holdWhenIdle.has(SID)).toBe(true);
 
       (server as any).maybeFireHoldWhenIdle({ id: SID, status: "waiting_input" });
-      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "hold-when-idle");
     });
 
     it("ignoreWatchers bypasses the upfront watcher block", async () => {
@@ -2090,7 +2103,7 @@ describe("StreamerServer", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body).toEqual({ status: "killed", sessionId: SID });
-      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "hold-when-idle");
     });
 
     it("ignoreWatchers also skips the fire-time and later-subscribe checks", async () => {
@@ -2111,7 +2124,7 @@ describe("StreamerServer", () => {
       expect((server as any).holdWhenIdle.has(SID)).toBe(true);
 
       (server as any).maybeFireHoldWhenIdle({ id: SID, status: "waiting_input" });
-      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "hold-when-idle");
     });
   });
 
@@ -2310,7 +2323,7 @@ describe("StreamerServer", () => {
       // GRACE_MAX_DEFERS defers, then one more fire that exceeds the cap and holds.
       vi.advanceTimersByTime(10 * (GRACE_MAX_DEFERS + 1));
 
-      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "grace-hold");
       // count is cleared once it holds
       expect((server as any).ptyGraceDeferCounts.has(SID)).toBe(false);
     });
@@ -2324,7 +2337,7 @@ describe("StreamerServer", () => {
       (server as any).startGraceTimer(SID, 10);
       vi.advanceTimersByTime(10);
 
-      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "grace-hold");
     });
   });
 
@@ -2479,7 +2492,7 @@ describe("StreamerServer", () => {
 
       const reaped = (server as any).reapIdleSessions(IDLE_REAP_AFTER_MS + 1);
 
-      expect(holdSpy).toHaveBeenCalledWith("reap-sess", "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith("reap-sess", "SIGINT", "idle-reap");
       expect(reaped).toEqual(["reap-sess"]);
     });
 
@@ -2658,7 +2671,7 @@ describe("StreamerServer", () => {
         await new Promise<void>((r) => ws.on("open", () => r()));
         ws.send(JSON.stringify({ type: "hold_session", sessionId: SID }));
         await waitFor(() => holdSpy.mock.calls.length > 0);
-        expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+        expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "grace-hold");
         ws.close();
       } finally {
         vi.restoreAllMocks();
@@ -2807,7 +2820,7 @@ describe("StreamerServer", () => {
       ws.send(JSON.stringify({ type: "hold_session", sessionId: SID, when: "waiting_input" }));
       await waitFor(() => holdSpy.mock.calls.length > 0);
 
-      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "hold-when-idle");
       expect((server as any).ptyGraceTimers.has(SID)).toBe(false);
       expect((server as any).holdWhenIdle.has(SID)).toBe(false);
       expect((server as any).sessionStore.getManaged(SID)).toBeNull();
@@ -2843,7 +2856,7 @@ describe("StreamerServer", () => {
 
       (server as any).maybeFireHoldWhenIdle({ id: SID, status: "waiting_input" });
 
-      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(holdSpy).toHaveBeenCalledWith(SID, "SIGINT", "hold-when-idle");
       expect((server as any).holdWhenIdle.has(SID)).toBe(false);
       ws.close();
     });

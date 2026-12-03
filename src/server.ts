@@ -1458,7 +1458,7 @@ export class StreamerServer {
         { sessionId: session.id, event: "pty.idle_reap", idleMs: now - lastActive },
         "pino",
       );
-      this.ptyManager.putOnHold(session.id);
+      this.ptyManager.putOnHold(session.id, "SIGINT", "idle-reap");
       this.lastAgentChunkAt.delete(session.id);
       this.terminalSeq.delete(session.id);
       this.idempotency.clear(session.id);
@@ -1536,7 +1536,7 @@ export class StreamerServer {
           { sessionId, event: "pty.grace_kill" },
           "pino",
         );
-        this.ptyManager.putOnHold(sessionId);
+        this.ptyManager.putOnHold(sessionId, "SIGINT", "grace-hold");
         const held = this.sessionStore.get(sessionId, this.ptyAttachedIds());
         if (held) this.wsHub.broadcast({ type: "session_update", session: held });
       } else {
@@ -1575,7 +1575,7 @@ export class StreamerServer {
       this.sessionStore.getManaged(sessionId)?.status;
     if (status === "waiting_input" || status === "idle") {
       this.holdWhenIdle.delete(sessionId);
-      this.ptyManager.putOnHold(sessionId);
+      this.ptyManager.putOnHold(sessionId, "SIGINT", "hold-when-idle");
       this.forgetIfEmptyUnused(sessionId);
       if (deleteAfter) this.softDeleteConversation(sessionId);
       return "held";
@@ -1611,7 +1611,7 @@ export class StreamerServer {
       { sessionId: session.id, event: "pty.hold_when_idle_fire" },
       "pino",
     );
-    this.ptyManager.putOnHold(session.id);
+    this.ptyManager.putOnHold(session.id, "SIGINT", "hold-when-idle");
     this.forgetIfEmptyUnused(session.id);
     if (armed.deleteAfter) this.softDeleteConversation(session.id);
   }

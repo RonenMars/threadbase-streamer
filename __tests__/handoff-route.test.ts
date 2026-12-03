@@ -167,7 +167,7 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
         attachCommand: "tmux attach -t threadbase",
       });
       expect(hold).toHaveBeenCalledTimes(1);
-      expect(hold).toHaveBeenCalledWith(SID, "SIGINT");
+      expect(hold).toHaveBeenCalledWith(SID, "SIGINT", "handoff");
       const [path, opts] = vi.mocked(openTmuxWindow).mock.calls[0];
       expect(path).toBe(TMUX);
       expect(opts.cwd).toBe("/work/my-app");
