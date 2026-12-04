@@ -1087,6 +1087,16 @@ describe("CodexPtyRunner — blocking prompt helpers", () => {
     ]);
   });
 
+  it("detects the usage-limit error Codex prints with a curly apostrophe", () => {
+    // Real screen text: Codex prints U+2019, not a straight quote.
+    const blocking = detectCodexBlockingPrompt([
+      "■ You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit",
+      "https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 5th, 2026 12:44 AM.",
+    ]);
+    expect(blocking?.prompt).toContain("hit your usage limit");
+    expect(blocking?.detail).toContain("try again at");
+  });
+
   it("detects usage-limit errors and reset detail", () => {
     const blocking = detectCodexBlockingPrompt([
       "> hi",
