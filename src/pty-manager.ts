@@ -11,7 +11,7 @@ import {
 } from "./claude-flags";
 import { type ClaudeHookPayload, tailHookFile } from "./claude-turn-hooks";
 import { getLogger, type Logger } from "./logger";
-import { clearClaudeExeCache, resolveClaudeExe } from "./platform";
+import { clearClaudeExeCache, killPty, resolveClaudeExe } from "./platform";
 import { CLAUDE_CODE_PROVIDER } from "./providers";
 import {
   createScreen,
@@ -493,10 +493,13 @@ export class PTYManager implements SessionRunner {
     this.armReadyFallback(sessionId);
 
     proc.onData((data: string) => {
+      // A held process can still emit after a new one has taken its session id.
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.handleOutput(sessionId, data);
     });
 
     proc.onExit(({ exitCode }: { exitCode: number }) => {
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.pendingReady.delete(sessionId);
       this.handleExit(sessionId, exitCode);
     });
@@ -586,10 +589,13 @@ export class PTYManager implements SessionRunner {
     this.armReadyFallback(sessionId);
 
     proc.onData((data: string) => {
+      // A held process can still emit after a new one has taken its session id.
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.handleOutput(sessionId, data);
     });
 
     proc.onExit(({ exitCode }: { exitCode: number }) => {
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.pendingReady.delete(sessionId);
       this.handleExit(sessionId, exitCode);
     });
@@ -940,7 +946,7 @@ export class PTYManager implements SessionRunner {
     this.clearReadyFallback(sessionId);
     this.stopTurnHooks(sessionId);
     try {
-      session.process.kill(signal);
+      killPty(session.process, signal);
     } catch {
       // already dead
     }

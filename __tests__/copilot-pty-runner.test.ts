@@ -16,7 +16,8 @@ vi.mock("node-pty", () => ({
     };
   }),
 }));
-vi.mock("../src/platform", () => ({
+vi.mock("../src/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/platform")>()),
   resolveCopilotExe: () => "/bin/copilot",
   clearCopilotExeCache: vi.fn(),
 }));
@@ -106,7 +107,7 @@ describe("Copilot PTY", () => {
     const s = await runner.startFresh({ projectPath: "/tmp/project" });
     const first = proc();
     runner.putOnHold(s.id);
-    expect(first.kill).toHaveBeenCalledWith("SIGINT");
+    expect(first.kill).toHaveBeenCalledWith(process.platform === "win32" ? undefined : "SIGINT");
     expect(runner.hasSession(s.id)).toBe(false);
     await runner.start(s.id, { projectPath: "/tmp/project" });
     expect(spawn).toHaveBeenCalledTimes(2);

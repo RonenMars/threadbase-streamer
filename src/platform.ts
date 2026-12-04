@@ -422,3 +422,10 @@ export function execHidden(
     ...opts,
   }) as string;
 }
+
+// ─── killPty ───────────────────────────────────────────────────────────────────
+// node-pty on Windows throws "Signals not supported on windows." for any signal,
+// leaving the process running. Without one it closes the ConPTY and kills it.
+export function killPty(proc: { kill(signal?: string): void }, signal: NodeJS.Signals): void {
+  proc.kill(process.platform === "win32" ? undefined : signal);
+}
