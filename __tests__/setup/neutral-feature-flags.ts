@@ -28,6 +28,10 @@ import { FEATURE_FLAG_LIST } from "../../src/feature-flags";
  */
 function clearFeatureFlagEnv(): void {
   for (const flag of FEATURE_FLAG_LIST) delete process.env[flag.env];
+  // ptyHost defaults ON in production, but ~98 files boot a StreamerServer and none of them
+  // wants a detached host child. Env outranks the CLI rung, so a test that needs the host sets
+  // THREADBASE_FEATURE_PTY_HOST="1" in its body (pty-host-survival does, per startStreamer).
+  process.env.THREADBASE_FEATURE_PTY_HOST = "0";
 }
 
 clearFeatureFlagEnv();

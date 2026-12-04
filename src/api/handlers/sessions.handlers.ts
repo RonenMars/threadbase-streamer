@@ -1167,10 +1167,13 @@ export class SessionHandlers {
         likelyOwner: busy.likelyOwner,
       };
     }
-    if (busy.busy) {
+    if (busy.detectedBy.some((signal) => signal !== "jsonl_mtime")) {
       // Forced past a detected collision — mark the session so JSONL-derived
       // question cards from the shared file are suppressed (they may be authored
       // by the other owner). Cleared when the PTY settles to idle.
+      // A fresh mtime alone names no owner: after a restart it is our own last
+      // write (selfPtyEndedAt does not survive one), and marking it suppressed
+      // every transcript card until the PTY exited.
       this.contendedSessions.add(sessionId);
     }
 
@@ -2683,7 +2686,7 @@ export class SessionHandlers {
     const cwd = session.projectPath;
     const window = `${basename(cwd)}-${sessionId.slice(0, 6)}`;
 
-    this.ptyManager.putOnHold(sessionId, "SIGINT");
+    this.ptyManager.putOnHold(sessionId, "SIGINT", "handoff");
     this.discoveryCache = null;
 
     if (!(await waitForProcessExit(pid, HANDOFF_TIMING.graceMs))) {
@@ -2806,6 +2809,16 @@ export class SessionHandlers {
       return;
     }
 
+    // The pty-host's own log only knows a stop was asked for; this is where the
+    // state the stop landed on (a running turn, an empty session) is on record.
+    this.log.info(`[stop] ${sessionId} (${session.status})`, {
+      event: "session.stop_request",
+      sessionId,
+      signal,
+      status: session.status,
+      promptCount: session.promptCount,
+    });
+
     // Capture before putOnHold: the runner deletes the live session on hold,
     // and onStatusChange then writes selfPtyEndedAt / a registry idle row that
     // forgetSession has to clear afterwards.
@@ -2841,7 +2854,7 @@ export class SessionHandlers {
       setTimeout(() => resolve("timeout"), STOP_TIMEOUT_MS),
     );
 
-    this.ptyManager.putOnHold(sessionId, signal);
+    this.ptyManager.putOnHold(sessionId, signal, signal === "SIGKILL" ? "kill-api" : "stop-api");
     this.discoveryCache = null;
 
     const outcome = await Promise.race([idlePromise, timeoutPromise]);

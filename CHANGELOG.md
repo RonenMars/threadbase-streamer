@@ -1,3 +1,29 @@
+## [1.160.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.1...v1.160.2) (2026-12-04)
+
+### Bug Fixes
+
+* **questions:** surface a long question card and stop a lone mtime marking a session contended ([#1376](https://github.com/RonenMars/threadbase-streamer/issues/1376)) ([3cb2144](https://github.com/RonenMars/threadbase-streamer/commit/3cb21445bb52f7b547873327a7ed07d54edb01ff))
+
+## [1.160.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.0...v1.160.1) (2026-12-04)
+
+### Bug Fixes
+
+* **search:** keep message-body search text across restarts ([#1312](https://github.com/RonenMars/threadbase-streamer/issues/1312)) ([e3a623e](https://github.com/RonenMars/threadbase-streamer/commit/e3a623e55dc2e745a5499801dbec20c7e3e2aaeb)), closes [#1311](https://github.com/RonenMars/threadbase-streamer/issues/1311) [#1311](https://github.com/RonenMars/threadbase-streamer/issues/1311)
+
+## [1.160.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.159.0...v1.160.0) (2026-12-04)
+
+### Features
+
+* **pty-host:** record who asked for a stop and when a session was spawned ([#1373](https://github.com/RonenMars/threadbase-streamer/issues/1373)) ([da1c0b9](https://github.com/RonenMars/threadbase-streamer/commit/da1c0b96fda55b2aab971eedb9d828035824001f))
+
+## [1.159.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.158.1...v1.159.0) (2026-12-04)
+
+### Features
+
+* **pty:** disable idle reapers by default and enable ptyHost by default ([#1375](https://github.com/RonenMars/threadbase-streamer/issues/1375)) ([67439e4](https://github.com/RonenMars/threadbase-streamer/commit/67439e4e36b6e4cb42077720dddc2e92ef2febd6))
+
+## [1.158.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.158.0...v1.158.1) (2026-12-03)
+
 ## [1.158.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.157.0...v1.158.0) (2026-12-01)
 
 ### Features

@@ -46,7 +46,11 @@ import {
 /** How often to sweep for idle sessions. Mirrors the streamer's own cadence. */
 export const HOST_IDLE_SWEEP_MS = 5 * 60 * 1000;
 
-/** Agent silence after which a settled session is released. */
+/**
+ * Agent silence after which a settled session is released, once reaping is enabled.
+ * Reaping is off unless THREADBASE_IDLE_REAP_AFTER_MS is a positive number (the pty-host
+ * command maps an unset or 0 value to Infinity); this is the SessionHost fallback only.
+ */
 export const HOST_IDLE_AFTER_MS = 6 * 60 * 60 * 1000;
 
 export const HOST_HEARTBEAT_TIMEOUT_MS = 30_000;
@@ -79,6 +83,8 @@ export class SessionHost {
   private onOrphaned: (() => void) | undefined;
   private orphaned = false;
   private promptSnapshots = new Map<string, HostPromptSnapshot>();
+  /** Who asked for each session's stop, read once by its `session_exit` line. */
+  private killCauses = new Map<string, string>();
 
   constructor(options: SessionHostOptions = {}) {
     this.log = options.logger ?? getLogger("pty-host");
@@ -107,6 +113,10 @@ export class SessionHost {
           this.log.info(`[pty-host] agent process exited for ${session.id}`, {
             event: "pty_host.session_exit",
             reason: session.statusSource,
+            // `reason` is only process-exit vs shutdown; `cause` says who asked.
+            cause:
+              this.killCauses.get(session.id) ??
+              (session.statusSource === "process-exit" ? "process-exit" : "unknown"),
             sessionId: session.id,
             ranMs: (session.completedAt ?? new Date()).getTime() - session.startedAt.getTime(),
             ...(session.failureCode ? { failureCode: session.failureCode } : {}),
@@ -285,6 +295,13 @@ export class SessionHost {
                 ...(request.options as StartSessionOptions),
                 provider: request.provider,
               });
+        this.log.info(`[pty-host] spawned ${session.id}`, {
+          event: "pty_host.spawn",
+          sessionId: session.id,
+          provider: request.provider,
+          resume: request.sessionId !== null,
+          projectPath: session.projectPath,
+        });
         return this.toHostSession(session);
       }
 
@@ -309,9 +326,23 @@ export class SessionHost {
 
       case "kill": {
         if ("hold" in request && request.hold) {
+          const cause = request.cause ?? "unspecified";
+          this.killCauses.set(request.sessionId, cause);
+          this.log.info(`[pty-host] stop requested for ${request.sessionId}`, {
+            event: "pty_host.kill_request",
+            sessionId: request.sessionId,
+            cause,
+            status: this.runner.getSession(request.sessionId)?.status ?? "unknown",
+          });
           this.runner.putOnHold(request.sessionId);
+          // putOnHold reports its exit synchronously; an unknown id reports none.
+          this.killCauses.delete(request.sessionId);
           this.forget(request.sessionId);
         } else if ("pid" in request) {
+          this.log.info(`[pty-host] kill requested for pid ${request.pid}`, {
+            event: "pty_host.kill_pid",
+            pid: request.pid,
+          });
           this.runner.killPid(request.pid);
         }
         return {};
@@ -386,8 +417,11 @@ export class SessionHost {
         event: "pty_host.idle_reap",
         sessionId: session.id,
         idleMs: now - lastActive,
+        lastActiveAt: new Date(lastActive).toISOString(),
       });
+      this.killCauses.set(session.id, "idle-reap");
       this.runner.putOnHold(session.id);
+      this.killCauses.delete(session.id);
       this.forget(session.id);
       this.emit({ type: "event", event: "exit", sessionId: session.id, exitCode: 0 });
       reaped.push(session.id);

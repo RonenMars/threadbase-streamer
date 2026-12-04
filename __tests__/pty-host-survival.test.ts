@@ -194,6 +194,8 @@ describe("pty-host reconnect on boot", () => {
   }
 
   async function startStreamer(featureFlags: Record<string, boolean>): Promise<StreamerServer> {
+    // Env outranks the CLI rung below, and the neutral setup pins it to "0".
+    process.env.THREADBASE_FEATURE_PTY_HOST = featureFlags.ptyHost ? "1" : "0";
     const next = new StreamerServer({
       port: 0,
       apiKey: API_KEY,
