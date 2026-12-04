@@ -2464,7 +2464,14 @@ describe("StreamerServer", () => {
         ...over,
       }) as any;
 
-    afterEach(() => vi.restoreAllMocks());
+    // Reaping is off by default; the eligibility tests below run with it switched on.
+    beforeEach(() => {
+      (server as any).idleReapAfterMs = IDLE_REAP_AFTER_MS;
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      (server as any).idleReapAfterMs = 0;
+    });
 
     it("reaps a settled session whose agent has been silent past the threshold", () => {
       vi.spyOn(PTYManager.prototype, "listSessions").mockReturnValue([mkSession()]);
@@ -2509,19 +2516,14 @@ describe("StreamerServer", () => {
 
       expect(holdSpy).not.toHaveBeenCalled();
       expect(reaped).toEqual([]);
-      (server as any).idleReapAfterMs = IDLE_REAP_AFTER_MS;
     });
 
-    it("resolves the threshold from the env var, falling back on invalid values", () => {
-      expect(resolveIdleReapAfterMs({})).toBe(IDLE_REAP_AFTER_MS);
+    it("is off by default and only an explicit positive env value turns it on", () => {
+      expect(resolveIdleReapAfterMs({})).toBe(0);
       expect(resolveIdleReapAfterMs({ THREADBASE_IDLE_REAP_AFTER_MS: "60000" })).toBe(60000);
       expect(resolveIdleReapAfterMs({ THREADBASE_IDLE_REAP_AFTER_MS: "0" })).toBe(0);
-      expect(resolveIdleReapAfterMs({ THREADBASE_IDLE_REAP_AFTER_MS: "-5" })).toBe(
-        IDLE_REAP_AFTER_MS,
-      );
-      expect(resolveIdleReapAfterMs({ THREADBASE_IDLE_REAP_AFTER_MS: "abc" })).toBe(
-        IDLE_REAP_AFTER_MS,
-      );
+      expect(resolveIdleReapAfterMs({ THREADBASE_IDLE_REAP_AFTER_MS: "-5" })).toBe(0);
+      expect(resolveIdleReapAfterMs({ THREADBASE_IDLE_REAP_AFTER_MS: "abc" })).toBe(0);
     });
 
     // Agent output — not user input — is what keeps a session alive. An agent

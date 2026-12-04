@@ -47,10 +47,10 @@ describe("feature flags registry", () => {
     expect(flag.default).toBe(true);
   });
 
-  it("keeps ptyHost's env var name stable, and its default OFF", () => {
+  it("keeps ptyHost's env var name stable, and its default ON", () => {
     const flag = FEATURE_FLAGS.ptyHost;
     expect(flag.env).toBe("THREADBASE_FEATURE_PTY_HOST");
-    expect(flag.default).toBe(false);
+    expect(flag.default).toBe(true);
   });
 
   // The guard for __tests__/setup/neutral-feature-flags.ts. Env is the highest
@@ -62,6 +62,9 @@ describe("feature flags registry", () => {
   it("resolves to the registry defaults, so no shell env leaks into the suite", () => {
     const { values, sources } = resolveFeatureFlags();
     for (const f of FEATURE_FLAG_LIST) {
+      // The setup file pins ptyHost off on purpose (its default is ON in production), so it
+      // is the one flag whose env is set here; its default is asserted above.
+      if (f.id === "ptyHost") continue;
       expect([f.id, values[f.id], sources[f.id]]).toEqual([f.id, f.default, "default"]);
     }
   });
@@ -231,12 +234,14 @@ describe("resolveFeatureFlags precedence", () => {
 
   it("resolves ptyHost through the whole chain, in both directions", () => {
     const off = FEATURE_FLAGS.ptyHost;
-    expect(resolveFeatureFlags({ env: NO_ENV }).values.ptyHost).toBe(false);
-    expect(resolveFeatureFlags({ yaml: { ptyHost: true }, env: NO_ENV }).values.ptyHost).toBe(true);
+    expect(resolveFeatureFlags({ env: NO_ENV }).values.ptyHost).toBe(true);
+    expect(resolveFeatureFlags({ yaml: { ptyHost: false }, env: NO_ENV }).values.ptyHost).toBe(
+      false,
+    );
     expect(
-      resolveFeatureFlags({ yaml: { ptyHost: false }, cli: { ptyHost: true }, env: NO_ENV }).values
+      resolveFeatureFlags({ yaml: { ptyHost: true }, cli: { ptyHost: false }, env: NO_ENV }).values
         .ptyHost,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       resolveFeatureFlags({
         yaml: { ptyHost: true },

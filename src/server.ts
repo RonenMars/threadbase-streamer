@@ -225,6 +225,11 @@ export const GRACE_MAX_DEFERS = 4;
 // closing says nothing about whether work is in flight, but silence from the
 // agent itself does. See docs/architecture/2026-07-24-durable-session-runtime.md.
 //
+// OFF by default: ending a session nobody asked to end cost real work (16 live
+// sessions went INACTIVE overnight on the 6h default). Opt in with
+// THREADBASE_IDLE_REAP_AFTER_MS=<ms>; IDLE_REAP_AFTER_MS is the suggested value.
+// The pty-host reads the same variable, so one setting covers both layers.
+//
 // 6h is deliberately far above the old 4.5-minute grace period: the reaper is a
 // resource backstop for abandoned sessions, not a session-lifetime policy. A
 // session is only ever eligible while settled (waiting_input/idle) — a `running`
@@ -235,13 +240,12 @@ export const IDLE_REAP_AFTER_MS = 6 * 60 * 60 * 1000;
 /**
  * Resolve the idle-reap threshold from `THREADBASE_IDLE_REAP_AFTER_MS`.
  * `0` disables reaping entirely (unlike `ptyGracePeriodMs`, where 0 means "hold
- * now"); a missing or invalid value falls back to {@link IDLE_REAP_AFTER_MS}.
+ * now"). Reaping is off by default: a missing or invalid value also returns 0, so
+ * only an explicit positive number turns it on.
  */
 export function resolveIdleReapAfterMs(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env.THREADBASE_IDLE_REAP_AFTER_MS;
-  if (raw === undefined) return IDLE_REAP_AFTER_MS;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 0 ? n : IDLE_REAP_AFTER_MS;
+  const n = Number.parseInt(env.THREADBASE_IDLE_REAP_AFTER_MS ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 // How often the sweep runs. Coarse on purpose — reaping 5 minutes late costs
 // nothing, and a frequent timer on an idle server does not earn its wakeups.

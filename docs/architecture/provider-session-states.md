@@ -75,7 +75,7 @@ Every runner reports through one `onStatusChange` callback (`src/server-wiring.t
 - **Start request.** `POST /api/sessions/start` waits up to `START_READY_TIMEOUT_MS` (10 000) for the first settle: `waiting_input` answers 200, `idle` answers 502 with the failure reason, a timeout answers 202 pending (`src/api/handlers/sessions.handlers.ts:118`; `src/server.ts:3043`, `waitForStartupOutcome`). **[code]**
 - **Lifecycle.** With no PTY attached, `statusSource: "shutdown"` reads as `resumable` and a recorded `failureReason` reads as `failed` (`src/session-store.ts:304`, `lifecycle:`). **[code]**
 - **Grace hold.** An explicit `hold_session` arms a timer (default `DEFAULT_PTY_GRACE_PERIOD_MS`, 270 000); a `running` session defers it, up to `GRACE_MAX_DEFERS` (4) times, then is held anyway (`src/server.ts:180`, `:186`, `:1321`). **[code]**
-- **Idle reaper.** Every `IDLE_REAP_SWEEP_MS` (5 min) a PTY silent for `IDLE_REAP_AFTER_MS` (6 h) is held, and a `running` session is always skipped (`src/server.ts:198`, `:201`, `:1272`). **[code]**
+- **Idle reaper.** Every `IDLE_REAP_SWEEP_MS` (5 min) a PTY silent past `THREADBASE_IDLE_REAP_AFTER_MS` is held (off by default; 6 h is the suggested value), and a `running` session is always skipped (`src/server.ts:198`, `:201`, `:1272`). **[code]**
 
 ### 1.4 What decides a "finished" push
 
