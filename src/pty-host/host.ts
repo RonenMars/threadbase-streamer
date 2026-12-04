@@ -46,7 +46,11 @@ import {
 /** How often to sweep for idle sessions. Mirrors the streamer's own cadence. */
 export const HOST_IDLE_SWEEP_MS = 5 * 60 * 1000;
 
-/** Agent silence after which a settled session is released. */
+/**
+ * Agent silence after which a settled session is released, once reaping is enabled.
+ * Reaping is off unless THREADBASE_IDLE_REAP_AFTER_MS is a positive number (the pty-host
+ * command maps an unset or 0 value to Infinity); this is the SessionHost fallback only.
+ */
 export const HOST_IDLE_AFTER_MS = 6 * 60 * 60 * 1000;
 
 export const HOST_HEARTBEAT_TIMEOUT_MS = 30_000;

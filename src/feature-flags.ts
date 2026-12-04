@@ -167,8 +167,9 @@ export const FEATURE_FLAGS = {
   ptyHost: {
     description:
       "Keep live PTYs in a separate host process so a streamer restart can reconnect without " +
-      "restarting the agents. Off by default until cross-platform behavior is qualified.",
-    default: false,
+      "restarting the agents. On by default; set THREADBASE_FEATURE_PTY_HOST=0 (or " +
+      "feature_flags.ptyHost: false in server.yaml) to run PTYs in-process instead.",
+    default: true,
     env: "THREADBASE_FEATURE_PTY_HOST",
   },
 } as const satisfies Record<string, FeatureFlagSpec>;
