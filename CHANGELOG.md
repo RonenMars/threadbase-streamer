@@ -1,3 +1,9 @@
+## [1.160.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.159.0...v1.160.0) (2026-12-04)
+
+### Features
+
+* **pty-host:** record who asked for a stop and when a session was spawned ([#1373](https://github.com/RonenMars/threadbase-streamer/issues/1373)) ([da1c0b9](https://github.com/RonenMars/threadbase-streamer/commit/da1c0b96fda55b2aab971eedb9d828035824001f))
+
 ## [1.159.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.158.1...v1.159.0) (2026-12-04)
 
 ### Features
