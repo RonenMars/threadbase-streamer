@@ -1,3 +1,9 @@
+## [1.160.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.0...v1.160.1) (2026-12-04)
+
+### Bug Fixes
+
+* **search:** keep message-body search text across restarts ([#1312](https://github.com/RonenMars/threadbase-streamer/issues/1312)) ([e3a623e](https://github.com/RonenMars/threadbase-streamer/commit/e3a623e55dc2e745a5499801dbec20c7e3e2aaeb)), closes [#1311](https://github.com/RonenMars/threadbase-streamer/issues/1311) [#1311](https://github.com/RonenMars/threadbase-streamer/issues/1311)
+
 ## [1.160.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.159.0...v1.160.0) (2026-12-04)
 
 ### Features
