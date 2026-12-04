@@ -503,3 +503,67 @@ describe("isQuestionMenuOnScreen", () => {
     expect(isQuestionMenuOnScreen(["some output", "Enter to select · Esc to cancel"])).toBe(false);
   });
 });
+
+// A question whose body runs for paragraphs: the "?" is in the first line, 16 rows
+// above the options, behind blank `│` rows. Captured from a live session that showed
+// no card and stayed `running` while Claude waited on it.
+const LONG_BODY_MENU = [
+  "────────────────────────────────────────────────────────────────────────────",
+  " ☐ Commit ",
+  "",
+  "│ The change is staged (25 files). Commit it on ",
+  "│ feat/review-verify-reply with the message below? Nothing is pushed or merged either way.",
+  "│",
+  "│ feat(pr-reviewer): verify by default and check the PR description against its Port task",
+  "│",
+  "│ Body: the review now runs a pr-verifier child per Port PR without asking, and its scenarios start without an approval ",
+  "│ gate.",
+  "│ Before verifying, a new task-check phase reads the Port task and compares its description with the PR description.",
+  "│ A mismatch asks continue or stop; continue verifies from the PR description only, stop ends the review.",
+  "│",
+  "│ Proof: typecheck clean; pr-reviewer 39/39, pr-verifier 39/39; root suite 2396 pass, 2 fail ",
+  "│ (functionalities-map, fixed and rerun 8/8); e2e 278/279 (copy-message ",
+  "│ fails identically on clean origin/main); reviewer-run specs pass.",
+  "",
+  "❯ 1. Commit (Recommended)",
+  "     Commit the staged diff with this message, locally only.",
+  "  2. Change the message",
+  "     I will tell you what to change; the diff stays staged.",
+  "  3. Don't commit",
+  "     Leave everything staged and stop.",
+  "  4. Type something.",
+  "────────────────────────────────────────────────────────────────────────────",
+  "  5. Chat about this",
+  "",
+  "Enter to select · ↑/↓ to navigate · Esc to cancel",
+];
+
+describe("a question with a long multi-paragraph body", () => {
+  it("is detected, anchored on the header chip, when the '?' is far above the options", () => {
+    const detected = detectQuestionFromScreen(LONG_BODY_MENU);
+    expect(detected?.questions[0].options.map((o) => o.label)).toEqual([
+      "Commit (Recommended)",
+      "Change the message",
+      "Don't commit",
+      "Type something.",
+      "Chat about this",
+    ]);
+    const q = detected?.questions[0].question ?? "";
+    expect(
+      q.startsWith("The change is staged (25 files). Commit it on feat/review-verify-reply"),
+    ).toBe(true);
+    expect(q).toContain("with the message below?");
+    expect(q).toContain("reviewer-run specs pass.");
+    expect(q).not.toContain("Commit ☐");
+  });
+
+  it("stays null with no header chip above the body (a '?' in old output is not a question)", () => {
+    const noChip = LONG_BODY_MENU.filter((l) => !l.includes("☐ Commit"));
+    expect(detectQuestionFromScreen(noChip)).toBeNull();
+  });
+
+  it("stays null when the body under the chip never asks anything", () => {
+    const noAsk = LONG_BODY_MENU.map((l) => l.replace(/\?/g, "."));
+    expect(detectQuestionFromScreen(noAsk)).toBeNull();
+  });
+});
