@@ -1,3 +1,9 @@
+## [1.159.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.158.1...v1.159.0) (2026-12-04)
+
+### Features
+
+* **pty:** disable idle reapers by default and enable ptyHost by default ([#1375](https://github.com/RonenMars/threadbase-streamer/issues/1375)) ([67439e4](https://github.com/RonenMars/threadbase-streamer/commit/67439e4e36b6e4cb42077720dddc2e92ef2febd6))
+
 ## [1.158.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.158.0...v1.158.1) (2026-12-03)
 
 ## [1.158.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.157.0...v1.158.0) (2026-12-01)
