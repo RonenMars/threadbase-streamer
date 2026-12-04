@@ -57,13 +57,21 @@ host_pid() {
 }
 
 resume() {
-  local body out code
+  local body out code try
   # Build the JSON here, never inline in a "$(...)" that is an argument, as in
   # say "... $(curl -d "{...}")": macOS bash 3.2 brace-expands it and sends two
   # broken halves.
   body=$(printf '{"sessionId":"%s","force":true}' "$1")
-  out=$(api -X POST -H 'Content-Type: application/json' -d "$body" -w '\n%{http_code}' "$base/api/sessions/resume")
-  code=${out##*$'\n'}
+  # A Codex rollout can still be held right after the restart: the shared
+  # codex app-server daemon holds a stopped rollout for about 5 min. The 409
+  # clears on its own, so retry that one refusal and nothing else.
+  for try in $(seq 1 24); do
+    out=$(api -X POST -H 'Content-Type: application/json' -d "$body" -w '\n%{http_code}' "$base/api/sessions/resume")
+    code=${out##*$'\n'}
+    [[ "$code" == 409 && "$out" == *CODEX_SESSION_ACTIVE* ]] || break
+    say "resume $1: codex rollout busy, retry $try/24"
+    sleep 15
+  done
   if [[ "$code" == 2* ]]; then
     say "resume $1: $code"
   else
@@ -125,7 +133,7 @@ fi
 if [[ -n "$resume_after" ]]; then
   for id in $live; do
     resume "$id" || failed=1
-    sleep 5
+    sleep 15
   done
 fi
 

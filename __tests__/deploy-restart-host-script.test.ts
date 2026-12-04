@@ -39,7 +39,10 @@ case "$url" in
   */stop) touch "$STATE/stopped"; printf 200 ;;
   */api/sessions/resume)
     echo "$body" >> "$STATE/bodies"
-    if [[ -n "\${FAIL_RESUME:-}" ]]; then printf '{"error":"Missing sessionId"}\\n400'; else printf '{}\\n201'; fi ;;
+    if [[ -n "\${FAIL_RESUME:-}" ]]; then printf '{"error":"Missing sessionId"}\\n400'
+    elif [[ -n "\${BUSY_FIRST:-}" && "$body" == *"${A}"* && "$(grep -c "${A}" "$STATE/bodies")" -le "$BUSY_FIRST" ]]; then
+      printf '{"code":"CONVERSATION_BUSY","reasonCode":"%s"}\\n409' "\${BUSY_REASON:-CODEX_SESSION_ACTIVE}"
+    else printf '{}\\n201'; fi ;;
   */healthz) echo '{"ok":true}' ;;
 esac
 `;
@@ -151,6 +154,29 @@ describe.skipIf(process.platform === "win32")("deploy-restart-host.sh", () => {
     const result = run([A, B], { FAIL_RESUME: "1" });
 
     expect(result.stdout).toContain('FAILED 400 {"error":"Missing sessionId"}');
+    expect(result.status).not.toBe(0);
+  });
+
+  it("retries a Codex rollout 409 until the session resumes", () => {
+    const result = run([A, B], { BUSY_FIRST: "2" });
+
+    expect(lines("bodies").filter((line) => line.includes(A))).toHaveLength(3);
+    expect(result.stdout).toContain("codex rollout busy, retry 2/24");
+    expect(result.status).toBe(0);
+  });
+
+  it("gives up after 24 tries on a Codex rollout that stays busy", () => {
+    const result = run([A, B], { BUSY_FIRST: "99" });
+
+    expect(lines("bodies").filter((line) => line.includes(A))).toHaveLength(24);
+    expect(result.stdout).toContain("FAILED 409");
+    expect(result.status).not.toBe(0);
+  });
+
+  it("does not retry a 409 that is not the Codex rollout refusal", () => {
+    const result = run([A, B], { BUSY_FIRST: "99", BUSY_REASON: "OTHER" });
+
+    expect(lines("bodies").filter((line) => line.includes(A))).toHaveLength(1);
     expect(result.status).not.toBe(0);
   });
 
