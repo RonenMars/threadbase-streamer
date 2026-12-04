@@ -123,6 +123,27 @@ export function joinWrappedQuestion(lines: string[], questionIdx: number, last: 
   return rows.join(" ");
 }
 
+// A question with paragraphs of body ("Commit it with this message? ... Body: ... Proof: ...")
+// puts its "?" in the first line, far above the options and behind blank rows, out of
+// reach of the walk above. The header chip AskUserQuestion paints above the question
+// bounds it instead: everything between the chip and the options is the question, but
+// only if it asks something, so scrollback under a stray chip is not taken for one.
+const MAX_LONG_QUESTION_ROWS = 40;
+
+function questionUnderHeaderChip(lines: string[], firstOptionIdx: number): string | undefined {
+  const body: string[] = [];
+  for (let i = firstOptionIdx - 1; i >= 0 && firstOptionIdx - i <= MAX_LONG_QUESTION_ROWS; i--) {
+    const trimmed = stripBoxGutter(lines[i]).trim();
+    if (HEADER_CHIP_RE.test(trimmed)) {
+      const joined = body.join(" ");
+      return QUESTION_RE.test(joined) || MID_QUESTION_RE.test(joined) ? joined : undefined;
+    }
+    if (trimmed.length === 0 || BOX_ONLY_RE.test(lines[i].trim())) continue;
+    body.unshift(trimmed);
+  }
+  return undefined;
+}
+
 /**
  * Detect an AskUserQuestion menu in rendered screen lines. Returns the question
  * set (single-question; the TUI shows one picker at a time) or null.
@@ -215,6 +236,7 @@ export function detectQuestionFromScreen(lines: string[]): { questions: AskQuest
     break;
   }
 
+  question ??= questionUnderHeaderChip(lines, firstOptionIdx);
   if (!question) return null;
 
   // The multi-question "Ready to submit your answers?" confirmation IS surfaced

@@ -102,4 +102,41 @@ describe("handleResume — CONVERSATION_BUSY collision detection", () => {
       await server.close();
     }
   }, 60_000);
+
+  // A forced resume that follows our own kill (a restart loses selfPtyEndedAt) sees
+  // its own last write as `jsonl_mtime` and nothing else. That is no other owner, so
+  // it must not mark the session contended: contention suppresses every transcript
+  // question card until the PTY exits, which hid a pending question for hours.
+  it("does not mark a forced resume contended when only the JSONL mtime was fresh", async () => {
+    const { server, port } = await makeServer();
+    try {
+      const res = await resume(port, { sessionId: UUID, force: true });
+      expect(res.status).toBe(201);
+      expect((server as any).contendedSessions.has(UUID)).toBe(false);
+    } finally {
+      await server.close();
+    }
+  }, 60_000);
+
+  it("still marks a forced resume contended when another process holds the conversation", async () => {
+    const { server, port } = await makeServer();
+    try {
+      vi.spyOn((server as any).sessionHandlers, "refreshDiscovery").mockResolvedValue([
+        {
+          pid: 4242,
+          provider: "claude",
+          projectPath: projectDir,
+          projectName: "p",
+          branch: "",
+          conversationId: UUID,
+          startedAt: new Date(),
+        },
+      ]);
+      const res = await resume(port, { sessionId: UUID, force: true });
+      expect(res.status).toBe(201);
+      expect((server as any).contendedSessions.has(UUID)).toBe(true);
+    } finally {
+      await server.close();
+    }
+  }, 60_000);
 });

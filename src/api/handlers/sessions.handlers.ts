@@ -1167,10 +1167,13 @@ export class SessionHandlers {
         likelyOwner: busy.likelyOwner,
       };
     }
-    if (busy.busy) {
+    if (busy.detectedBy.some((signal) => signal !== "jsonl_mtime")) {
       // Forced past a detected collision — mark the session so JSONL-derived
       // question cards from the shared file are suppressed (they may be authored
       // by the other owner). Cleared when the PTY settles to idle.
+      // A fresh mtime alone names no owner: after a restart it is our own last
+      // write (selfPtyEndedAt does not survive one), and marking it suppressed
+      // every transcript card until the PTY exited.
       this.contendedSessions.add(sessionId);
     }
 
