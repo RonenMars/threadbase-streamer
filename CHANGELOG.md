@@ -1,3 +1,9 @@
+## [1.160.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.1...v1.160.2) (2026-12-04)
+
+### Bug Fixes
+
+* **questions:** surface a long question card and stop a lone mtime marking a session contended ([#1376](https://github.com/RonenMars/threadbase-streamer/issues/1376)) ([3cb2144](https://github.com/RonenMars/threadbase-streamer/commit/3cb21445bb52f7b547873327a7ed07d54edb01ff))
+
 ## [1.160.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.0...v1.160.1) (2026-12-04)
 
 ### Bug Fixes
