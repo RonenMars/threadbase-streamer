@@ -1061,7 +1061,8 @@ export interface SessionRunner {
   resize(sessionId: string, cols: number, rows: number): void;
   cancel(sessionId: string): void;
   killPid(pid: number): void;
-  putOnHold(sessionId: string, signal?: NodeJS.Signals): void;
+  /** `cause` names who asked, for the pty-host's log; runners that own the PTY directly ignore it. */
+  putOnHold(sessionId: string, signal?: NodeJS.Signals, cause?: string): void;
   /**
    * New raw transcript lines for a session this runner owns. A runner whose
    * transcript carries an end-of-turn line settles a still-`running` turn from

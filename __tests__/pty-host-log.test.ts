@@ -198,6 +198,74 @@ describe("pty-host events reach the log", () => {
     });
   });
 
+  it("logs a spawn with provider, project and whether it resumes", async () => {
+    const { logger, lines } = capture();
+    const { runner } = await startHost({ logger });
+    await runner.start("born", { projectPath: tmpdir(), projectName: "p" });
+
+    expect(lines.find((l) => l.fields?.event === "pty_host.spawn")?.fields).toMatchObject({
+      sessionId: "born",
+      resume: true,
+      projectPath: tmpdir(),
+    });
+  });
+
+  it("carries who asked for a stop into the kill request and the exit line", async () => {
+    const { logger, lines } = capture();
+    const { runner } = await startHost({ logger });
+    await runner.start("asked", { projectPath: tmpdir(), projectName: "p" });
+    (await lastProc())._emit("data", "╭\n");
+    await vi.waitFor(() => expect(runner.getSession("asked")?.status).toBe("waiting_input"));
+
+    runner.putOnHold("asked", "SIGINT", "stop-api");
+
+    await vi.waitFor(() =>
+      expect(lines.find((l) => l.fields?.event === "pty_host.session_exit")?.fields).toMatchObject({
+        sessionId: "asked",
+        reason: "shutdown",
+        cause: "stop-api",
+      }),
+    );
+    expect(lines.find((l) => l.fields?.event === "pty_host.kill_request")?.fields).toMatchObject({
+      sessionId: "asked",
+      cause: "stop-api",
+      status: "waiting_input",
+    });
+  });
+
+  it("names the cause of an exit nobody asked for", async () => {
+    const { logger, lines } = capture();
+    const { runner } = await startHost({ logger });
+    await runner.start("alone", { projectPath: tmpdir(), projectName: "p" });
+    (await lastProc())._emit("exit", { exitCode: 0 });
+    await vi.waitFor(() =>
+      expect(lines.find((l) => l.fields?.event === "pty_host.session_exit")?.fields).toMatchObject({
+        cause: "process-exit",
+      }),
+    );
+  });
+
+  it("marks a reaped session's exit as idle-reap and logs when it was last active", async () => {
+    const { logger, lines } = capture();
+    const { host, runner } = await startHost({ logger });
+    await runner.start("quiet", { projectPath: tmpdir(), projectName: "p" });
+    (await lastProc())._emit("data", "╭\n");
+    await vi.waitFor(() => expect(runner.getSession("quiet")?.status).toBe("waiting_input"));
+
+    host.reapIdle(Date.now() + HOST_IDLE_AFTER_MS + 1);
+
+    expect(lines.find((l) => l.fields?.event === "pty_host.idle_reap")?.fields).toMatchObject({
+      sessionId: "quiet",
+      lastActiveAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    });
+    await vi.waitFor(() =>
+      expect(lines.find((l) => l.fields?.event === "pty_host.session_exit")?.fields).toMatchObject({
+        sessionId: "quiet",
+        cause: "idle-reap",
+      }),
+    );
+  });
+
   it("logs an orphan reap", async () => {
     const { logger, events } = capture();
     const { host } = await startHost({ logger, heartbeatTimeoutMs: 100 });

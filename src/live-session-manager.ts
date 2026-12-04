@@ -159,15 +159,15 @@ export class LiveSessionManager {
   // methods — route to the owning runner when found, otherwise broadcast to
   // every runner rather than throwing; this matches the pre-extraction
   // behavior of delegating straight through with no existence check.
-  putOnHold(sessionId: string, signal: NodeJS.Signals = "SIGINT"): void {
+  putOnHold(sessionId: string, signal: NodeJS.Signals = "SIGINT", cause?: string): void {
     for (const runner of this.activeRunners()) {
       if (runner.hasSession(sessionId) || runner.getSession(sessionId)) {
-        runner.putOnHold(sessionId, signal);
+        runner.putOnHold(sessionId, signal, cause);
         return;
       }
     }
     for (const runner of this.activeRunners()) {
-      runner.putOnHold(sessionId, signal);
+      runner.putOnHold(sessionId, signal, cause);
     }
   }
 
