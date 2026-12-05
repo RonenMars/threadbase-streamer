@@ -1,3 +1,9 @@
+## [1.161.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.5...v1.161.0) (2026-12-05)
+
+### Features
+
+* **handoff:** hand off without tmux, on more terminals, and on Windows ([#1382](https://github.com/RonenMars/threadbase-streamer/issues/1382)) ([f955390](https://github.com/RonenMars/threadbase-streamer/commit/f9553909a84b70f63f22bc97de693954ba862c22))
+
 ## [1.160.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.4...v1.160.5) (2026-12-05)
 
 ## [1.160.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.3...v1.160.4) (2026-12-05)
