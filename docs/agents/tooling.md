@@ -93,7 +93,7 @@ Every tool returns JSON except `tail_terminal`, which returns the terminal lines
   - It reads `GET /api/sessions/:id/output?lines=N`.
     That `lines` mode is additive: without it the route still returns the raw `{ output }` buffer, unchanged.
 - `search_conversations`: full-text search across past conversations of every provider, best match first.
-  - Inputs: `q` (string, required), `provider`, `project` (a project path), `limit` (integer 1-200, default 20) and `cursor` (string).
+  - Inputs: `q` (string, required, at most 256 characters), `provider`, `project` (a project path), `limit` (integer 1-200, default 20) and `cursor` (string).
   - Returns `{ results: [{ id, name, provider, projectPath, lastActivityAt, snippets }], nextCursor }`; `id` works with `read_conversation`.
   - It reads `GET /api/search`.
 - `list_projects`: projects with conversations, most recently active first.
@@ -101,10 +101,10 @@ Every tool returns JSON except `tail_terminal`, which returns the terminal lines
   - Returns `{ projects: [{ name, path, conversationCount, liveExternalSessions, lastActivityAt }], nextCursor }`.
   - It reads `GET /api/projects/summary`.
 - `wait_for_turn`: waits until a session finishes its turn, goes idle, or needs the user.
-  - Inputs: `sessionId` (string, required) and `timeoutSeconds` (integer 1-600, default 120).
+  - Inputs: `sessionId` (string, required) and `timeoutSeconds` (integer 1-600, default 55, which stays under the 60 s request timeout many MCP clients apply).
   - Returns `{ outcome, session }`, where `outcome` is `needs_you`, `waiting_input`, `idle` or `timeout`, and `session` has the `list_sessions` shape.
     `needs_you` wins when a prompt is open on a settled turn; `timeout` is a normal result, so call again to keep waiting.
-  - It polls `GET /api/sessions/:id` once a second. An unknown id is the error `Session not found.`
+  - It polls `GET /api/sessions/:id` once a second and stops when the client cancels the call. An unknown id is the error `Session not found.`
 
 ### Notes
 

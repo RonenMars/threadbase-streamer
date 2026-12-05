@@ -1,7 +1,8 @@
+import { z } from "zod";
 import { StreamerHttpError } from "../cli/mcp/client";
 import { listProjectsTools } from "../cli/mcp/list-projects";
 import { searchConversationsTools } from "../cli/mcp/search-conversations";
-import { POLL_MS, waitForTurnTools } from "../cli/mcp/wait-for-turn";
+import { DEFAULT_TIMEOUT_S, POLL_MS, waitForTurnTools } from "../cli/mcp/wait-for-turn";
 
 const body = (res: { content: Array<{ type: string; text?: string }> }) =>
   JSON.parse(res.content[0].text as string);
@@ -57,6 +58,12 @@ describe("search_conversations handler", () => {
       snippets: ["the redate rule"],
     });
     expect(out.nextCursor).toBe("6");
+  });
+
+  it("rejects a query longer than the server accepts", () => {
+    const schema = z.object(tool.inputSchema);
+    expect(schema.safeParse({ q: "a".repeat(256) }).success).toBe(true);
+    expect(schema.safeParse({ q: "a".repeat(257) }).success).toBe(false);
   });
 
   it("returns a null cursor on the last page and rejects a bad cursor", async () => {
@@ -173,6 +180,64 @@ describe("wait_for_turn handler", () => {
     const out = body(await p);
     expect(out.outcome).toBe("timeout");
     expect(out.session.status).toBe("running");
+  });
+
+  it("waits the whole timeout before answering timeout, not one poll short", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const p = tool.handler(
+      { sessionId: "s1", timeoutSeconds: 1 },
+      clientOf(() => {
+        calls++;
+        return session({});
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(body(await p).outcome).toBe("timeout");
+    expect(calls).toBe(2);
+  });
+
+  it("stops polling when the client cancels", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const ctl = new AbortController();
+    const p = tool.handler(
+      { sessionId: "s1", timeoutSeconds: 120 },
+      clientOf(() => {
+        calls++;
+        return session({});
+      }),
+      ctl.signal,
+    );
+    const settled = expect(p).rejects.toThrow("Cancelled.");
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    ctl.abort();
+    await settled;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+    expect(calls).toBe(2);
+  });
+
+  it("stops at once when the call was cancelled before the wait began", async () => {
+    let calls = 0;
+    const ctl = new AbortController();
+    ctl.abort();
+    await expect(
+      tool.handler(
+        { sessionId: "s1", timeoutSeconds: 120 },
+        clientOf(() => {
+          calls++;
+          return session({});
+        }),
+        ctl.signal,
+      ),
+    ).rejects.toThrow("Cancelled.");
+    expect(calls).toBe(1);
+  });
+
+  it("defaults to a wait that fits under a 60 s client timeout", () => {
+    const parsed = z.object(tool.inputSchema).parse({ sessionId: "s1" });
+    expect(parsed.timeoutSeconds).toBe(DEFAULT_TIMEOUT_S);
+    expect(DEFAULT_TIMEOUT_S).toBeLessThan(60);
   });
 
   it("fails at once on an unknown id", async () => {

@@ -41,7 +41,7 @@ export function createMcpServer(opts: StreamerClientOptions): McpServer {
         annotations: { readOnlyHint: true },
       },
       // A thrown Error becomes an `isError` result with its message as the text.
-      (args) => tool.handler(args, client),
+      (args, extra) => tool.handler(args, client, extra.signal),
     );
   }
   return server;

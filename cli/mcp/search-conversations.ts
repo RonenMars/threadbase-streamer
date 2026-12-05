@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PROVIDER_NAMES } from "../../src/providers";
-import { MAX_SEARCH_LIMIT } from "../../src/services/search/searchQuery";
+import { MAX_QUERY_LENGTH, MAX_SEARCH_LIMIT } from "../../src/services/search/searchQuery";
 import { canonicalizeProjectPath } from "../../src/utils/canonicalizeProjectPath";
 import { type StreamerTool, textResult } from "./client";
 
@@ -20,7 +20,7 @@ interface SearchPage {
 }
 
 const inputSchema = {
-  q: z.string().trim().min(1).describe("Words to search for."),
+  q: z.string().trim().min(1).max(MAX_QUERY_LENGTH).describe("Words to search for."),
   provider: z.enum(PROVIDER_NAMES).optional().describe("Only conversations of this provider."),
   project: z.string().optional().describe("Only conversations whose project path equals this."),
   limit: z.number().int().min(1).max(MAX_SEARCH_LIMIT).default(20),
