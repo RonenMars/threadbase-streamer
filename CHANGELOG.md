@@ -1,3 +1,9 @@
+## [1.161.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.4...v1.161.5) (2026-12-05)
+
+### Bug Fixes
+
+* **deps:** bump tar from 7.5.22 to 8.1.3 ([#1386](https://github.com/RonenMars/threadbase-streamer/issues/1386)) ([71700aa](https://github.com/RonenMars/threadbase-streamer/commit/71700aa7a92262f3da170eedb90181d1af942b82))
+
 ## [1.161.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.3...v1.161.4) (2026-12-05)
 
 ## [1.161.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.2...v1.161.3) (2026-12-05)
