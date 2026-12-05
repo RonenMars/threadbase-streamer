@@ -1,3 +1,5 @@
+## [1.161.7](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.6...v1.161.7) (2026-12-05)
+
 ## [1.161.6](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.5...v1.161.6) (2026-12-05)
 
 ### Bug Fixes
