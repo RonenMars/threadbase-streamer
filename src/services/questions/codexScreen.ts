@@ -88,7 +88,8 @@ export const CODEX_ACTIVE_WRITER_RE = /already has an active writer|-32600/;
 export const CODEX_ACTIVE_WRITER_CODE = "codex_active_writer";
 
 // Hard usage-limit error Codex prints when the account quota is exhausted.
-export const CODEX_USAGE_LIMIT_RE = /you(?:'ve| have) hit your usage limit/i;
+// Codex prints the apostrophe as U+2019 in the TUI, so accept both.
+export const CODEX_USAGE_LIMIT_RE = /you(?:['’]ve| have) hit your usage limit/i;
 
 // Soft tip Codex paints when a reset is available — often the only quota
 // signal on screen when a turn never starts (hard-limit text never appears).
