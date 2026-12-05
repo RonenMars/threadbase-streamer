@@ -68,7 +68,10 @@ import {
 } from "./claude-flags";
 import { ProviderExecutableError } from "./config/provider-executables";
 import { ConversationCache } from "./conversation-cache";
-import { listCursorTranscriptWatchDirs } from "./cursor-transcript-watch";
+import {
+  cursorAgentTranscriptsDir,
+  listCursorTranscriptWatchDirs,
+} from "./cursor-transcript-watch";
 import { createPool, getDbConfig, maskConnectionString, runMigrations } from "./db";
 import { CacheMetadataRepository } from "./db/repositories/cacheMetadata.repository";
 import { ConversationsRepository } from "./db/repositories/conversations.repository";
@@ -3506,11 +3509,28 @@ export class StreamerServer {
       existsSync(cachedPath)
         ? cachedPath
         : null;
+    // A Cursor transcript the streamer bound is on disk before the scanner knows
+    // it: the bind only arms the stale flag, and the per-file refresh that fills
+    // the index and cache runs later (a resume 4 s after the stop got 404 while
+    // the index update came 28 s after the bind). Its id names the file under the
+    // workspace the registry recorded, so look there before declaring it gone.
+    const cursorWorkspace =
+      coerceProviderForRunner(managedProvider) === CURSOR_PROVIDER
+        ? (row?.project_path ?? liveSession?.projectPath ?? null)
+        : null;
+    const cursorHistoryPath = cursorWorkspace
+      ? (this.cursorRoots
+          .map((root) =>
+            join(cursorAgentTranscriptsDir(root, cursorWorkspace), historyId, `${historyId}.jsonl`),
+          )
+          .find((path) => existsSync(path)) ?? null)
+      : null;
     const jsonlCwd = jsonlPath ? await this.conversationHandlers.readCwdFromJsonl(jsonlPath) : null;
     const projectPath: string =
       jsonlCwd ??
       (conv as any)?.projectPath ??
       (cachedCodexPath ? cachedConvMeta?.projectPath : null) ??
+      (cursorHistoryPath ? cursorWorkspace : null) ??
       // Copilot owns an explicit native ID. Live-v1 has no scanner index, but
       // the managed registry is authoritative for the workspace we spawned.
       (managedProvider === COPILOT_PROVIDER
@@ -3548,7 +3568,10 @@ export class StreamerServer {
       // conversationBusy() would newly arm the mtime heuristic for Codex, which
       // is exactly the over-broad signal the report ruled out.
       historyPath:
-        jsonlPath ?? ((conv as any)?.filePath as string | undefined) ?? cachedCodexPath ?? null,
+        jsonlPath ??
+        ((conv as any)?.filePath as string | undefined) ??
+        cachedCodexPath ??
+        cursorHistoryPath,
       conv,
       projectPath,
       provider,

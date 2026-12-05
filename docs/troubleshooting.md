@@ -1727,3 +1727,11 @@ So a developer seeing test conversations in `threadbase-scanner` CLI output is l
 **Cause:** the runner's mirror of the host's sessions was never cleared on a dropped connection, and nobody was told.
 
 **Fix:** the runner now reports the loss. The streamer logs `pty_host.connection_lost`, drops the sessions from the live store, shows them as resumable stubs carrying `interruptedStatus`, sends the recovery push, and attaches a fresh host. It does not auto-resume them: the machine is up and the cause is unknown, so the user resumes. After a **reboot**, `auto_resume_on_boot` does resume them (the boot token changed), up to `AUTO_RESUME_MAX` (5) within the 15-minute window; the rest are listed and counted in the push.
+
+## Resuming a Cursor session answers 404 `history_file_missing` right after it was stopped
+
+**Symptom:** `POST /api/sessions/resume` for a Cursor session returns 404 `history_file_missing` a few seconds after the session was stopped (the deploy script's resume step is one place it shows). The same request succeeds a little later, and the transcript is on disk the whole time.
+
+**Cause:** a Cursor transcript is named by the bound id (`session.cursor_transcript_bound`, `managed_sessions.bound_conversation_id`), and the bind only marks the scanner stale. The per-file refresh that adds the file to the scanner index and the cache runs afterwards, and a full reconcile can delay it. Until then `resolveConversationTarget` found the file through none of its lookups, and Cursor had no fallback (Codex and Copilot did). In the observed case the 404 came at 19:37:55 UTC and the first refresh of that file at 19:38:15.
+
+**Fix:** `resolveConversationTarget` now looks for `<bound id>/<bound id>.jsonl` under the configured Cursor roots for the workspace the registry (or the live session) recorded, and uses a hit as the history path and working directory. A transcript that is really gone still answers 404. Covered by `__tests__/cursor-resume-history.test.ts`. A restart before the file was ever indexed takes the same lookup on the cold-start path, but no test boots a cold server for it.

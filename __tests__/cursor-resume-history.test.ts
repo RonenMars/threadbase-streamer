@@ -108,4 +108,85 @@ describe("Cursor resume history", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // The transcript lands on disk after the scanner indexed, as it does for a
+  // session stopped seconds after its first turn: the bind only arms the stale
+  // flag, and the per-file refresh that fills the index and cache comes later
+  // (404 history_file_missing at 19:37:55 against an index update at 19:38:15).
+  it.each(["on disk", "gone"])(
+    "resumes a bound session whose transcript is %s but not indexed",
+    async (state) => {
+      const dir = mkdtempSync(join(tmpdir(), "tb-cursor-resume-unindexed-"));
+      const projectPath = join(dir, "project");
+      const cursorRoot = join(dir, "cursor");
+      mkdirSync(projectPath, { recursive: true });
+      const server = new StreamerServer({
+        port: 0,
+        apiKey: API_KEY,
+        localNoAuth: false,
+        disableDb: true,
+        cacheDir: join(dir, "cache"),
+        runtimeDbPath: join(dir, "runtime.db"),
+        browseRoot: projectPath,
+        scanProfiles: [],
+        codexRoots: [],
+        cursorRoots: [cursorRoot],
+        scannerPersistent: false,
+      });
+      try {
+        await server.listen(0, { awaitReady: true });
+        const transcriptDir = join(
+          cursorAgentTranscriptsDir(cursorRoot, projectPath),
+          TRANSCRIPT_ID,
+        );
+        if (state === "on disk") mkdirSync(transcriptDir, { recursive: true });
+        if (state === "on disk")
+          writeFileSync(
+            join(transcriptDir, `${TRANSCRIPT_ID}.jsonl`),
+            `${JSON.stringify({ role: "user", message: { content: [{ type: "text", text: "saved prompt" }] } })}\n`,
+          );
+        const internals = server as unknown as {
+          sessionStore: SessionStore;
+          managedSessionsRepo: ManagedSessionsRepository | null;
+        };
+        const session: ManagedSession = {
+          id: SESSION_ID,
+          provider: "cursor",
+          projectPath,
+          projectName: "project",
+          branch: "main",
+          status: "idle",
+          startedAt: new Date(),
+          completedAt: new Date(),
+          promptCount: 1,
+          lastOutput: "",
+          boundConversationId: TRANSCRIPT_ID,
+        };
+        internals.sessionStore.addManaged(session);
+        internals.managedSessionsRepo?.recordSpawn({
+          session,
+          pid: 99999,
+          cmdline: "agent",
+          streamerInstanceId: "previous-run",
+        });
+        vi.mocked(spawn).mockClear();
+        const response = await fetch(`http://localhost:${server.port}/api/sessions/resume`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId: SESSION_ID, force: true }),
+        });
+        if (state === "gone") {
+          // The file the bind saw is deleted: that stays the permanent refusal.
+          expect(response.status).toBe(404);
+          expect((await response.json()).code).toBe("history_file_missing");
+          return;
+        }
+        expect(response.status).toBe(201);
+        expect(vi.mocked(spawn).mock.calls.at(-1)?.[1]).toContain(`--resume=${TRANSCRIPT_ID}`);
+      } finally {
+        await server.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
