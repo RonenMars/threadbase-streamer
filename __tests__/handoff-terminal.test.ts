@@ -5,8 +5,9 @@ vi.mock("../src/platform", () => ({ locateExecutable: vi.fn() }));
 vi.mock("fs", async (orig) => ({ ...(await orig<typeof import("fs")>()), existsSync: vi.fn() }));
 
 import { execFile } from "child_process";
-import { existsSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
+import { dirname } from "path";
 import {
   cmdShimUnsafe,
   installedTerminal,
@@ -161,10 +162,12 @@ describe("handoff terminal", () => {
     scriptExec();
     await launchTerminal("iterm2", "/opt/homebrew/bin/tmux");
     expect(calls[0].file).toBe("/usr/bin/osascript");
-    expect(calls[0].args).toEqual([
-      "-e",
-      `tell application "iTerm" to create window with default profile command "/bin/zsh -lc ''\\\\''/opt/homebrew/bin/tmux'\\\\'' attach -t threadbase'"`,
-    ]);
+    const cmd = calls[0].args[1].match(/profile command "\/bin\/zsh -l (\S+\/run\.zsh)"$/);
+    expect(cmd).not.toBeNull();
+    // the quoting lives in a script file, which removes its own directory before it runs the line
+    const script = readFileSync(cmd![1], "utf8");
+    expect(script).toMatch(/^rm -rf '.*tb-handoff-it-.*'\n'\/opt\/homebrew\/bin\/tmux' attach/);
+    rmSync(dirname(cmd![1]), { recursive: true, force: true });
   });
 
   it("finds a macOS terminal app in ~/Applications when /Applications has none", () => {
@@ -198,7 +201,11 @@ describe("handoff terminal", () => {
         args: string[],
         ...rest: unknown[]
       ) => {
-        const line = args.find((a) => a.includes("echo $$ > ")) ?? "";
+        // iTerm2 gets the line through a script file named in its command
+        const script = args.join(" ").match(/(\S+\/run\.zsh)/)?.[1];
+        const line =
+          args.find((a) => a.includes("echo $$ > ")) ??
+          (script ? readFileSync(script, "utf8") : "");
         // The pid path is the single-quoted token; a Windows temp dir has backslashes and a drive.
         const m = /'([^']*tb-handoff-[^']+[\\/]pid)'/.exec(line);
         if (m && pid !== null) writeFileSync(m[1], `${pid}\n`);
@@ -246,14 +253,19 @@ describe("handoff terminal", () => {
       expect(calls[0].args[3]).toMatch(/^do script "exec \/bin\/zsh -lc '.*cd .*\/work\/app.*'"$/);
     });
 
-    it("runs the agent in iTerm2 with a command that starts at the login shell, not at exec", async () => {
+    it("runs the agent in iTerm2 through a script file, with a command that starts at the login shell", async () => {
       withPid(process.pid);
       await launchAgentInTerminal("iterm2", { ...run, cwd: "/work/app" });
       expect(calls[0].file).toBe("/usr/bin/osascript");
-      // iTerm2 refuses a command that does not start with an executable path (real run, 2026-12-05).
-      expect(calls[0].args[1]).toMatch(
-        /^tell application "iTerm" to create window with default profile command "\/bin\/zsh -lc 'echo /,
+      // iTerm2 refuses a command that does not start with an executable path or has nested quoting
+      // (real runs, 2026-12-05), so the command is only `/bin/zsh -l <script>`.
+      const cmd = calls[0].args[1].match(
+        /^tell application "iTerm" to create window with default profile command "\/bin\/zsh -l (\S+\/run\.zsh)"$/,
       );
+      expect(cmd).not.toBeNull();
+      const script = readFileSync(cmd![1], "utf8");
+      expect(script).toMatch(/exec \/bin\/zsh -lc .*\/work\/app.*\/bin\/claude/);
+      rmSync(dirname(cmd![1]), { recursive: true, force: true });
     });
 
     it("rejects when the agent is already gone after settling", async () => {

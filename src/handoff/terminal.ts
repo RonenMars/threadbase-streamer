@@ -1,5 +1,5 @@
 import { execFile } from "child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { basename, join } from "path";
 import { promisify } from "util";
@@ -161,6 +161,14 @@ export async function launchTerminal(
   await runTerminal(terminal, [tmuxPath, ...attach], `${shq(tmuxPath)} ${attach.join(" ")}`);
 }
 
+/** A one-shot script that deletes its own directory, then runs `line`; returns its path. */
+function iterm2Script(line: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "tb-handoff-it-"));
+  const path = join(dir, "run.zsh");
+  writeFileSync(path, `rm -rf ${shq(dir)}\n${line}\n`, { mode: 0o600 });
+  return path;
+}
+
 /** `argv` goes to the app as its run-a-command arguments; shellLine goes to Terminal's `do script`. */
 async function runTerminal(
   terminal: Exclude<HandoffTerminal, "none">,
@@ -177,13 +185,9 @@ async function runTerminal(
               "/usr/bin/osascript",
               [
                 "-e",
-                // iTerm2 splits `command` shell-style and needs it to start with an executable
-                // path: the agent line already does once its `exec ` goes, the tmux line is wrapped.
-                `tell application "iTerm" to create window with default profile command ${JSON.stringify(
-                  shellLine.startsWith("exec ")
-                    ? shellLine.slice(5)
-                    : `/bin/zsh -lc ${shq(shellLine)}`,
-                )}`,
+                // iTerm2 parses `command` with its own rules, which choke on nested shell quoting
+                // (real run, 2026-12-05), so it runs a script file and the quoting stays in the file.
+                `tell application "iTerm" to create window with default profile command ${JSON.stringify(`/bin/zsh -l ${iterm2Script(shellLine)}`)}`,
               ],
             ]
           : terminal !== "terminal"
