@@ -18,8 +18,14 @@ function run(
     endpoint: ENDPOINT,
     consent: undefined,
     interactive: true,
-    askFirstRun: async () => (calls.push("askFirstRun"), answers.first ?? false),
-    confirmEnabled: async () => (calls.push("confirmEnabled"), answers.confirm ?? false),
+    askFirstRun: async () => {
+      calls.push("askFirstRun");
+      return answers.first ?? false;
+    },
+    confirmEnabled: async () => {
+      calls.push("confirmEnabled");
+      return answers.confirm ?? false;
+    },
     approve: () => void calls.push("approve"),
     decline: () => void calls.push("decline"),
     clearConsent: () => void calls.push("clearConsent"),
