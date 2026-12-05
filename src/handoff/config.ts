@@ -10,8 +10,12 @@ export const HANDOFF_TERMINALS = [
   "kitty",
   "wezterm",
   "rio",
+  "wt",
+  "console",
 ] as const;
 export type HandoffTerminal = (typeof HANDOFF_TERMINALS)[number];
+/** The terminals a Windows handoff can open: Windows Terminal, or a plain console window. */
+export const WINDOWS_HANDOFF_TERMINALS: readonly HandoffTerminal[] = ["wt", "console"];
 
 /** `~/.threadbase/handoff.json`, written by `tb-streamer handoff setup`. */
 export interface HandoffConfig {
@@ -36,13 +40,14 @@ export function handoffConfigPath(): string {
  * re-running setup applies without a restart. /api/info, setup and the
  * endpoint all ask this one function, so they cannot disagree.
  *
- * macOS only for now: under systemd a tmux server the streamer starts lives in
+ * macOS and Windows; Windows has no tmux, so it always runs the agent straight in
+ * a terminal window. Linux is not supported: under systemd a tmux server the streamer starts lives in
  * the service's cgroup and dies with the next service restart.
  */
 export function readHandoffConfig(
   platform: NodeJS.Platform = process.platform,
 ): HandoffConfig | null {
-  if (platform !== "darwin") return null;
+  if (platform !== "darwin" && platform !== "win32") return null;
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(handoffConfigPath(), "utf8"));
@@ -54,6 +59,12 @@ export function readHandoffConfig(
   const tmuxPath = c.tmuxPath;
   if (tmuxPath !== null && (typeof tmuxPath !== "string" || !existsSync(tmuxPath))) return null;
   const terminal = HANDOFF_TERMINALS.find((t) => t === c.terminal) ?? "none";
+  if (
+    platform === "win32" &&
+    (tmuxPath !== null || !WINDOWS_HANDOFF_TERMINALS.includes(terminal))
+  ) {
+    return null;
+  }
   // Without tmux the terminal app is the only place the agent can run.
   if (tmuxPath === null && terminal === "none") return null;
   return { enabled: true, tmuxPath, terminal };

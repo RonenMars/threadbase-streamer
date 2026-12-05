@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 
 vi.mock("child_process", () => ({ execFile: vi.fn() }));
+vi.mock("../src/platform", () => ({ locateExecutable: vi.fn() }));
 vi.mock("fs", async (orig) => ({ ...(await orig<typeof import("fs")>()), existsSync: vi.fn() }));
 
 import { execFile } from "child_process";
@@ -11,6 +12,7 @@ import {
   launchTerminal,
   tmuxHasClient,
 } from "../src/handoff/terminal";
+import { locateExecutable } from "../src/platform";
 
 const calls: { file: string; args: string[]; opts: { timeout?: number } }[] = [];
 
@@ -224,6 +226,82 @@ describe("handoff terminal", () => {
     it("rejects when the launch itself fails", async () => {
       scriptExec({ err: new Error("open failed") });
       await expect(launchAgentInTerminal("ghostty", run)).rejects.toThrow("open failed");
+    });
+  });
+
+  describe("Windows", () => {
+    // The wrapper is base64 UTF-16 on the command line: decode it, and play the terminal
+    // by writing the pid file its script names.
+    const decode = (args: string[]) =>
+      Buffer.from(args[args.indexOf("-EncodedCommand") + 1], "base64").toString("utf16le");
+    const withWinPid = (pid: number | null) => {
+      scriptExec();
+      const base = vi.mocked(execFile).getMockImplementation() as (...a: unknown[]) => void;
+      vi.mocked(execFile).mockImplementation(((
+        file: string,
+        args: string[],
+        ...rest: unknown[]
+      ) => {
+        const m = /Set-Content -Encoding ascii -LiteralPath '([^']+)'/.exec(decode(args));
+        if (m && pid !== null) writeFileSync(m[1], `${pid}\n`);
+        base(file, args, ...rest);
+      }) as never);
+    };
+    const run = {
+      cwd: "C:\\work\\it's",
+      argv: ["C:\\bin\\claude.cmd", "--resume", "a b"],
+      settleMs: 0,
+    };
+
+    it("finds Windows Terminal and the console only on win32, by the exe on PATH", () => {
+      vi.mocked(locateExecutable).mockImplementation((e) => (e === "wt.exe" ? "C:\\wt.exe" : null));
+      expect(installedTerminal("wt", "win32")).toEqual({
+        name: "Windows Terminal",
+        appPath: "C:\\wt.exe",
+      });
+      expect(installedTerminal("console", "win32")).toBeNull();
+      expect(installedTerminal("wt", "darwin")).toBeNull();
+    });
+
+    it("runs the agent in a new Windows Terminal window through a PowerShell wrapper", async () => {
+      withWinPid(process.pid);
+      await launchAgentInTerminal("wt", run);
+      expect(calls[0].file).toBe("wt.exe");
+      expect(calls[0].args.slice(0, 5)).toEqual([
+        "-w",
+        "new",
+        "powershell.exe",
+        "-NoProfile",
+        "-EncodedCommand",
+      ]);
+      const script = decode(calls[0].args);
+      expect(script).toContain("$PID | Set-Content");
+      expect(script).toContain("Set-Location -LiteralPath 'C:\\work\\it''s'");
+      expect(script).toMatch(/& 'C:\\bin\\claude\.cmd' '--resume' 'a b'$/);
+      expect(calls[0].opts).toEqual({ timeout: 3000 });
+    });
+
+    it("runs the agent in a console window through cmd start", async () => {
+      withWinPid(process.pid);
+      await launchAgentInTerminal("console", run);
+      expect(calls[0].file).toBe("cmd.exe");
+      expect(calls[0].args.slice(0, 6)).toEqual([
+        "/d",
+        "/c",
+        "start",
+        "",
+        "powershell.exe",
+        "-NoProfile",
+      ]);
+    });
+
+    it("rejects when the agent is already gone, or never started", async () => {
+      withWinPid(2 ** 22 + 12345);
+      await expect(launchAgentInTerminal("wt", run)).rejects.toThrow(/exited/);
+      withWinPid(null);
+      await expect(launchAgentInTerminal("wt", { ...run, startTimeoutMs: 150 })).rejects.toThrow(
+        /never started/,
+      );
     });
   });
 });

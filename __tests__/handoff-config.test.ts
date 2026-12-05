@@ -30,6 +30,22 @@ describe("handoff config", () => {
     expect(readHandoffConfig("darwin")?.terminal).toBe("terminal");
   });
 
+  it("on win32 reads only a tmux-less config with a Windows terminal", () => {
+    for (const terminal of ["wt", "console"] as const) {
+      writeHandoffConfig({ enabled: true, tmuxPath: null, terminal });
+      expect(readHandoffConfig("win32")).toEqual({ enabled: true, tmuxPath: null, terminal });
+    }
+    writeHandoffConfig({ enabled: true, tmuxPath: null, terminal: "ghostty" });
+    expect(readHandoffConfig("win32")).toBeNull();
+    writeHandoffConfig({ enabled: true, tmuxPath: tmux, terminal: "wt" });
+    expect(readHandoffConfig("win32")).toBeNull();
+    writeHandoffConfig({ enabled: true, tmuxPath: null, terminal: "none" });
+    expect(readHandoffConfig("win32")).toBeNull();
+    // Linux stays off however the file reads.
+    writeHandoffConfig({ enabled: true, tmuxPath: null, terminal: "wt" });
+    expect(readHandoffConfig("linux")).toBeNull();
+  });
+
   it("reads each supported terminal back, and iterm2 stays unknown", () => {
     for (const terminal of ["alacritty", "kitty", "wezterm", "rio"] as const) {
       writeHandoffConfig({ enabled: true, tmuxPath: null, terminal });

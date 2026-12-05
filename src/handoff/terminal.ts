@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { promisify } from "util";
+import { locateExecutable } from "../platform";
 import type { HandoffTerminal } from "./config";
 import { HANDOFF_TMUX_SESSION } from "./tmux";
 
@@ -14,6 +15,12 @@ export const TERMINAL_APPS = {
   kitty: { name: "kitty", appPath: "/Applications/kitty.app" },
   wezterm: { name: "WezTerm", appPath: "/Applications/WezTerm.app" },
   rio: { name: "Rio", appPath: "/Applications/Rio.app" },
+} as const;
+
+/** Windows terminals, keyed by the config value; `exe` is looked up on PATH. */
+export const WINDOWS_TERMINALS = {
+  wt: { name: "Windows Terminal", exe: "wt.exe" },
+  console: { name: "Console window", exe: "cmd.exe" },
 } as const;
 
 /**
@@ -34,8 +41,15 @@ export const TERMINAL_LAUNCH_TIMEOUT_MS = 3_000;
 /** The configured terminal app, or null for "none" or an app no longer on disk. */
 export function installedTerminal(
   terminal: HandoffTerminal,
-): (typeof TERMINAL_APPS)[keyof typeof TERMINAL_APPS] | null {
+  platform: NodeJS.Platform = process.platform,
+): { name: string; appPath: string } | null {
   if (terminal === "none") return null;
+  if (terminal === "wt" || terminal === "console") {
+    if (platform !== "win32") return null;
+    const { name, exe } = WINDOWS_TERMINALS[terminal];
+    const appPath = locateExecutable(exe);
+    return appPath ? { name, appPath } : null;
+  }
   const app = TERMINAL_APPS[terminal];
   return existsSync(app.appPath) ? app : null;
 }
@@ -51,6 +65,22 @@ export async function tmuxHasClient(tmuxPath: string): Promise<boolean> {
 }
 
 const shq = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+const psq = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+/**
+ * Windows has no `exec`, so a PowerShell wrapper records its own pid and runs the
+ * agent as its child: the pid lives as long as the agent does. The script goes in
+ * as base64 UTF-16, which needs no quoting for cmd.exe, wt or PowerShell.
+ */
+function windowsWrapper(pidFile: string, cwd: string, argv: string[]): string[] {
+  const script = `$PID | Set-Content -Encoding ascii -LiteralPath ${psq(pidFile)}; Set-Location -LiteralPath ${psq(cwd)}; & ${argv.map(psq).join(" ")}`;
+  return [
+    "powershell.exe",
+    "-NoProfile",
+    "-EncodedCommand",
+    Buffer.from(script, "utf16le").toString("base64"),
+  ];
+}
 
 /**
  * Run `argv` in `cwd` in a new window of `terminal`, with no tmux. A login
@@ -69,7 +99,12 @@ export async function launchAgentInTerminal(
   try {
     const pidFile = join(dir, "pid");
     const line = `echo $$ > ${shq(pidFile)}; cd ${shq(run.cwd)} && exec ${run.argv.map(shq).join(" ")}`;
-    await runTerminal(terminal, ["/bin/zsh", "-lc", line], `exec /bin/zsh -lc ${shq(line)}`);
+    const windows = terminal === "wt" || terminal === "console";
+    await runTerminal(
+      terminal,
+      windows ? windowsWrapper(pidFile, run.cwd, run.argv) : ["/bin/zsh", "-lc", line],
+      `exec /bin/zsh -lc ${shq(line)}`,
+    );
     const deadline = Date.now() + (run.startTimeoutMs ?? 10_000);
     let pid = 0;
     while (!pid) {
@@ -109,25 +144,29 @@ async function runTerminal(
   shellLine: string,
 ): Promise<void> {
   const [file, args] =
-    terminal !== "terminal"
-      ? [
-          "/usr/bin/open",
-          ["-na", TERMINAL_APPS[terminal].name, "--args", ...RUN_PREFIX[terminal], ...argv],
-        ]
-      : [
-          "/usr/bin/osascript",
-          [
-            "-e",
-            'tell application "Terminal"',
-            // do script runs a shell line: the line is quoted for the shell by the
-            // caller, then for AppleScript, whose string escapes match JSON's for paths.
-            "-e",
-            `do script ${JSON.stringify(shellLine)}`,
-            "-e",
-            "activate",
-            "-e",
-            "end tell",
-          ],
-        ];
+    terminal === "wt"
+      ? ["wt.exe", ["-w", "new", ...argv]]
+      : terminal === "console"
+        ? ["cmd.exe", ["/d", "/c", "start", "", ...argv]]
+        : terminal !== "terminal"
+          ? [
+              "/usr/bin/open",
+              ["-na", TERMINAL_APPS[terminal].name, "--args", ...RUN_PREFIX[terminal], ...argv],
+            ]
+          : [
+              "/usr/bin/osascript",
+              [
+                "-e",
+                'tell application "Terminal"',
+                // do script runs a shell line: the line is quoted for the shell by the
+                // caller, then for AppleScript, whose string escapes match JSON's for paths.
+                "-e",
+                `do script ${JSON.stringify(shellLine)}`,
+                "-e",
+                "activate",
+                "-e",
+                "end tell",
+              ],
+            ];
   await promisify(execFile)(file, args, { timeout: TERMINAL_LAUNCH_TIMEOUT_MS });
 }

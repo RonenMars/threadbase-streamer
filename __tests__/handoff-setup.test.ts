@@ -150,4 +150,26 @@ describe("tb-streamer handoff setup", () => {
     expect(noTmuxNote).toContain("brew install tmux");
     expect(noTmuxNote).not.toContain("tmux-only option");
   });
+
+  it("on Windows offers Windows Terminal and the console, never tmux", async () => {
+    const win = (answer: string, found: string[]) =>
+      run(answer, {
+        platform: "win32",
+        // A tmux on PATH must be ignored: Windows has no tmux handoff.
+        locate: (e: string) => (e === "tmux" || found.includes(e) ? "C:\\x" : null),
+      });
+    expect(await win("2", ["wt.exe", "cmd.exe"])).toBe(0);
+    expect(readHandoffConfig("win32")).toEqual({
+      enabled: true,
+      tmuxPath: null,
+      terminal: "console",
+    });
+    expect(out.join("\n")).toMatch(
+      /1\) Windows Terminal\n {2}2\) Console window\n {2}3\) Disable handoff/,
+    );
+    expect(out.join("\n")).not.toContain("tmux only");
+    expect(await win("1", ["cmd.exe"])).toBe(0);
+    expect(readHandoffConfig("win32")?.terminal).toBe("console");
+    expect(await win("1", [])).toBe(1);
+  });
 });
