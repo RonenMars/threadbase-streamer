@@ -65,7 +65,8 @@ export async function tmuxHasClient(tmuxPath: string): Promise<boolean> {
 }
 
 const shq = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
-const psq = (s: string) => `'${s.replaceAll("'", "''")}'`;
+// PowerShell also reads the curly single quotes as quote characters, so each one doubles too.
+const psq = (s: string) => `'${s.replace(/['\u2018\u2019\u201A\u201B]/g, (q) => q + q)}'`;
 
 /**
  * Windows has no `exec`, so a PowerShell wrapper records its own pid and runs the

@@ -295,6 +295,17 @@ describe("handoff terminal", () => {
       ]);
     });
 
+    it("doubles every PowerShell single-quote variant so a path cannot end its literal", async () => {
+      withWinPid(process.pid);
+      await launchAgentInTerminal("wt", {
+        ...run,
+        cwd: "C:\\a\u2018b\u2019c\u201Ad\u201Be'f; calc",
+      });
+      expect(decode(calls[0].args)).toContain(
+        "'C:\\a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be''f; calc'",
+      );
+    });
+
     it("rejects when the agent is already gone, or never started", async () => {
       withWinPid(2 ** 22 + 12345);
       await expect(launchAgentInTerminal("wt", run)).rejects.toThrow(/exited/);
