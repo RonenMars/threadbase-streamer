@@ -498,11 +498,17 @@ export const createMiscRoutes = (
       // configured terminal app does). Absent otherwise, so
       // mobile hides "Hand off to Terminal". openTerminal: the configured
       // terminal app is still on disk, so `{ openTerminal: true }` can open it.
+      // tmux: the hand-off goes to tmux (true) or straight to a terminal app
+      // (false, always on Windows); mobile reads an absent field as tmux.
       ...(handoff &&
         (handoff.tmuxPath || terminalApp) && {
           handoff: terminalApp
-            ? { openTerminal: true, terminalName: terminalApp.name }
-            : { openTerminal: false },
+            ? {
+                openTerminal: true,
+                terminalName: terminalApp.name,
+                tmux: handoff.tmuxPath !== null,
+              }
+            : { openTerminal: false, tmux: handoff.tmuxPath !== null },
         }),
     });
   });

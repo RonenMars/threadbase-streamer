@@ -501,7 +501,7 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
       (
         await fetch(`${baseUrl}/api/info`, { headers: { Authorization: `Bearer ${API_KEY}` } })
       ).json();
-    expect((await info()).handoff).toEqual({ openTerminal: false });
+    expect((await info()).handoff).toEqual({ openTerminal: false, tmux: true });
     vi.mocked(installedTerminal).mockReturnValue({
       name: "Ghostty",
       appPath: "/Applications/Ghostty.app",
@@ -511,7 +511,11 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
       tmuxPath: TMUX,
       terminal: "ghostty",
     });
-    expect((await info()).handoff).toEqual({ openTerminal: true, terminalName: "Ghostty" });
+    expect((await info()).handoff).toEqual({
+      openTerminal: true,
+      terminalName: "Ghostty",
+      tmux: true,
+    });
     expect(installedTerminal).toHaveBeenLastCalledWith("ghostty");
     vi.mocked(installedTerminal).mockImplementation((t) =>
       t === "terminal"
@@ -523,8 +527,25 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
       tmuxPath: TMUX,
       terminal: "terminal",
     });
-    expect((await info()).handoff).toEqual({ openTerminal: true, terminalName: "Terminal" });
+    expect((await info()).handoff).toEqual({
+      openTerminal: true,
+      terminalName: "Terminal",
+      tmux: true,
+    });
     expect(installedTerminal).toHaveBeenLastCalledWith("terminal");
+    // No tmux: advertised only while the terminal app exists, and says so.
+    vi.mocked(readHandoffConfig).mockReturnValue({
+      enabled: true,
+      tmuxPath: null,
+      terminal: "terminal",
+    });
+    expect((await info()).handoff).toEqual({
+      openTerminal: true,
+      terminalName: "Terminal",
+      tmux: false,
+    });
+    vi.mocked(installedTerminal).mockReturnValue(null);
+    expect((await info()).handoff).toBeUndefined();
     vi.mocked(readHandoffConfig).mockReturnValue(null);
     expect((await info()).handoff).toBeUndefined();
   });
