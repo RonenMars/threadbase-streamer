@@ -167,7 +167,8 @@ describe.skipIf(!TMUX)("tmux workspaces on a real tmux server", () => {
 
     // Control: the same path unescaped does run the job, so the check above can fail.
     tmux("new-window", "-d", "-c", evil, "/usr/bin/env", "--", "/usr/bin/tail", "-f", "/dev/null");
-    for (let i = 0; i < 40 && !existsSync(marker); i++)
+    // tmux runs the #() job asynchronously; a loaded CI runner took over 2 s.
+    for (let i = 0; i < 200 && !existsSync(marker); i++)
       await new Promise((res) => setTimeout(res, 50));
     expect(existsSync(marker)).toBe(true);
     delete process.env.TBW_TEST_MARK;
