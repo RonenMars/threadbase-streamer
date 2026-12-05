@@ -1,3 +1,9 @@
+## [1.160.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.3...v1.160.4) (2026-12-05)
+
+### Bug Fixes
+
+* **resume:** find a bound transcript the index has not seen yet ([#1380](https://github.com/RonenMars/threadbase-streamer/issues/1380)) ([597e8e0](https://github.com/RonenMars/threadbase-streamer/commit/597e8e0e2743213196fbc3e3fc07dd6f98d6cd94))
+
 ## [1.160.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.2...v1.160.3) (2026-12-05)
 
 ### Bug Fixes
