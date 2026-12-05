@@ -76,6 +76,7 @@ describe("RuntimeStore", () => {
       "010_add_managed_session_title_slots.sql",
       "011_create_session_peer_names.sql",
       "012_create_external_control_grants.sql",
+      "014_create_external_control_receipts.sql",
     ]);
     store.close();
 

@@ -2,6 +2,7 @@ import { createProgressDedupeLRU } from "./agent/dedupe";
 import { CLAUDE_CODE_PROVIDER } from "./providers";
 import type {
   DiscoveredProcess,
+  LiveControlProjection,
   ManagedSession,
   SessionCursor,
   SessionListPage,
@@ -84,6 +85,29 @@ export class SessionStore {
   }
   private managed = new Map<string, ManagedSession>();
   private discovered = new Map<number, DiscoveredProcess>();
+
+  // Connect live: set by the server only while the externalControl flag and
+  // the local setup are both on, so a server without the feature adds nothing.
+  private liveControlFor:
+    | ((d: DiscoveredProcess, conversationId: string) => LiveControlProjection | undefined)
+    | null = null;
+
+  setLiveControlProjector(
+    fn:
+      | ((d: DiscoveredProcess, conversationId: string) => LiveControlProjection | undefined)
+      | null,
+  ): void {
+    this.liveControlFor = fn;
+  }
+
+  private withLiveControl(
+    r: SessionResponse,
+    d: DiscoveredProcess,
+    conversationId: string,
+  ): SessionResponse {
+    const liveControl = this.liveControlFor?.(d, conversationId);
+    return liveControl ? { ...r, liveControl } : r;
+  }
 
   addManaged(session: ManagedSession): void {
     this.managed.set(session.id, session);
@@ -231,14 +255,18 @@ export class SessionStore {
       if (!this.visibility(d.conversationId)) continue;
       if (seenIds.has(d.conversationId) || this.ownsConversation(d.conversationId)) continue;
       results.push(
-        this.withPeerName(
-          discoveredToResponse(
-            d,
+        this.withLiveControl(
+          this.withPeerName(
+            discoveredToResponse(
+              d,
+              d.conversationId,
+              this.lastActivityFor(d.conversationId),
+              this.nameFor(d.conversationId),
+              this.projectIdFor,
+            ),
             d.conversationId,
-            this.lastActivityFor(d.conversationId),
-            this.nameFor(d.conversationId),
-            this.projectIdFor,
           ),
+          d,
           d.conversationId,
         ),
       );
@@ -268,14 +296,18 @@ export class SessionStore {
     if (this.ownsConversation(sessionId)) return null;
     for (const d of this.discovered.values()) {
       if (d.conversationId === sessionId) {
-        return this.withPeerName(
-          discoveredToResponse(
-            d,
+        return this.withLiveControl(
+          this.withPeerName(
+            discoveredToResponse(
+              d,
+              sessionId,
+              this.lastActivityFor(sessionId),
+              this.nameFor(sessionId),
+              this.projectIdFor,
+            ),
             sessionId,
-            this.lastActivityFor(sessionId),
-            this.nameFor(sessionId),
-            this.projectIdFor,
           ),
+          d,
           sessionId,
         );
       }

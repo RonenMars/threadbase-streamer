@@ -121,12 +121,23 @@ export const createSessionRoutes = (deps: ApiDeps) => {
     return alreadyHandled();
   });
 
+  // While a phone holds the Connect live writer lease, a lifecycle action on
+  // the same agent would pull the pane out from under it. Release first: one
+  // action never silently becomes another.
+  const leaseHeld = (id: string) => deps.externalControlService?.heldLease(id) ?? null;
+  const leaseConflict = {
+    error: "A device is connected live to this session; disconnect it first.",
+    code: "CONTROL_LEASE_HELD",
+  } as const;
+
   app.post("/:id/adopt", async (c) => {
+    if (leaseHeld(c.req.param("id"))) return c.json(leaseConflict, 409);
     await deps.handleAdopt(c.req.param("id"), c.env.outgoing);
     return alreadyHandled();
   });
 
   app.post("/:id/terminate", async (c) => {
+    if (leaseHeld(c.req.param("id"))) return c.json(leaseConflict, 409);
     await deps.handleTerminate(c.req.param("id"), c.env.outgoing);
     return alreadyHandled();
   });

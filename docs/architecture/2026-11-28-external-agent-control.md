@@ -1,7 +1,8 @@
 # External agent control ("Connect live") — phase 0 findings and phase 1
 
 **Date:** 2026-11-28
-**Status:** phase 1 implemented behind `externalControl` (off by default). Phases 2–4 not started.
+**Status:** phases 1 and 2 implemented behind `externalControl` (off by default). Phases 3–4 not started.
+Phase 2 is in its own section below.
 
 ## Problem
 
@@ -108,8 +109,84 @@ For input (phase 2) the same window exists between the last check and `send-keys
 - **`pipe-pane`, global hooks, or writing to `/dev/tty*`.** Rejected: each mutates the user's tmux or bypasses it.
 - **Grants over the API.** Rejected for phase 1: a remote caller could then grant itself. The grant is a local act by the user who owns the tmux server.
 
+## Phase 2: leases, input and receipts (2026-12-05)
+
+| Piece | Where |
+| --- | --- |
+| Input scope on grants (`tb-streamer external-control grant --input`) | `repository.ts`, `cli/externalControl.ts` |
+| Writer leases, in memory | `src/services/external-control/leases.ts` |
+| Action allowlist, request schemas, tmux argv | `src/services/external-control/input-policy.ts` |
+| Durable receipts (`runtime.db`, migration 014) | `src/services/external-control/receipts.ts` |
+| connect / renew / input / disconnect, `liveControl` projection | `service.ts`, `external-control.routes.ts`, `session-store.ts` |
+
+No file under `src/tmux/` changed: text still goes through `hexKeyArgs`, and a key is `send-keys -t %N <name>` with the name taken from a fixed table.
+
+### Grants
+
+A grant is view-only unless it was made with `--input`; phase 1 grants stay view-only after an upgrade. The CLI prints that typing from the phone is the same as typing at the desk and that nothing sends Enter on its own.
+There is still no API to create a grant.
+
+### Leases
+
+One writer per binding, any number of viewers. `connect` needs a device principal whose grant on the *current* binding has the input scope, and the `bindingId` the client saw: a different one is `409 EXTERNAL_BINDING_STALE` with `reason: "BINDING_CHANGED"`.
+TTL 30 s, renew every 10 s (`renewAfterMs`). A renew re-runs the whole bind and grant check, so a revoked grant or an exited agent ends the lease on the next renew. Another device's live lease is `409 CONTROL_LEASE_HELD`; the same device connecting again fences its own older lease.
+Leases live in memory: after a restart there is no connection left to hold one. Any bind that finds a different binding, or none, drops the session's leases.
+`disconnect` needs no tmux and no binding, so it works when the server or pane is already gone. It only releases the lease.
+While a lease is live, `POST /:id/adopt` and `/:id/terminate` answer `409 CONTROL_LEASE_HELD`: release first, so one action never becomes another.
+
+### Input
+
+`POST /api/sessions/:id/external-control/input`
+
+```json
+{
+  "bindingId": "ext_9f82…",
+  "leaseId": "lease_…",
+  "operationId": "op_6a2d…",
+  "expectedRevision": 0,
+  "screenRevision": "sc_…",
+  "action": { "type": "text", "text": "Review the current diff" }
+}
+```
+
+`action` is `{ type: "text", text }` (1 B–4 KiB UTF-8, no control characters, no newline) or `{ type: "key", key }` with `key` one of `enter`, `escape`, `tab`, `shift_tab`, `up`, `down`, `left`, `right`, `backspace`, `interrupt` (`C-c`). There is no raw keys field and no multi-key action.
+**Enter is never sent with text.** A pending approval reads Enter as consent, so the client submits with a second, explicit `key: enter` action.
+
+Checked in this order, inside a per-binding queue: an existing receipt for this device + binding + operation id; the bind; the grant's input scope; the lease; `expectedRevision` equal to the binding's input revision; the pane not in a mode; a fresh capture whose `screenRevision` equals the one the user saw; the agent still the pane's foreground owner.
+Then a `pending` receipt is written, and only then are keys sent.
+
+| Answer | Meaning |
+| --- | --- |
+| `200 { status: "accepted", operationId, revision }` | tmux accepted the command. Not that the agent read it. |
+| `200 { …, replayed: true }` | The same operation was already accepted; nothing was sent again. |
+| `409 REVISION_CHANGED` (`revision`) | Another write landed first. |
+| `409 SCREEN_CHANGED` (`screenRevision`) | The pane no longer shows what the user chose from. |
+| `409 INPUT_CONTEXT_UNVERIFIED` (`reason: PANE_IN_MODE`) | Copy mode or similar would swallow the keys. |
+| `409 OUTCOME_UNKNOWN` (`reason: pending\|unknown`) | The keys may have landed. Never retried; the user reviews the screen. |
+| `409 OPERATION_CONFLICT` | Same operation id, different request. |
+| `409 LEASE_NOT_HELD` / `CONTROL_LEASE_HELD` | Connect first / another device is connected. |
+| `409 EXTERNAL_BINDING_STALE`, `403 CONTROL_NOT_GRANTED` (`INPUT_NOT_GRANTED`, `DEVICE_CREDENTIAL_REQUIRED`), `429 RATE_LIMITED`, `503 TMUX_UNAVAILABLE`, `503 RECEIPTS_UNAVAILABLE`, `400 INVALID_REQUEST` | As named. A 400 never echoes the body. |
+
+### Receipts
+
+`external_control_receipts` in `runtime.db` (migration 014), keyed by device + binding + operation id, holding the request hash and never the text.
+`pending` before dispatch → `accepted` on tmux success, `rejected` for a known refusal (a stale revision or screen, a tmux exit status), `unknown` for a timeout. At boot every `pending` row becomes `unknown`: the process that wrote it died between writing and settling, so whether its keys landed cannot be known.
+Rows expire after 24 h. No code path re-dispatches a receipt.
+
+### `liveControl` on session responses
+
+External sessions carry `liveControl: { available, reason?, runtime: "tmux", capabilities: { screen, input }, bindingRevision? }` while the flag and the local setup are both on, absent otherwise.
+It is device-independent (it goes out on the broadcast session list): `available` means bound to one pane, not that this device may use it. The list is synchronous, so the field answers from the last bind and starts one background bind when that is older than 15 s; before the first one it reads `reason: "CHECKING"`.
+`/api/info` → `externalControl: { runtime: "tmux", screen: true, input: true, leases: true }`.
+`GET /external-control` gains, for a device whose grant has the input scope, `capabilities.input: true`, `keys` and `lease: { state: none | held_by_you | held_by_other, expiresAt? }`.
+
+### What phase 2 verified, and what it did not
+
+- Verified on Linux, tmux 3.4, stand-in processes: `__tests__/external-control-input-tmux.test.ts` connects, types `review; then stop #{pane_id} 🙂`, sees exactly those bytes and no newline, sends Enter, sees `\r`, and a bystander pane receives nothing; after the agent is killed and its shell takes the pane, connect is refused and the pane gets nothing more.
+- Not verified: macOS; a real Claude Code or Codex pane (whether the composer takes hex-typed text the way a terminal paste does, and how the permission gate reacts to `SCREEN_CHANGED` in practice). Those are the pilot gate before the flag goes on for anyone.
+- Not built: `external_control_state` / `external_screen_changed` WS events (clients poll the screen), structured prompt answers (phase 3), a desktop-typing warning stronger than the client copy.
+
 ## Next phases
 
-- **2**: writer lease (30 s TTL, per device and connection), `connect` / `renew` / `input` / `disconnect`, typed text and explicit key actions over `hexKeyArgs`, `external_control_receipts` (pending → accepted / rejected / unknown, never retried), `liveControl` on session responses, and the mobile Connect live screen.
 - **3**: provider adapters that recognise a verified composer and route prompt answers through the existing prompt registry.
 - **4**: control-mode streaming.

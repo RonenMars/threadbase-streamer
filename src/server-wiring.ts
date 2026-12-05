@@ -722,6 +722,7 @@ export type ApiDepsWiring = {
   sessionsRepo: () => SessionsRepository | null;
   cacheMetadataRepo: () => CacheMetadataRepository | null;
   runtimeStore: () => RuntimeStore | null;
+  externalControlService?: ApiDeps["externalControlService"];
   managedSessionsRepo: () => ManagedSessionsRepository | null;
   sessionVerdicts: () => Map<string, ReconcileVerdict>;
   relayState: () => RelayState;
@@ -800,6 +801,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     sessionsRepo: () => deps.sessionsRepo(),
     cacheMetadataRepo: () => deps.cacheMetadataRepo(),
     runtimeStore: () => deps.runtimeStore(),
+    externalControlService: deps.externalControlService,
     managedSessionsRepo: () => deps.managedSessionsRepo(),
     sessionVerdicts: () => deps.sessionVerdicts(),
     relayState: () => deps.relayState(),

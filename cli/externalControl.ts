@@ -10,6 +10,7 @@ import {
 } from "../src/services/external-control/config";
 import {
   type ExternalControlGrant,
+  type ExternalControlScope,
   MAX_GRANT_TTL_MS,
 } from "../src/services/external-control/repository";
 import type { ExternalBinding, ResolveResult } from "../src/services/external-control/resolver";
@@ -113,6 +114,7 @@ export interface GrantDeps {
     sessionId: string;
     bindingFingerprint: string;
     ttlMs: number;
+    scopes: ExternalControlScope[];
   }) => ExternalControlGrant;
 }
 
@@ -121,7 +123,7 @@ function describeBinding(b: ExternalBinding): string {
 }
 
 export async function runExternalControlGrant(
-  opts: { session: string; device: string; ttl: string; yes?: boolean },
+  opts: { session: string; device: string; ttl: string; yes?: boolean; input?: boolean },
   deps: GrantDeps,
 ): Promise<number> {
   const ttlMs = parseTtl(opts.ttl);
@@ -149,9 +151,18 @@ export async function runExternalControlGrant(
   }
   const b = result.binding;
   deps.log.info(`Session ${opts.session}: ${describeBinding(b)}`);
+  const what = opts.input
+    ? "view and TYPE INTO this pane (text and single keys, Enter included)"
+    : "view this pane";
   deps.log.info(
-    `Device: ${device.name ?? "(unnamed)"} (${opts.device}) may view this pane for ${opts.ttl}.`,
+    `Device: ${device.name ?? "(unnamed)"} (${opts.device}) may ${what} for ${opts.ttl}.`,
   );
+  if (opts.input) {
+    deps.log.info(
+      "Typing from the phone goes to the agent exactly as if typed here. It cannot stop " +
+        "anyone typing at this desk, and Threadbase never sends Enter on its own.",
+    );
+  }
   deps.log.info(
     "The grant ends if the agent exits, switches conversation, or the tmux server restarts.",
   );
@@ -167,6 +178,7 @@ export async function runExternalControlGrant(
     sessionId: opts.session,
     bindingFingerprint: b.fingerprint,
     ttlMs,
+    scopes: opts.input ? ["screen", "input"] : ["screen"],
   });
   deps.log.info(
     `Granted ${grant.grantId}, expires ${new Date(grant.expiresAt).toISOString()}. ` +
