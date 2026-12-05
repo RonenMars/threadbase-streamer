@@ -1,3 +1,9 @@
+## [1.160.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.2...v1.160.3) (2026-12-05)
+
+### Bug Fixes
+
+* **codex:** detect the usage-limit error printed with a curly apostrophe ([#1379](https://github.com/RonenMars/threadbase-streamer/issues/1379)) ([6cbb2db](https://github.com/RonenMars/threadbase-streamer/commit/6cbb2dbb2f12255d35942032717f58bde5efab00))
+
 ## [1.160.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.160.1...v1.160.2) (2026-12-04)
 
 ### Bug Fixes
