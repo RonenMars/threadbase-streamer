@@ -4,6 +4,16 @@ import { promisify } from "util";
 export const HANDOFF_TMUX_SESSION = "threadbase";
 export const HANDOFF_ATTACH_COMMAND = `tmux attach -t ${HANDOFF_TMUX_SESSION}`;
 
+/** `tmux -V` answers without a server: the binary the config names can run. */
+export async function probeTmux(tmuxPath: string): Promise<boolean> {
+  try {
+    await promisify(execFile)(tmuxPath, ["-V"], { timeout: 3_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Run `argv` in a new window of the `threadbase` tmux session, creating the
  * session detached when it is missing. argv goes to tmux directly, never

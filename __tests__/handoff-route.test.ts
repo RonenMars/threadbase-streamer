@@ -21,12 +21,14 @@ vi.mock("../src/handoff/config", async (orig) => ({
 vi.mock("../src/handoff/tmux", async (orig) => ({
   ...(await orig<typeof import("../src/handoff/tmux")>()),
   openTmuxWindow: vi.fn(),
+  probeTmux: vi.fn(),
 }));
 vi.mock("../src/handoff/terminal", async (orig) => ({
   ...(await orig<typeof import("../src/handoff/terminal")>()),
   installedTerminal: vi.fn(),
   tmuxHasClient: vi.fn(),
   launchTerminal: vi.fn(),
+  launchAgentInTerminal: vi.fn(),
 }));
 vi.mock("../src/platform", async (orig) => ({
   ...(await orig<typeof import("../src/platform")>()),
@@ -35,8 +37,13 @@ vi.mock("../src/platform", async (orig) => ({
 
 import { HANDOFF_TIMING } from "../src/api/handlers/sessions.handlers";
 import { readHandoffConfig } from "../src/handoff/config";
-import { installedTerminal, launchTerminal, tmuxHasClient } from "../src/handoff/terminal";
-import { openTmuxWindow } from "../src/handoff/tmux";
+import {
+  installedTerminal,
+  launchAgentInTerminal,
+  launchTerminal,
+  tmuxHasClient,
+} from "../src/handoff/terminal";
+import { openTmuxWindow, probeTmux } from "../src/handoff/tmux";
 import { LiveSessionManager } from "../src/live-session-manager";
 import { locateProviderExe } from "../src/platform";
 import { StreamerServer } from "../src/server";
@@ -44,6 +51,7 @@ import { StreamerServer } from "../src/server";
 const API_KEY = "tb_test_key_handoff_route";
 const SID = "7e1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b";
 const TMUX = "/opt/fake/tmux";
+const GHOSTTY = { name: "Ghostty", appPath: "/Applications/Ghostty.app" } as const;
 
 // Handoff is macOS-only (the config reader refuses other platforms). On Windows
 // a SIGINT always terminates, so the SIGKILL path can't be reached, and open
@@ -67,7 +75,9 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
     vi.mocked(installedTerminal).mockReturnValue(null);
     vi.mocked(tmuxHasClient).mockReset().mockResolvedValue(false);
     vi.mocked(launchTerminal).mockReset().mockResolvedValue();
+    vi.mocked(launchAgentInTerminal).mockReset().mockResolvedValue();
     vi.mocked(openTmuxWindow).mockReset().mockResolvedValue("%1");
+    vi.mocked(probeTmux).mockReset().mockResolvedValue(true);
     vi.mocked(locateProviderExe).mockReturnValue("/usr/local/bin/claude");
     tmpBase = mkdtempSync(join(tmpdir(), "threadbase-handoff-"));
     const configDir = join(tmpBase, "profile");
@@ -242,6 +252,15 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
         409,
         "AGENT_NOT_FOUND",
       ],
+      [
+        "tmux present but not runnable",
+        async () => {
+          await liveSession();
+          vi.mocked(probeTmux).mockResolvedValue(false);
+        },
+        409,
+        "TMUX_UNAVAILABLE",
+      ],
     ];
     it.each(cases)("%s", async (_name, setup, status, code) => {
       await setup();
@@ -252,6 +271,21 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
       expect(hold).not.toHaveBeenCalled();
       expect(openTmuxWindow).not.toHaveBeenCalled();
     });
+  });
+
+  it("on Windows, refuses a .cmd agent with an argument cmd.exe would act on, before stopping", async () => {
+    await liveSession({ model: "a&b" });
+    vi.mocked(locateProviderExe).mockReturnValue("C:\\npm\\claude.cmd");
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const hold = vi.spyOn(LiveSessionManager.prototype, "putOnHold");
+    try {
+      const res = await handoff();
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("HANDOFF_UNSAFE_ARGS");
+      expect(hold).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("a codex session bound only live resumes by its live bound id", async () => {
@@ -351,8 +385,53 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
     expect(openTmuxWindow).not.toHaveBeenCalled();
   });
 
+  describe("without tmux", () => {
+    beforeEach(() => {
+      vi.mocked(readHandoffConfig).mockReturnValue({
+        enabled: true,
+        tmuxPath: null,
+        terminal: "ghostty",
+      });
+      vi.mocked(installedTerminal).mockReturnValue(GHOSTTY);
+    });
+
+    it("runs the resume argv in the terminal app, whatever the body says", async () => {
+      await liveSession();
+      const res = await handoff("{}");
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json).toMatchObject({ status: "handed_off", terminalOpened: true });
+      expect(json).not.toHaveProperty("attachCommand");
+      expect(openTmuxWindow).not.toHaveBeenCalled();
+      expect(probeTmux).not.toHaveBeenCalled();
+      const [terminal, run] = vi.mocked(launchAgentInTerminal).mock.calls[0];
+      expect(terminal).toBe("ghostty");
+      expect(run.argv[0]).toBe("/usr/local/bin/claude");
+      expect(run.cwd).toBeTruthy();
+      expect(run.settleMs).toBe(HANDOFF_TIMING.settleMs);
+    });
+
+    it("409 TERMINAL_UNAVAILABLE before stopping when the app is gone", async () => {
+      await liveSession();
+      vi.mocked(installedTerminal).mockReturnValue(null);
+      const hold = vi.spyOn(LiveSessionManager.prototype, "putOnHold");
+      const res = await handoff("{}");
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("TERMINAL_UNAVAILABLE");
+      expect(hold).not.toHaveBeenCalled();
+      expect(launchAgentInTerminal).not.toHaveBeenCalled();
+    });
+
+    it("500 HANDOFF_LAUNCH_FAILED when the terminal launch fails", async () => {
+      await liveSession();
+      vi.mocked(launchAgentInTerminal).mockRejectedValue(new Error("open failed"));
+      const res = await handoff("{}");
+      expect(res.status).toBe(500);
+      expect((await res.json()).code).toBe("HANDOFF_LAUNCH_FAILED");
+    });
+  });
+
   describe("openTerminal", () => {
-    const GHOSTTY = { name: "Ghostty", appPath: "/Applications/Ghostty.app" } as const;
     beforeEach(() => {
       vi.mocked(readHandoffConfig).mockReturnValue({
         enabled: true,
@@ -437,7 +516,7 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
       (
         await fetch(`${baseUrl}/api/info`, { headers: { Authorization: `Bearer ${API_KEY}` } })
       ).json();
-    expect((await info()).handoff).toEqual({ openTerminal: false });
+    expect((await info()).handoff).toEqual({ openTerminal: false, tmux: true });
     vi.mocked(installedTerminal).mockReturnValue({
       name: "Ghostty",
       appPath: "/Applications/Ghostty.app",
@@ -447,7 +526,11 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
       tmuxPath: TMUX,
       terminal: "ghostty",
     });
-    expect((await info()).handoff).toEqual({ openTerminal: true, terminalName: "Ghostty" });
+    expect((await info()).handoff).toEqual({
+      openTerminal: true,
+      terminalName: "Ghostty",
+      tmux: true,
+    });
     expect(installedTerminal).toHaveBeenLastCalledWith("ghostty");
     vi.mocked(installedTerminal).mockImplementation((t) =>
       t === "terminal"
@@ -459,8 +542,25 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
       tmuxPath: TMUX,
       terminal: "terminal",
     });
-    expect((await info()).handoff).toEqual({ openTerminal: true, terminalName: "Terminal" });
+    expect((await info()).handoff).toEqual({
+      openTerminal: true,
+      terminalName: "Terminal",
+      tmux: true,
+    });
     expect(installedTerminal).toHaveBeenLastCalledWith("terminal");
+    // No tmux: advertised only while the terminal app exists, and says so.
+    vi.mocked(readHandoffConfig).mockReturnValue({
+      enabled: true,
+      tmuxPath: null,
+      terminal: "terminal",
+    });
+    expect((await info()).handoff).toEqual({
+      openTerminal: true,
+      terminalName: "Terminal",
+      tmux: false,
+    });
+    vi.mocked(installedTerminal).mockReturnValue(null);
+    expect((await info()).handoff).toBeUndefined();
     vi.mocked(readHandoffConfig).mockReturnValue(null);
     expect((await info()).handoff).toBeUndefined();
   });

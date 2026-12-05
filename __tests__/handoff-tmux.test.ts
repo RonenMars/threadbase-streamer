@@ -3,7 +3,7 @@ import { vi } from "vitest";
 vi.mock("child_process", () => ({ execFile: vi.fn() }));
 
 import { execFile } from "child_process";
-import { openTmuxWindow } from "../src/handoff/tmux";
+import { openTmuxWindow, probeTmux } from "../src/handoff/tmux";
 
 type Reply = { err?: Error; stdout?: string };
 const calls: string[][] = [];
@@ -112,5 +112,22 @@ describe("openTmuxWindow", () => {
   it("rejects when tmux itself fails", async () => {
     scriptTmux({ "new-window": { err: new Error("boom") } });
     await expect(openTmuxWindow("/opt/tmux", opts)).rejects.toThrow("boom");
+  });
+});
+
+describe("probeTmux", () => {
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  it("is true when the binary answers -V", async () => {
+    scriptTmux({ "-V": { stdout: "tmux 3.5a\n" } });
+    await expect(probeTmux("/opt/tmux")).resolves.toBe(true);
+    expect(calls).toEqual([["-V"]]);
+  });
+
+  it("is false when the binary cannot run", async () => {
+    scriptTmux({ "-V": { err: new Error("spawn ENOENT") } });
+    await expect(probeTmux("/opt/tmux")).resolves.toBe(false);
   });
 });

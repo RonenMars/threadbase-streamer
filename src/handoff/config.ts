@@ -2,14 +2,30 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
 
-export const HANDOFF_TERMINALS = ["none", "ghostty", "terminal"] as const;
+export const HANDOFF_TERMINALS = [
+  "none",
+  "ghostty",
+  "terminal",
+  "alacritty",
+  "kitty",
+  "wezterm",
+  "rio",
+  "iterm2",
+  "wt",
+  "console",
+] as const;
 export type HandoffTerminal = (typeof HANDOFF_TERMINALS)[number];
+/** The terminals a Windows handoff can open: Windows Terminal, or a plain console window. */
+export const WINDOWS_HANDOFF_TERMINALS: readonly HandoffTerminal[] = ["wt", "console"];
 
 /** `~/.threadbase/handoff.json`, written by `tb-streamer handoff setup`. */
 export interface HandoffConfig {
   enabled: boolean;
-  /** Absolute path resolved by setup from the user's shell PATH; launchd's PATH differs. */
-  tmuxPath: string;
+  /**
+   * Absolute path resolved by setup from the user's shell PATH; launchd's PATH differs.
+   * null: no tmux on this Mac, so a handoff runs the agent straight in `terminal`.
+   */
+  tmuxPath: string | null;
   /** App a handoff may open on the tmux session. Missing or unknown reads as "none". */
   terminal: HandoffTerminal;
 }
@@ -25,13 +41,14 @@ export function handoffConfigPath(): string {
  * re-running setup applies without a restart. /api/info, setup and the
  * endpoint all ask this one function, so they cannot disagree.
  *
- * macOS only for now: under systemd a tmux server the streamer starts lives in
+ * macOS and Windows; Windows has no tmux, so it always runs the agent straight in
+ * a terminal window. Linux is not supported: under systemd a tmux server the streamer starts lives in
  * the service's cgroup and dies with the next service restart.
  */
 export function readHandoffConfig(
   platform: NodeJS.Platform = process.platform,
 ): HandoffConfig | null {
-  if (platform !== "darwin") return null;
+  if (platform !== "darwin" && platform !== "win32") return null;
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(handoffConfigPath(), "utf8"));
@@ -39,11 +56,19 @@ export function readHandoffConfig(
     return null;
   }
   const c = raw as Partial<HandoffConfig> | null;
-  if (c?.enabled !== true || typeof c.tmuxPath !== "string" || !existsSync(c.tmuxPath)) {
+  if (c?.enabled !== true) return null;
+  const tmuxPath = c.tmuxPath;
+  if (tmuxPath !== null && (typeof tmuxPath !== "string" || !existsSync(tmuxPath))) return null;
+  const terminal = HANDOFF_TERMINALS.find((t) => t === c.terminal) ?? "none";
+  if (
+    platform === "win32" &&
+    (tmuxPath !== null || !WINDOWS_HANDOFF_TERMINALS.includes(terminal))
+  ) {
     return null;
   }
-  const terminal = HANDOFF_TERMINALS.find((t) => t === c.terminal) ?? "none";
-  return { enabled: true, tmuxPath: c.tmuxPath, terminal };
+  // Without tmux the terminal app is the only place the agent can run.
+  if (tmuxPath === null && terminal === "none") return null;
+  return { enabled: true, tmuxPath, terminal };
 }
 
 export function writeHandoffConfig(config: HandoffConfig): void {

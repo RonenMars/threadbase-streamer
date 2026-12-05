@@ -28,8 +28,19 @@ import { MAX_UPLOAD_RECORD_BYTES } from "../../e2ee/record";
 import type { ExternalTailManager } from "../../external-tails";
 import { handoffArgv } from "../../handoff/command";
 import { readHandoffConfig } from "../../handoff/config";
-import { installedTerminal, launchTerminal, tmuxHasClient } from "../../handoff/terminal";
-import { HANDOFF_ATTACH_COMMAND, HANDOFF_TMUX_SESSION, openTmuxWindow } from "../../handoff/tmux";
+import {
+  cmdShimUnsafe,
+  installedTerminal,
+  launchAgentInTerminal,
+  launchTerminal,
+  tmuxHasClient,
+} from "../../handoff/terminal";
+import {
+  HANDOFF_ATTACH_COMMAND,
+  HANDOFF_TMUX_SESSION,
+  openTmuxWindow,
+  probeTmux,
+} from "../../handoff/tmux";
 import type { LiveSessionManager } from "../../live-session-manager";
 import type { Logger } from "../../logger";
 import { locateProviderExe } from "../../platform";
@@ -2682,14 +2693,40 @@ export class SessionHandlers {
       json(res, 409, { error: "Agent CLI not found on this computer", code: "AGENT_NOT_FOUND" });
       return;
     }
+    // The config only proves the file exists; a tmux that cannot run would be
+    // found after the agent is already stopped.
+    const { tmuxPath } = config;
+    if (tmuxPath && !(await probeTmux(tmuxPath))) {
+      json(res, 409, { error: "tmux cannot run on this computer", code: "TMUX_UNAVAILABLE" });
+      return;
+    }
+    // No tmux: the terminal app is the only place the agent can run.
+    const direct = tmuxPath ? null : installedTerminal(config.terminal);
+    if (!tmuxPath && (!direct || config.terminal === "none")) {
+      json(res, 409, {
+        error: "No tmux, and the configured terminal app is not installed",
+        code: "TERMINAL_UNAVAILABLE",
+      });
+      return;
+    }
     const argv = [exe, ...handoffArgv(session, resumeId, this.claudeFlags)];
+    if (process.platform === "win32" && cmdShimUnsafe(argv)) {
+      json(res, 409, {
+        error: "An argument holds a character the agent's .cmd launcher would misread",
+        code: "HANDOFF_UNSAFE_ARGS",
+      });
+      return;
+    }
     const cwd = session.projectPath;
     const window = `${basename(cwd)}-${sessionId.slice(0, 6)}`;
 
     this.ptyManager.putOnHold(sessionId, "SIGINT", "handoff");
     this.discoveryCache = null;
 
-    if (!(await waitForProcessExit(pid, HANDOFF_TIMING.graceMs))) {
+    // Windows has no SIGINT for a ConPTY child (node-pty throws and putOnHold swallows it), so
+    // the grace period would only be a dead 5 s wait (real Windows run, 2026-12-05).
+    const graceMs = process.platform === "win32" ? 0 : HANDOFF_TIMING.graceMs;
+    if (!(await waitForProcessExit(pid, graceMs))) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {
@@ -2711,39 +2748,54 @@ export class SessionHandlers {
     }
 
     try {
-      await openTmuxWindow(config.tmuxPath, {
-        name: window,
-        cwd,
-        argv,
-        env: buildSpawnEnv(),
-        settleMs: HANDOFF_TIMING.settleMs,
-      });
+      if (tmuxPath) {
+        await openTmuxWindow(tmuxPath, {
+          name: window,
+          cwd,
+          argv,
+          env: buildSpawnEnv(),
+          settleMs: HANDOFF_TIMING.settleMs,
+        });
+      } else if (config.terminal !== "none") {
+        await launchAgentInTerminal(config.terminal, {
+          cwd,
+          argv,
+          settleMs: HANDOFF_TIMING.settleMs,
+        });
+      }
     } catch (err) {
-      this.log.warn("handoff: tmux launch failed", {
+      this.log.warn("handoff: launch failed", {
         event: "handoff.launch_failed",
         sessionId,
         error: err instanceof Error ? err.message : String(err),
       });
       json(res, 500, {
-        error: "Stopped here, but tmux did not start; resume it from the app",
+        error: tmuxPath
+          ? "Stopped here, but tmux did not start; resume it from the app"
+          : "Stopped here, but the terminal did not start; resume it from the app",
         code: "HANDOFF_LAUNCH_FAILED",
       });
       return;
     }
     // Again: a discovery during the stop wait cached a list without the tmux agent.
     this.discoveryCache = null;
-    this.log.info(`[handoff] session ${sessionId.slice(0, 8)} moved to tmux window ${window}`, {
-      event: "session.handoff",
-      sessionId,
-    });
+    this.log.info(
+      `[handoff] session ${sessionId.slice(0, 8)} moved to ${tmuxPath ? `tmux window ${window}` : "a terminal window"}`,
+      { event: "session.handoff", sessionId },
+    );
+    if (!tmuxPath) {
+      // The terminal was the launch itself, so there is no tmux session to name.
+      json(res, 200, { status: "handed_off", terminalOpened: true });
+      return;
+    }
     let terminalOpened: boolean | undefined;
     if (body.data.openTerminal) {
       terminalOpened = false;
       if (config.terminal !== "none" && installedTerminal(config.terminal)) {
         try {
           // An attached client already shows the new window: new-window makes it current.
-          if (!(await tmuxHasClient(config.tmuxPath))) {
-            await launchTerminal(config.terminal, config.tmuxPath);
+          if (!(await tmuxHasClient(tmuxPath))) {
+            await launchTerminal(config.terminal, tmuxPath);
           }
           terminalOpened = true;
         } catch (err) {
