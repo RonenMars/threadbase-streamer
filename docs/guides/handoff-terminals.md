@@ -28,9 +28,17 @@ It writes `$PID` to a pid file, sets the working directory and runs the agent as
 The same pid check as on macOS then applies: no pid within 10 s, or the process gone after 1 s, is a 500 `HANDOFF_LAUNCH_FAILED`.
 The agent's `.cmd` shims, such as an npm global install, work because PowerShell runs them.
 
-**Not tested on a real Windows machine.**
-The tests check the arguments passed to `wt.exe` and `cmd.exe` and the decoded script; nothing has run the window.
-Two things to try first: that `wt.exe` (an app execution alias) is found from the service's environment, and that stopping the streamer's own agent (SIGINT, then SIGKILL) frees the conversation on Windows as it does on macOS.
+**Run on a real Windows machine (2026-12-05), as a dev instance:** setup offers Windows Terminal and the console option, a handoff opens the agent resumed in the same conversation and folder, and the old agent and its hidden `conhost.exe` are gone afterwards.
+Three Windows behaviours the tests could not show:
+
+- `wt.exe` is an app execution alias, which `stat` refuses with `EACCES`, so the lookup falls back to `lstat` there; without that Windows Terminal was never offered.
+- A ConPTY child has no SIGINT, so on Windows the handoff skips the grace wait and goes straight to SIGKILL, and a hold calls node-pty's `kill()` with no signal, which also closes the ConPTY host.
+- The `console` option opens in Windows Terminal when Windows' default-terminal setting says so.
+
+A `.cmd` agent shim that gets an argument holding `&`, `|`, `<`, `>`, `^`, `%`, `"` or a line break is refused with 409 `HANDOFF_UNSAFE_ARGS` before the agent is stopped, because `cmd.exe` would read it as syntax.
+That guard is covered by unit tests only: the machine tested had a `claude.exe`, not a `.cmd`.
+
+**Still untested on Windows:** running as the Task Scheduler service (its environment may differ from a dev instance), a classic console window outside Windows Terminal, and Codex, Cursor and Copilot (only Claude was handed off).
 Git Bash, ConEmu, Cmder, Alacritty, WezTerm and kitty on Windows are not wired in.
 
 ## Supported terminal apps (macOS)
@@ -49,7 +57,10 @@ All but Terminal and iTerm2 are started as `open -na <app> --args …`, and the 
 | `iterm2` | iTerm2 | `/Applications/iTerm.app` | AppleScript `create window with default profile command` through `osascript` |
 
 The forms come from each app's CLI documentation.
-Tests check the arguments passed to `open`; none of them has been run against a real window of each app, so try yours after setup.
+Each of Ghostty, Terminal, iTerm2, WezTerm, kitty, Rio and Alacritty has been run in a real window (2026-12-05): the agent ran in the requested folder as a child of the app.
+
+- iTerm2 parses the command with its own rules and rejects nested quoting, so it is given `/bin/zsh -l <tmpdir>/run.zsh`; the script deletes its own directory and then runs the line.
+- Alacritty's release is only ad-hoc signed, so macOS blocks a first launch and Homebrew disabled its cask (2026-09-01). Download the `.dmg` from the Alacritty releases page, then clear the quarantine flag with `xattr -dr com.apple.quarantine /Applications/Alacritty.app` or right-click and Open.
 
 ## Not supported
 
