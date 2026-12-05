@@ -65,7 +65,9 @@ describe("confirmation tokens", () => {
   });
 });
 
-describe("launch profiles", () => {
+// Workspaces are refused on Windows (hostSupport), and these cases need POSIX
+// executables, exec bits and symlinks.
+describe.skipIf(process.platform === "win32")("launch profiles", () => {
   let dir: string;
   let exe: string;
 
