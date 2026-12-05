@@ -19,6 +19,27 @@ export interface HandoffSetupDeps {
   appExists?: (appPath: string) => boolean;
 }
 
+/** Shown by the picker's last entry: what a handoff needs, and who does not offer it. */
+function unsupportedTerminalsNote(hasTmux: boolean): string {
+  const supported = Object.values(TERMINAL_APPS)
+    .map((a) => a.name)
+    .join(", ");
+  return [
+    "Why isn't my terminal listed?",
+    "A handoff opens a new window that runs one command, with nothing typed. That needs an app that takes the command on its command line, or through AppleScript, and that is installed in /Applications.",
+    `Supported: ${supported}.`,
+    "Not supported, as far as we know:",
+    "  - iTerm2: runs a command only through AppleScript, which is not wired in yet.",
+    "  - Warp: has no documented way to open a window running a given command.",
+    "  - Hyper, Tabby: Electron apps with no command-line way to run a command in a new window.",
+    "  - Terminals inside VS Code, Zed or JetBrains: not standalone apps.",
+    "  - A supported app installed elsewhere, such as ~/Applications, is not found.",
+    hasTmux
+      ? "You can still pick the tmux-only option and attach from any terminal: tmux attach -t threadbase"
+      : "Installing tmux (brew install tmux) lets you attach from any terminal: tmux attach -t threadbase",
+  ].join("\n");
+}
+
 async function defaultAsk(question: string): Promise<string> {
   const rl = createInterface({ input: stdin, output: stdout });
   try {
@@ -50,7 +71,9 @@ export async function runHandoffSetup(deps: HandoffSetupDeps): Promise<number> {
   // Without tmux the terminal app is the only place a handoff can run the agent.
   if (!tmuxPath && terminals.length === 0) {
     deps.log.error(
-      "tmux not found on PATH and no terminal app (Ghostty, Terminal) found. Install tmux with: brew install tmux",
+      `tmux not found on PATH and no terminal app (${Object.values(TERMINAL_APPS)
+        .map((a) => a.name)
+        .join(", ")}) found. Install tmux with: brew install tmux`,
     );
     return 1;
   }
@@ -70,9 +93,16 @@ export async function runHandoffSetup(deps: HandoffSetupDeps): Promise<number> {
       ? `Hand off to Terminal moves a session from the app into tmux on this Mac.\n`
       : `tmux is not installed, so Hand off to Terminal will run the session straight in a terminal app (no tmux; brew install tmux adds it).\n`) +
       `Which terminal app should a handoff open, when you ask it to from the app?\n` +
-      options.map((o, i) => `  ${i + 1}) ${o.label}`).join("\n"),
+      [...options.map((o) => o.label), "Why isn't my terminal listed?"]
+        .map((label, i) => `  ${i + 1}) ${label}`)
+        .join("\n"),
   );
-  const answer = (await ask(`Choice [${defaultIndex + 1}]: `)).trim();
+  // The entry after the options only explains, then asks again.
+  let answer = (await ask(`Choice [${defaultIndex + 1}]: `)).trim();
+  while (answer === String(options.length + 1)) {
+    deps.log.info(unsupportedTerminalsNote(!!tmuxPath));
+    answer = (await ask(`Choice [${defaultIndex + 1}]: `)).trim();
+  }
   const chosen = answer === "" ? options[defaultIndex] : options[Number(answer) - 1];
   if (!chosen || (answer !== "" && !/^\d+$/.test(answer))) {
     deps.log.error(`Unknown choice "${answer}"; nothing changed.`);

@@ -10,6 +10,22 @@ import { HANDOFF_TMUX_SESSION } from "./tmux";
 export const TERMINAL_APPS = {
   ghostty: { name: "Ghostty", appPath: "/Applications/Ghostty.app" },
   terminal: { name: "Terminal", appPath: "/System/Applications/Utilities/Terminal.app" },
+  alacritty: { name: "Alacritty", appPath: "/Applications/Alacritty.app" },
+  kitty: { name: "kitty", appPath: "/Applications/kitty.app" },
+  wezterm: { name: "WezTerm", appPath: "/Applications/WezTerm.app" },
+  rio: { name: "Rio", appPath: "/Applications/Rio.app" },
+} as const;
+
+/**
+ * What each app takes before the command to run, after `open -na <app> --args`.
+ * From each app's CLI docs; Terminal is not here, it goes through AppleScript.
+ */
+const RUN_PREFIX = {
+  ghostty: ["-e"],
+  alacritty: ["-e"],
+  rio: ["-e"],
+  kitty: [],
+  wezterm: ["start", "--"],
 } as const;
 
 /** osascript can block on the macOS Automation permission prompt. */
@@ -53,7 +69,7 @@ export async function launchAgentInTerminal(
   try {
     const pidFile = join(dir, "pid");
     const line = `echo $$ > ${shq(pidFile)}; cd ${shq(run.cwd)} && exec ${run.argv.map(shq).join(" ")}`;
-    await runTerminal(terminal, ["-e", "/bin/zsh", "-lc", line], `exec /bin/zsh -lc ${shq(line)}`);
+    await runTerminal(terminal, ["/bin/zsh", "-lc", line], `exec /bin/zsh -lc ${shq(line)}`);
     const deadline = Date.now() + (run.startTimeoutMs ?? 10_000);
     let pid = 0;
     while (!pid) {
@@ -83,18 +99,21 @@ export async function launchTerminal(
   tmuxPath: string,
 ): Promise<void> {
   const attach = ["attach", "-t", HANDOFF_TMUX_SESSION];
-  await runTerminal(terminal, ["-e", tmuxPath, ...attach], `${shq(tmuxPath)} ${attach.join(" ")}`);
+  await runTerminal(terminal, [tmuxPath, ...attach], `${shq(tmuxPath)} ${attach.join(" ")}`);
 }
 
-/** ghosttyArgs go to Ghostty as argv; shellLine goes to Terminal's `do script`. */
+/** `argv` goes to the app as its run-a-command arguments; shellLine goes to Terminal's `do script`. */
 async function runTerminal(
   terminal: Exclude<HandoffTerminal, "none">,
-  ghosttyArgs: string[],
+  argv: string[],
   shellLine: string,
 ): Promise<void> {
   const [file, args] =
-    terminal === "ghostty"
-      ? ["/usr/bin/open", ["-na", "Ghostty", "--args", ...ghosttyArgs]]
+    terminal !== "terminal"
+      ? [
+          "/usr/bin/open",
+          ["-na", TERMINAL_APPS[terminal].name, "--args", ...RUN_PREFIX[terminal], ...argv],
+        ]
       : [
           "/usr/bin/osascript",
           [

@@ -55,6 +55,43 @@ describe("handoff terminal", () => {
     ]);
   });
 
+  it.each([
+    ["alacritty", "Alacritty", ["-e"]],
+    ["rio", "Rio", ["-e"]],
+    ["kitty", "kitty", []],
+    ["wezterm", "WezTerm", ["start", "--"]],
+  ] as const)(
+    "opens %s on the threadbase session with its own run-a-command form",
+    async (terminal, app, lead) => {
+      scriptExec();
+      await launchTerminal(terminal, "/opt/homebrew/bin/tmux");
+      expect(calls).toEqual([
+        {
+          file: "/usr/bin/open",
+          args: [
+            "-na",
+            app,
+            "--args",
+            ...lead,
+            "/opt/homebrew/bin/tmux",
+            "attach",
+            "-t",
+            "threadbase",
+          ],
+          opts: { timeout: 3000 },
+        },
+      ]);
+    },
+  );
+
+  it("reports the new terminal apps by their /Applications path", () => {
+    vi.mocked(existsSync).mockReturnValue(true);
+    expect(installedTerminal("alacritty")?.appPath).toBe("/Applications/Alacritty.app");
+    expect(installedTerminal("kitty")?.appPath).toBe("/Applications/kitty.app");
+    expect(installedTerminal("wezterm")?.appPath).toBe("/Applications/WezTerm.app");
+    expect(installedTerminal("rio")?.appPath).toBe("/Applications/Rio.app");
+  });
+
   it("opens Terminal through osascript, quoting the tmux path for the shell and AppleScript", async () => {
     scriptExec();
     await launchTerminal("terminal", "/opt/homebrew/bin/tmux");
@@ -149,6 +186,20 @@ describe("handoff terminal", () => {
         /^echo \$\$ > '[^']+'; cd '\/work\/it'\\''s' && exec '\/bin\/claude' '--resume' 'a b'$/,
       );
       expect(calls[0].opts).toEqual({ timeout: 3000 });
+    });
+
+    it.each([
+      ["alacritty", ["-na", "Alacritty", "--args", "-e"]],
+      ["kitty", ["-na", "kitty", "--args"]],
+      ["wezterm", ["-na", "WezTerm", "--args", "start", "--"]],
+      ["rio", ["-na", "Rio", "--args", "-e"]],
+    ] as const)("runs the agent in %s through the same login shell", async (terminal, lead) => {
+      withPid(process.pid);
+      await launchAgentInTerminal(terminal, run);
+      expect(calls[0].file).toBe("/usr/bin/open");
+      expect(calls[0].args.slice(0, lead.length)).toEqual(lead);
+      expect(calls[0].args.slice(lead.length, lead.length + 2)).toEqual(["/bin/zsh", "-lc"]);
+      expect(calls[0].args[lead.length + 2]).toMatch(/exec '\/bin\/claude' '--resume' 'a b'$/);
     });
 
     it("runs the agent in Terminal through the same login shell", async () => {

@@ -2,7 +2,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
 
-export const HANDOFF_TERMINALS = ["none", "ghostty", "terminal"] as const;
+export const HANDOFF_TERMINALS = [
+  "none",
+  "ghostty",
+  "terminal",
+  "alacritty",
+  "kitty",
+  "wezterm",
+  "rio",
+] as const;
 export type HandoffTerminal = (typeof HANDOFF_TERMINALS)[number];
 
 /** `~/.threadbase/handoff.json`, written by `tb-streamer handoff setup`. */

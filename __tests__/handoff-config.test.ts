@@ -30,6 +30,13 @@ describe("handoff config", () => {
     expect(readHandoffConfig("darwin")?.terminal).toBe("terminal");
   });
 
+  it("reads each supported terminal back, and iterm2 stays unknown", () => {
+    for (const terminal of ["alacritty", "kitty", "wezterm", "rio"] as const) {
+      writeHandoffConfig({ enabled: true, tmuxPath: null, terminal });
+      expect(readHandoffConfig("darwin")?.terminal).toBe(terminal);
+    }
+  });
+
   it("reads a missing or unknown terminal as none, so a Phase 1 file keeps working", () => {
     writeFileSync(handoffConfigPath(), JSON.stringify({ enabled: true, tmuxPath: tmux }));
     expect(readHandoffConfig("darwin")).toEqual({

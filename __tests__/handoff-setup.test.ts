@@ -82,7 +82,7 @@ describe("tb-streamer handoff setup", () => {
     expect(readHandoffConfig("darwin")).toMatchObject({ enabled: true, terminal: "none" });
     expect(await withApps("4", ["Ghostty", "Terminal"])).toBe(0);
     expect(readHandoffConfig("darwin")).toBeNull();
-    expect(await withApps("5", ["Ghostty", "Terminal"])).toBe(1);
+    expect(await withApps("6", ["Ghostty", "Terminal"])).toBe(1);
   });
 
   it("refuses off macOS, without tmux, and on an unknown choice", async () => {
@@ -111,5 +111,43 @@ describe("tb-streamer handoff setup", () => {
     expect(readHandoffConfig("darwin")).toBeNull();
     // No tmux and no terminal app: nothing can run the agent.
     expect(await noTmux("1", [])).toBe(1);
+  });
+
+  it("offers the new terminal apps in table order", async () => {
+    expect(
+      await run("3", { appExists: (p: string) => /Alacritty|kitty|WezTerm|Rio/.test(p) }),
+    ).toBe(0);
+    expect(out.join("\n")).toMatch(
+      /1\) Alacritty\n {2}2\) kitty\n {2}3\) WezTerm\n {2}4\) Rio\n {2}5\) Don't open a terminal/,
+    );
+    expect(readHandoffConfig("darwin")?.terminal).toBe("wezterm");
+  });
+
+  it("explains why a terminal is not listed, then asks again without changing anything", async () => {
+    const answers = ["5", "1"];
+    const questions: string[] = [];
+    const ask = async (q: string) => {
+      questions.push(q);
+      return answers.shift() ?? "";
+    };
+    const apps = (p: string) => /Ghostty|Terminal/.test(p);
+    expect(await run("", { ask, appExists: apps })).toBe(0);
+    // 1) Ghostty 2) Terminal 3) tmux only 4) Disable 5) the explanation.
+    expect(out.join("\n")).toContain("5) Why isn't my terminal listed?");
+    expect(questions).toHaveLength(2);
+    const note = out.find((m) => m.startsWith("Why isn't my terminal listed?")) ?? "";
+    for (const name of ["iTerm2", "Warp", "Hyper", "Tabby", "/Applications"]) {
+      expect(note).toContain(name);
+    }
+    expect(note).toContain("tmux-only option");
+    expect(note).toContain("tmux attach -t threadbase");
+    expect(readHandoffConfig("darwin")?.terminal).toBe("ghostty");
+    // Without tmux there is no tmux-only option to point at: it says to install tmux.
+    out.length = 0;
+    answers.push("4", "1");
+    expect(await run("", { ask, appExists: apps, locate: () => null })).toBe(0);
+    const noTmuxNote = out.find((m) => m.startsWith("Why isn't")) ?? "";
+    expect(noTmuxNote).toContain("brew install tmux");
+    expect(noTmuxNote).not.toContain("tmux-only option");
   });
 });
