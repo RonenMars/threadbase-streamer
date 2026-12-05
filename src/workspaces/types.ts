@@ -79,6 +79,21 @@ export interface WindowRow {
   serverGeneration: string | null;
 }
 
+/**
+ * What a pane was launched with, stored so a restart relaunches exactly this
+ * after re-checking it, never anything a request names. Never holds argv:
+ * a profile is referenced by id and revision, an agent by provider and the
+ * options that were validated at launch.
+ */
+export type PaneLaunch =
+  | { kind: "approved-profile"; profileId: string; revision: number }
+  | {
+      kind: "agent";
+      provider: "claude-code" | "codex-cli";
+      model?: string;
+      effort?: string;
+    };
+
 export interface PaneRow {
   id: string;
   windowId: string;
@@ -88,6 +103,7 @@ export interface PaneRow {
   serverGeneration: string | null;
   currentRunId: string | null;
   revision: number;
+  launch: PaneLaunch | null;
 }
 
 export interface RunRow {
@@ -101,6 +117,9 @@ export interface RunRow {
   startedAt: number;
   endedAt: number | null;
   exitCode: number | null;
+  profileRevision: number | null;
+  /** Set when the streamer ended the run itself; null for an exit tmux reported. */
+  endedReason: "closed" | "stopped" | null;
 }
 
 export interface WorkspaceRecord {
@@ -146,6 +165,27 @@ export interface WorkspaceSnapshot {
       capabilities: { screen: boolean; restart: boolean; close: boolean; input: boolean };
     }>;
   }>;
+}
+
+/** A process a close or stop would end, as shown in its impact preview. */
+export interface ImpactPane {
+  paneId: string;
+  role: PaneRole;
+  label: string;
+  processState: RunState;
+  /** Live processes in the pane: its own and every descendant. 0 for a dead pane. */
+  processCount: number;
+  conversation?: { provider: string; id: string };
+}
+
+export interface ImpactPreview {
+  /** Single-use, bound to this device, workspace, target and revision. */
+  confirmationToken: string;
+  expiresAt: string;
+  revision: number;
+  panes: ImpactPane[];
+  /** Closing the last pane ends the tmux session, and so the workspace. */
+  endsWorkspace: boolean;
 }
 
 export interface WorkspaceSummary {

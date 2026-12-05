@@ -77,6 +77,7 @@ describe("RuntimeStore", () => {
       "011_create_session_peer_names.sql",
       "012_create_external_control_grants.sql",
       "013_create_workspaces.sql",
+      "015_workspace_lifecycle.sql",
     ]);
     store.close();
 

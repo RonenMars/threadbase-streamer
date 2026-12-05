@@ -120,6 +120,9 @@ const ROUTE_CAPABILITIES: ReadonlyArray<[prefix: string, capability: Capability]
   // paths and process state, and creating one starts processes. The handler
   // additionally requires a device principal holding a local workspace grant.
   ["/api/workspaces", "session:control"],
+  // Same policy for the two workspace side resources (phase 2).
+  ["/api/workspace-profiles", "session:control"],
+  ["/api/workspace-operations", "session:control"],
   ["/api/push", "notifications"],
   // Writes are split off to session:control in requiredCapability().
   ["/api/saved-items", "history:read"],

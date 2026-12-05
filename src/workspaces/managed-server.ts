@@ -79,6 +79,33 @@ export function managedConfPath(socketPath: string): string {
   return join(dirname(socketPath), "tmux.conf");
 }
 
+/**
+ * The environment the dedicated server starts with, which every pane inherits.
+ * Drops what `createTmuxExec` drops (TMUX*) plus the markers of a Claude Code
+ * session the streamer may itself run inside: a `claude` launched in a pane
+ * that sees them treats itself as a nested child and writes no transcript
+ * (the same reason `buildSpawnEnv` strips them for the streamer's own PTYs).
+ */
+export function managedServerEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_")) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/** Opaque window name: nothing tmux's parser or formats react to. Display names stay in runtime.db. */
+export function windowNameFor(windowId: string): string {
+  return `w-${windowId.replace(/-/g, "").slice(0, 12)}`;
+}
+
+export interface LaunchedPane {
+  windowId: `@${number}`;
+  paneId: `%${number}`;
+  panePid: number;
+}
+
 export interface ManagedServerDeps {
   tmuxPath: string;
   socketPath: string;
@@ -113,6 +140,7 @@ export class ManagedServer {
       deps.startExec ??
       createTmuxExec(deps.tmuxPath, {
         startServer: { configPath: managedConfPath(deps.socketPath) },
+        env: managedServerEnv(),
       });
   }
 
@@ -236,5 +264,97 @@ export class ManagedServer {
     const server = await this.identify();
     if (!server) throw new TmuxError("server gone after provisioning", "TMUX_NO_SERVER");
     return { server, sessionId: sid, windowId: wid, paneId: pid, panePid: Number(ppid) };
+  }
+
+  // ── phase 2: process lifecycle ────────────────────────────────────────────
+  //
+  // Every target is an id this server returned and runtime.db bound in the
+  // current generation; callers verify that before calling. Never `-k`, never
+  // `kill-server`.
+
+  /** A new window in `sessionId` running `argv` directly, marked as our pane. */
+  async newWindow(opts: {
+    sessionId: string;
+    windowName: string;
+    cwd: string;
+    argv: readonly string[];
+    paneMarker: string;
+  }): Promise<LaunchedPane> {
+    if (!isSessionId(opts.sessionId)) throw new Error("invalid session id");
+    if (!/^w-[0-9a-f]{12}$/.test(opts.windowName)) throw new Error("not a managed window name");
+    const out = (
+      await this.exec(this.socketPath, [
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}|#{pane_id}|#{pane_pid}",
+        "-t",
+        `${opts.sessionId}:`,
+        "-n",
+        opts.windowName,
+        "-c",
+        escapeFormat(opts.cwd),
+        "--",
+        ...directArgv(opts.argv),
+      ])
+    ).trim();
+    const [wid, pid, ppid] = out.split("|");
+    if (!isWindowId(wid) || !isPaneId(pid) || !/^\d+$/.test(ppid ?? "")) {
+      throw new TmuxError("unexpected new-window output", "TMUX_FAILED");
+    }
+    await this.exec(this.socketPath, [
+      "set-option",
+      "-p",
+      "-t",
+      pid,
+      PANE_MARKER_OPTION,
+      opts.paneMarker,
+    ]);
+    return { windowId: wid, paneId: pid, panePid: Number(ppid) };
+  }
+
+  /**
+   * Run `argv` again in a dead pane. Without `-k`, tmux refuses a pane whose
+   * process is still alive, so a pane that came back to life between our
+   * check and this call is left alone rather than killed.
+   */
+  async respawnDeadPane(opts: {
+    paneId: string;
+    cwd: string;
+    argv: readonly string[];
+  }): Promise<number> {
+    if (!isPaneId(opts.paneId)) throw new Error("invalid pane id");
+    await this.exec(this.socketPath, [
+      "respawn-pane",
+      "-t",
+      opts.paneId,
+      "-c",
+      escapeFormat(opts.cwd),
+      "--",
+      ...directArgv(opts.argv),
+    ]);
+    const out = (
+      await this.exec(this.socketPath, [
+        "display-message",
+        "-p",
+        "-t",
+        opts.paneId,
+        "#{pane_pid}|#{pane_dead}",
+      ])
+    ).trim();
+    const m = /^(\d+)\|([01])$/.exec(out);
+    if (!m) throw new TmuxError("unexpected pane state", "TMUX_FAILED");
+    return Number(m[1]);
+  }
+
+  async killPane(paneId: string): Promise<void> {
+    if (!isPaneId(paneId)) throw new Error("invalid pane id");
+    await this.exec(this.socketPath, ["kill-pane", "-t", paneId]);
+  }
+
+  async killSession(sessionId: string): Promise<void> {
+    if (!isSessionId(sessionId)) throw new Error("invalid session id");
+    await this.exec(this.socketPath, ["kill-session", "-t", sessionId]);
   }
 }
