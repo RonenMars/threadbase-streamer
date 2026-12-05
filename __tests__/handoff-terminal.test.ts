@@ -165,7 +165,8 @@ describe("handoff terminal", () => {
         ...rest: unknown[]
       ) => {
         const line = args.find((a) => a.includes("echo $$ > ")) ?? "";
-        const m = /(\/[^'"\\\s]*tb-handoff-[^'"\\\s]+\/pid)/.exec(line);
+        // The pid path is the single-quoted token; a Windows temp dir has backslashes and a drive.
+        const m = /'([^']*tb-handoff-[^']+[\\/]pid)'/.exec(line);
         if (m && pid !== null) writeFileSync(m[1], `${pid}\n`);
         base(file, args, ...rest);
       }) as never);
