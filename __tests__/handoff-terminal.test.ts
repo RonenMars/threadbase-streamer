@@ -4,7 +4,7 @@ vi.mock("child_process", () => ({ execFile: vi.fn() }));
 vi.mock("fs", async (orig) => ({ ...(await orig<typeof import("fs")>()), existsSync: vi.fn() }));
 
 import { execFile } from "child_process";
-import { existsSync } from "fs";
+import { existsSync, writeFileSync } from "fs";
 import {
   installedTerminal,
   launchAgentInTerminal,
@@ -115,33 +115,64 @@ describe("handoff terminal", () => {
     expect(installedTerminal("ghostty")).toBeNull();
   });
 
-  it("runs the agent in Ghostty through a login shell, quoting cwd and argv", async () => {
-    scriptExec();
-    await launchAgentInTerminal("ghostty", {
-      cwd: "/work/it's",
-      argv: ["/bin/claude", "--resume", "a b"],
-    });
-    expect(calls).toEqual([
-      {
-        file: "/usr/bin/open",
-        args: [
-          "-na",
-          "Ghostty",
-          "--args",
-          "-e",
-          "/bin/zsh",
-          "-lc",
-          `cd '/work/it'\\''s' && exec '/bin/claude' '--resume' 'a b'`,
-        ],
-        opts: { timeout: 3000 },
-      },
-    ]);
-  });
+  describe("launchAgentInTerminal", () => {
+    // The wrapper line records its shell's pid first: stand in for the terminal app.
+    const withPid = (pid: number | null) => {
+      scriptExec();
+      const base = vi.mocked(execFile).getMockImplementation() as (...a: unknown[]) => void;
+      vi.mocked(execFile).mockImplementation(((
+        file: string,
+        args: string[],
+        ...rest: unknown[]
+      ) => {
+        const line = args.find((a) => a.includes("echo $$ > ")) ?? "";
+        const m = /(\/[^'"\\\s]*tb-handoff-[^'"\\\s]+\/pid)/.exec(line);
+        if (m && pid !== null) writeFileSync(m[1], `${pid}\n`);
+        base(file, args, ...rest);
+      }) as never);
+    };
+    const run = { cwd: "/work/it's", argv: ["/bin/claude", "--resume", "a b"], settleMs: 0 };
 
-  it("runs the agent in Terminal with do script", async () => {
-    scriptExec();
-    await launchAgentInTerminal("terminal", { cwd: "/work/app", argv: ["/bin/claude"] });
-    expect(calls[0].file).toBe("/usr/bin/osascript");
-    expect(calls[0].args[3]).toBe(`do script "cd '/work/app' && exec '/bin/claude'"`);
+    it("runs the agent in Ghostty through a login shell, quoting cwd and argv", async () => {
+      withPid(process.pid);
+      await launchAgentInTerminal("ghostty", run);
+      expect(calls[0].file).toBe("/usr/bin/open");
+      expect(calls[0].args.slice(0, 6)).toEqual([
+        "-na",
+        "Ghostty",
+        "--args",
+        "-e",
+        "/bin/zsh",
+        "-lc",
+      ]);
+      expect(calls[0].args[6]).toMatch(
+        /^echo \$\$ > '[^']+'; cd '\/work\/it'\\''s' && exec '\/bin\/claude' '--resume' 'a b'$/,
+      );
+      expect(calls[0].opts).toEqual({ timeout: 3000 });
+    });
+
+    it("runs the agent in Terminal through the same login shell", async () => {
+      withPid(process.pid);
+      await launchAgentInTerminal("terminal", { ...run, cwd: "/work/app" });
+      expect(calls[0].file).toBe("/usr/bin/osascript");
+      expect(calls[0].args[3]).toMatch(/^do script "exec \/bin\/zsh -lc '.*cd .*\/work\/app.*'"$/);
+    });
+
+    it("rejects when the agent is already gone after settling", async () => {
+      withPid(2 ** 22 + 12345);
+      await expect(launchAgentInTerminal("ghostty", run)).rejects.toThrow(/exited/);
+    });
+
+    it("rejects when the terminal never starts the agent", async () => {
+      withPid(null);
+      await expect(
+        launchAgentInTerminal("ghostty", { ...run, startTimeoutMs: 150 }),
+      ).rejects.toThrow(/never started/);
+    });
+
+    it("rejects when the launch itself fails", async () => {
+      scriptExec({ err: new Error("open failed") });
+      await expect(launchAgentInTerminal("ghostty", run)).rejects.toThrow("open failed");
+    });
   });
 });

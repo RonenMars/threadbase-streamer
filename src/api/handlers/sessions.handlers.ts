@@ -2746,9 +2746,11 @@ export class SessionHandlers {
           settleMs: HANDOFF_TIMING.settleMs,
         });
       } else if (config.terminal !== "none") {
-        // ponytail: `open`/osascript return once the app is asked, not once the
-        // agent runs, so an agent that dies at once is not caught as with tmux.
-        await launchAgentInTerminal(config.terminal, { cwd, argv });
+        await launchAgentInTerminal(config.terminal, {
+          cwd,
+          argv,
+          settleMs: HANDOFF_TIMING.settleMs,
+        });
       }
     } catch (err) {
       this.log.warn("handoff: launch failed", {

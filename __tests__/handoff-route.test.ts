@@ -393,6 +393,7 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
       expect(terminal).toBe("ghostty");
       expect(run.argv[0]).toBe("/usr/local/bin/claude");
       expect(run.cwd).toBeTruthy();
+      expect(run.settleMs).toBe(HANDOFF_TIMING.settleMs);
     });
 
     it("409 TERMINAL_UNAVAILABLE before stopping when the app is gone", async () => {

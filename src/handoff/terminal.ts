@@ -1,5 +1,7 @@
 import { execFile } from "child_process";
-import { existsSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { promisify } from "util";
 import type { HandoffTerminal } from "./config";
 import { HANDOFF_TMUX_SESSION } from "./tmux";
@@ -38,13 +40,41 @@ const shq = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
  * Run `argv` in `cwd` in a new window of `terminal`, with no tmux. A login
  * shell supplies the user's PATH, which `open` and launchd lack and the
  * agent's own CLI needs; `exec` leaves the agent as the window's process.
+ * The shell first records its pid, which `exec` keeps, so the launch can
+ * tell an agent that started from one that never did or died at once:
+ * rejects when no pid appears within `startTimeoutMs` or it is gone after
+ * `settleMs`, as tmux mode does for its pane.
  */
 export async function launchAgentInTerminal(
   terminal: Exclude<HandoffTerminal, "none">,
-  run: { cwd: string; argv: string[] },
+  run: { cwd: string; argv: string[]; settleMs: number; startTimeoutMs?: number },
 ): Promise<void> {
-  const line = `cd ${shq(run.cwd)} && exec ${run.argv.map(shq).join(" ")}`;
-  await runTerminal(terminal, ["-e", "/bin/zsh", "-lc", line], line);
+  const dir = mkdtempSync(join(tmpdir(), "tb-handoff-"));
+  try {
+    const pidFile = join(dir, "pid");
+    const line = `echo $$ > ${shq(pidFile)}; cd ${shq(run.cwd)} && exec ${run.argv.map(shq).join(" ")}`;
+    await runTerminal(terminal, ["-e", "/bin/zsh", "-lc", line], `exec /bin/zsh -lc ${shq(line)}`);
+    const deadline = Date.now() + (run.startTimeoutMs ?? 10_000);
+    let pid = 0;
+    while (!pid) {
+      try {
+        pid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10) || 0;
+      } catch {
+        // not written yet
+      }
+      if (pid) break;
+      if (Date.now() > deadline) throw new Error("terminal never started the agent");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await new Promise((resolve) => setTimeout(resolve, run.settleMs));
+    try {
+      process.kill(pid, 0);
+    } catch {
+      throw new Error(`agent process ${pid} exited`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Open `terminal` attached to the `threadbase` session; rejects on failure or timeout. */
