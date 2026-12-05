@@ -24,7 +24,12 @@ export interface StreamerTool<Shape extends ZodRawShapeCompat = ZodRawShapeCompa
   name: string;
   description: string;
   inputSchema: Shape;
-  handler: (args: ShapeOutput<Shape>, client: StreamerClient) => Promise<CallToolResult>;
+  /** `signal` aborts when the client cancels the call; only long-running tools read it. */
+  handler: (
+    args: ShapeOutput<Shape>,
+    client: StreamerClient,
+    signal?: AbortSignal,
+  ) => Promise<CallToolResult>;
 }
 
 /** A non-2xx answer; tools map the statuses they understand (404 → "no such session"). */
