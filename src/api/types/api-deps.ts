@@ -24,6 +24,7 @@ import type { LiveSessionManager } from "../../live-session-manager";
 import type { RelayState } from "../../relay/connector";
 import type { PendingPermission } from "../../server-wiring";
 import type { CacheIntegrityMonitor } from "../../services/cache-integrity/cacheIntegrityMonitor";
+import type { ExternalControlService } from "../../services/external-control/service";
 import type { HostPressureMonitor } from "../../services/host-pressure/hostPressure";
 import type { ExpoPushSender } from "../../services/push/expoPushSender";
 import type { Principal } from "../../services/security/capabilities";
@@ -98,6 +99,8 @@ export type ApiDeps = {
   cacheMetadataRepo: () => CacheMetadataRepository | null;
   /** Authoritative session registry (~/.threadbase/runtime.db). Null when it failed to open. */
   runtimeStore: () => RuntimeStore | null;
+  /** Connect live. Optional: when absent the routes build their own over runtimeStore. */
+  externalControlService?: ExternalControlService;
   /** Rows of that registry. Null when it failed to open. */
   managedSessionsRepo: () => ManagedSessionsRepository | null;
   /** This boot's reconcile verdicts, by session id. Empty before it has run. */

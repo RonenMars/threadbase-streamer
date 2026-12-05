@@ -707,6 +707,13 @@ export interface SessionResponse {
   /** See `ExternalTurn`. Only for external Claude sessions whose registry reports a state. */
   externalTurn?: ExternalTurn;
   /**
+   * Connect live eligibility of an external session (tmux). Absent when the
+   * server has no Connect live (flag off or not set up), and on managed
+   * sessions. Device-independent: whether this device may use it is
+   * `GET /api/sessions/:id/external-control`.
+   */
+  liveControl?: LiveControlProjection;
+  /**
    * Claude Code's peer name (`/rename`, or the name it derived), last seen in its
    * session registry; kept after the process exits. Not unique across sessions.
    */
@@ -1044,4 +1051,18 @@ export interface SessionRunner {
   hasSession(sessionId: string): boolean;
   listSessions(): ManagedSession[];
   dispose(): void;
+}
+
+/**
+ * The device-independent Connect live summary on a session response.
+ * `available` means the agent is bound to exactly one tmux pane right now.
+ * `reason: "CHECKING"` means no bind has run yet; the next read has one.
+ * Never carries a pid, tty, pane id or socket.
+ */
+export interface LiveControlProjection {
+  available: boolean;
+  reason?: string;
+  runtime: "tmux";
+  capabilities: { screen: boolean; input: boolean };
+  bindingRevision?: number;
 }

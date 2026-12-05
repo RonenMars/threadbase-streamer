@@ -1,8 +1,12 @@
 import type Database from "better-sqlite3";
 import { randomBytes } from "crypto";
 
-/** Phase 1 grants observation only; input scopes arrive with leases and receipts. */
-export const EXTERNAL_CONTROL_SCOPES = ["screen"] as const;
+/**
+ * `screen` lets a device view the pane; `input` additionally lets it hold the
+ * writer lease and type. Input is never implied: a grant made without it stays
+ * view-only, so an old phase 1 grant cannot start typing after an upgrade.
+ */
+export const EXTERNAL_CONTROL_SCOPES = ["screen", "input"] as const;
 export type ExternalControlScope = (typeof EXTERNAL_CONTROL_SCOPES)[number];
 
 export const MAX_GRANT_TTL_MS = 24 * 60 * 60 * 1000;

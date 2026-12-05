@@ -498,7 +498,11 @@ export const createMiscRoutes = (
       // `tb-streamer external-control setup` enabled it. Absent otherwise, so
       // mobile shows no Connect live entry. Whether one session is eligible is
       // that endpoint's answer, not this one's.
-      ...(externalControl && { externalControl: { runtime: "tmux", screen: true, input: false } }),
+      // `input: true` means this server has the lease and input routes; a
+      // device still needs a grant with the input scope to use them.
+      ...(externalControl && {
+        externalControl: { runtime: "tmux", screen: true, input: true, leases: true },
+      }),
     });
   });
 

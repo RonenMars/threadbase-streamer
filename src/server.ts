@@ -24,6 +24,7 @@ import {
   writeHonoResponse,
 } from "./api/handlers/http-helpers";
 import { SessionHandlers } from "./api/handlers/sessions.handlers";
+import { createExternalControlService } from "./api/routes/external-control.routes";
 import { describeE2eeCapability, E2EE_OFF_SWITCH } from "./api/routes/misc.routes";
 import { ALREADY_HANDLED } from "./api/routes/sessions.routes";
 import { mountWebSocket } from "./api/routes/ws.routes";
@@ -151,6 +152,8 @@ import { pruneAgentConversations } from "./services/conversations/pruneAgentConv
 import { refreshConversationCache } from "./services/conversations/refreshConversationCache";
 import { createSubagentCountNotifier } from "./services/conversations/subagentCountNotifier";
 import { startRuntimeDiagnostics } from "./services/diagnostics/runtimeDiagnostics";
+import { readExternalControlConfig } from "./services/external-control/config";
+import type { ExternalControlService } from "./services/external-control/service";
 import {
   createHostPressureMonitor,
   type HostPressureMonitor,
@@ -355,6 +358,7 @@ export class StreamerServer {
   private httpServer: ReturnType<typeof createServer>;
   private ptyManager: LiveSessionManager;
   private sessionStore: SessionStore;
+  private externalControlService: ExternalControlService;
   private wsHub: WSHub;
   private fileWatcher: ConversationWatcher;
   private sessionFileMap = new Map<string, string>(); // sessionId → JSONL filePath
@@ -777,6 +781,22 @@ export class StreamerServer {
       (id) => sessionPeerNamesFor(this.runtimeStore)?.get(id) ?? undefined,
       this.featureFlags.peerMessaging,
     );
+    this.externalControlService = createExternalControlService({
+      sessionStore: this.sessionStore,
+      runtimeStore: () => this.runtimeStore,
+    });
+    if (this.featureFlags.externalControl) {
+      // Read per call like the routes do, so `external-control setup --disable`
+      // takes the field off session responses without a restart.
+      let config: { at: number; on: boolean } | null = null;
+      this.sessionStore.setLiveControlProjector((d, id) => {
+        const now = Date.now();
+        if (!config || now - config.at > 5_000) {
+          config = { at: now, on: readExternalControlConfig() !== null };
+        }
+        return config.on ? this.externalControlService.projection(d, id) : undefined;
+      });
+    }
     this.wsHub = new WSHub();
     this.promptRegistry = new PromptRegistry({
       emit: (event) => {
@@ -1077,6 +1097,7 @@ export class StreamerServer {
       sessionsRepo: () => this.sessionsRepo,
       cacheMetadataRepo: () => this.cacheMetadataRepo,
       runtimeStore: () => this.runtimeStore,
+      externalControlService: this.externalControlService,
       managedSessionsRepo: () => this.managedSessionsRepo,
       sessionVerdicts: () => this.sessionVerdicts,
       relayState: () => this.relayState(),

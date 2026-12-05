@@ -799,10 +799,13 @@ program
   )
   .addCommand(
     new Command("grant")
-      .description("Let one paired device view one external agent's pane, for a limited time")
+      .description(
+        "Let one paired device view (or with --input, type into) one external agent's pane, for a limited time",
+      )
       .requiredOption("--session <id>", "Conversation id of the external session")
       .requiredOption("--device <id>", "Paired device id (see: tb-streamer devices list)")
       .option("--ttl <duration>", "How long the grant lasts, at most 24h", "1h")
+      .option("--input", "Also let the device type into the pane (view-only otherwise)", false)
       .option("-y, --yes", "Skip the confirmation prompt", false)
       .option("--db <path>", "runtime.db path (default: ~/.threadbase/runtime.db)")
       .action(async (opts) => {
@@ -847,7 +850,7 @@ program
             );
             return resolveBinding(proc, sessionId, deps);
           },
-          createGrant: (input) => grants.create({ ...input, scopes: ["screen"] }),
+          createGrant: (input) => grants.create(input),
         });
         store.close();
         process.exit(code);
