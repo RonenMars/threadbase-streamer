@@ -29,7 +29,12 @@ import type { ExternalTailManager } from "../../external-tails";
 import { handoffArgv } from "../../handoff/command";
 import { readHandoffConfig } from "../../handoff/config";
 import { installedTerminal, launchTerminal, tmuxHasClient } from "../../handoff/terminal";
-import { HANDOFF_ATTACH_COMMAND, HANDOFF_TMUX_SESSION, openTmuxWindow } from "../../handoff/tmux";
+import {
+  HANDOFF_ATTACH_COMMAND,
+  HANDOFF_TMUX_SESSION,
+  openTmuxWindow,
+  probeTmux,
+} from "../../handoff/tmux";
 import type { LiveSessionManager } from "../../live-session-manager";
 import type { Logger } from "../../logger";
 import { locateProviderExe } from "../../platform";
@@ -2680,6 +2685,12 @@ export class SessionHandlers {
     const exe = locateProviderExe(provider);
     if (!exe) {
       json(res, 409, { error: "Agent CLI not found on this computer", code: "AGENT_NOT_FOUND" });
+      return;
+    }
+    // The config only proves the file exists; a tmux that cannot run would be
+    // found after the agent is already stopped.
+    if (!(await probeTmux(config.tmuxPath))) {
+      json(res, 409, { error: "tmux cannot run on this computer", code: "TMUX_UNAVAILABLE" });
       return;
     }
     const argv = [exe, ...handoffArgv(session, resumeId, this.claudeFlags)];

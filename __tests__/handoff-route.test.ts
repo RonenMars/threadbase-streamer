@@ -21,6 +21,7 @@ vi.mock("../src/handoff/config", async (orig) => ({
 vi.mock("../src/handoff/tmux", async (orig) => ({
   ...(await orig<typeof import("../src/handoff/tmux")>()),
   openTmuxWindow: vi.fn(),
+  probeTmux: vi.fn(),
 }));
 vi.mock("../src/handoff/terminal", async (orig) => ({
   ...(await orig<typeof import("../src/handoff/terminal")>()),
@@ -36,7 +37,7 @@ vi.mock("../src/platform", async (orig) => ({
 import { HANDOFF_TIMING } from "../src/api/handlers/sessions.handlers";
 import { readHandoffConfig } from "../src/handoff/config";
 import { installedTerminal, launchTerminal, tmuxHasClient } from "../src/handoff/terminal";
-import { openTmuxWindow } from "../src/handoff/tmux";
+import { openTmuxWindow, probeTmux } from "../src/handoff/tmux";
 import { LiveSessionManager } from "../src/live-session-manager";
 import { locateProviderExe } from "../src/platform";
 import { StreamerServer } from "../src/server";
@@ -68,6 +69,7 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
     vi.mocked(tmuxHasClient).mockReset().mockResolvedValue(false);
     vi.mocked(launchTerminal).mockReset().mockResolvedValue();
     vi.mocked(openTmuxWindow).mockReset().mockResolvedValue("%1");
+    vi.mocked(probeTmux).mockReset().mockResolvedValue(true);
     vi.mocked(locateProviderExe).mockReturnValue("/usr/local/bin/claude");
     tmpBase = mkdtempSync(join(tmpdir(), "threadbase-handoff-"));
     const configDir = join(tmpBase, "profile");
@@ -241,6 +243,15 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
         },
         409,
         "AGENT_NOT_FOUND",
+      ],
+      [
+        "tmux present but not runnable",
+        async () => {
+          await liveSession();
+          vi.mocked(probeTmux).mockResolvedValue(false);
+        },
+        409,
+        "TMUX_UNAVAILABLE",
       ],
     ];
     it.each(cases)("%s", async (_name, setup, status, code) => {
