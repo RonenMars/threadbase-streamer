@@ -940,7 +940,9 @@ export class PTYManager implements SessionRunner {
     this.clearReadyFallback(sessionId);
     this.stopTurnHooks(sessionId);
     try {
-      session.process.kill(signal);
+      // node-pty's Windows kill() throws on any signal, so SIGINT never stopped the child nor
+      // closed its ConPTY host (a leaked conhost.exe per hold, real run 2026-12-05); no argument does both.
+      session.process.kill(process.platform === "win32" ? undefined : signal);
     } catch {
       // already dead
     }
