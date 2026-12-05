@@ -1,4 +1,7 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
+import { createMcpServer } from "../cli/mcp";
 import { StreamerHttpError } from "../cli/mcp/client";
 import { listProjectsTools } from "../cli/mcp/list-projects";
 import { searchConversationsTools } from "../cli/mcp/search-conversations";
@@ -249,5 +252,40 @@ describe("wait_for_turn handler", () => {
         }),
       ),
     ).rejects.toThrow("Session not found.");
+  });
+});
+
+describe("wait_for_turn through the MCP server", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("stops polling the streamer when the MCP client cancels the call", async () => {
+    vi.useFakeTimers();
+    let fetches = 0;
+    const fetchFn = (async () => {
+      fetches++;
+      return new Response(
+        JSON.stringify({ id: "s1", projectName: "tb", projectPath: "/p/tb", status: "running" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const server = createMcpServer({ baseUrl: "http://127.0.0.1:1", apiKey: "tb_k", fetchFn });
+    const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const client = new Client({ name: "cancel-test", version: "0.0.0" });
+    await client.connect(clientSide);
+
+    const ctl = new AbortController();
+    const call = client.callTool(
+      { name: "wait_for_turn", arguments: { sessionId: "s1", timeoutSeconds: 120 } },
+      undefined,
+      { signal: ctl.signal },
+    );
+    const settled = expect(call).rejects.toBeDefined();
+    await vi.advanceTimersByTimeAsync(POLL_MS / 2);
+    expect(fetches).toBe(1);
+    ctl.abort();
+    await settled;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+    expect(fetches).toBe(1);
   });
 });
