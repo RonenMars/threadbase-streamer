@@ -7,7 +7,7 @@ import {
   readHandoffConfig,
   writeHandoffConfig,
 } from "../src/handoff/config";
-import { TERMINAL_APPS, WINDOWS_TERMINALS } from "../src/handoff/terminal";
+import { macAppPath, TERMINAL_APPS, WINDOWS_TERMINALS } from "../src/handoff/terminal";
 import { HANDOFF_ATTACH_COMMAND } from "../src/handoff/tmux";
 import { locateExecutable } from "../src/platform";
 
@@ -42,11 +42,10 @@ function unsupportedTerminalsNote(hasTmux: boolean, windows: boolean): string {
     "A handoff opens a new window that runs one command, with nothing typed. That needs an app that takes the command on its command line, or through AppleScript, and that is installed in /Applications.",
     `Supported: ${supported}.`,
     "Not supported, as far as we know:",
-    "  - iTerm2: runs a command only through AppleScript, which is not wired in yet.",
     "  - Warp: has no documented way to open a window running a given command.",
     "  - Hyper, Tabby: Electron apps with no command-line way to run a command in a new window.",
     "  - Terminals inside VS Code, Zed or JetBrains: not standalone apps.",
-    "  - A supported app installed elsewhere, such as ~/Applications, is not found.",
+    "  - A supported app installed anywhere but /Applications or ~/Applications is not found.",
     hasTmux
       ? "You can still pick the tmux-only option and attach from any terminal: tmux attach -t threadbase"
       : "Installing tmux (brew install tmux) lets you attach from any terminal: tmux attach -t threadbase",
@@ -86,7 +85,7 @@ export async function runHandoffSetup(deps: HandoffSetupDeps): Promise<number> {
         .filter((t) => locate(WINDOWS_TERMINALS[t].exe))
         .map((t) => ({ label: WINDOWS_TERMINALS[t].name, enabled: true, terminal: t }))
     : (Object.keys(TERMINAL_APPS) as (keyof typeof TERMINAL_APPS)[])
-        .filter((t) => appExists(TERMINAL_APPS[t].appPath))
+        .filter((t) => macAppPath(t, appExists))
         .map((t) => ({ label: TERMINAL_APPS[t].name, enabled: true, terminal: t }));
   // Without tmux the terminal app is the only place a handoff can run the agent.
   if (!tmuxPath && terminals.length === 0) {

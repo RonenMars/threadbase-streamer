@@ -35,8 +35,8 @@ Git Bash, ConEmu, Cmder, Alacritty, WezTerm and kitty on Windows are not wired i
 
 ## Supported terminal apps (macOS)
 
-Each app is found at the path below; one installed elsewhere, such as `~/Applications`, is not found and does not appear in the picker.
-All but Terminal are started as `open -na <app> --args …`, and the command they run is `/bin/zsh -lc '<line>'`, so the login shell supplies your PATH.
+Each app is found at the path below or in `~/Applications`; one installed anywhere else is not found and does not appear in the picker.
+All but Terminal and iTerm2 are started as `open -na <app> --args …`, and the command they run is `/bin/zsh -lc '<line>'`, so the login shell supplies your PATH.
 
 | Config value | App | Path | Run-a-command form after `--args` |
 |---|---|---|---|
@@ -46,6 +46,7 @@ All but Terminal are started as `open -na <app> --args …`, and the command the
 | `kitty` | kitty | `/Applications/kitty.app` | `<cmd>` (positional) |
 | `wezterm` | WezTerm | `/Applications/WezTerm.app` | `start -- <cmd>` |
 | `rio` | Rio | `/Applications/Rio.app` | `-e <cmd>` |
+| `iterm2` | iTerm2 | `/Applications/iTerm.app` | AppleScript `create window with default profile command` through `osascript` |
 
 The forms come from each app's CLI documentation.
 Tests check the arguments passed to `open`; none of them has been run against a real window of each app, so try yours after setup.
@@ -56,7 +57,6 @@ As far as we know, and none of these was tried:
 
 | App | Why |
 |---|---|
-| iTerm2 | Runs a command in a new window only through AppleScript; that recipe is not written. It is the likeliest next addition. |
 | Warp | No documented way to open a window running a given command. |
 | Hyper, Tabby | Electron apps with no command-line way to run a command in a new window. |
 | Terminals inside VS Code, Zed, JetBrains | Not standalone apps; each would need its own integration. |

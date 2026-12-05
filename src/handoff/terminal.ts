@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
-import { tmpdir } from "os";
-import { join } from "path";
+import { homedir, tmpdir } from "os";
+import { basename, join } from "path";
 import { promisify } from "util";
 import { locateExecutable } from "../platform";
 import type { HandoffTerminal } from "./config";
@@ -15,6 +15,7 @@ export const TERMINAL_APPS = {
   kitty: { name: "kitty", appPath: "/Applications/kitty.app" },
   wezterm: { name: "WezTerm", appPath: "/Applications/WezTerm.app" },
   rio: { name: "Rio", appPath: "/Applications/Rio.app" },
+  iterm2: { name: "iTerm2", appPath: "/Applications/iTerm.app" },
 } as const;
 
 /** Windows terminals, keyed by the config value; `exe` is looked up on PATH. */
@@ -35,6 +36,16 @@ const RUN_PREFIX = {
   wezterm: ["start", "--"],
 } as const;
 
+/**
+ * True when a Windows agent is a `.cmd`/`.bat` shim and an argument holds a
+ * character cmd.exe would act on: PowerShell hands a shim to cmd.exe, which
+ * reads `&`, `|`, `%` and the rest as syntax whatever the quoting. Checked
+ * before the agent is stopped, so the session is left running.
+ */
+export function cmdShimUnsafe(argv: string[]): boolean {
+  return /\.(cmd|bat)$/i.test(argv[0] ?? "") && argv.slice(1).some((a) => /[&|<>^%"\r\n]/.test(a));
+}
+
 /** osascript can block on the macOS Automation permission prompt. */
 export const TERMINAL_LAUNCH_TIMEOUT_MS = 3_000;
 
@@ -50,8 +61,20 @@ export function installedTerminal(
     const appPath = locateExecutable(exe);
     return appPath ? { name, appPath } : null;
   }
-  const app = TERMINAL_APPS[terminal];
-  return existsSync(app.appPath) ? app : null;
+  const appPath = macAppPath(terminal);
+  return appPath ? { name: TERMINAL_APPS[terminal].name, appPath } : null;
+}
+
+/** Where a macOS terminal app is installed: /Applications, or a per-user ~/Applications. */
+export function macAppPath(
+  terminal: keyof typeof TERMINAL_APPS,
+  exists: (path: string) => boolean = existsSync,
+): string | null {
+  const { appPath } = TERMINAL_APPS[terminal];
+  if (exists(appPath)) return appPath;
+  // `open -na <name>` finds the app wherever it is, so the per-user copy launches too.
+  const own = join(homedir(), "Applications", basename(appPath));
+  return exists(own) ? own : null;
 }
 
 /** True when a terminal is already attached to the `threadbase` session. */
@@ -149,25 +172,39 @@ async function runTerminal(
       ? ["wt.exe", ["-w", "new", ...argv]]
       : terminal === "console"
         ? ["cmd.exe", ["/d", "/c", "start", "", ...argv]]
-        : terminal !== "terminal"
+        : terminal === "iterm2"
           ? [
-              "/usr/bin/open",
-              ["-na", TERMINAL_APPS[terminal].name, "--args", ...RUN_PREFIX[terminal], ...argv],
-            ]
-          : [
               "/usr/bin/osascript",
               [
                 "-e",
-                'tell application "Terminal"',
-                // do script runs a shell line: the line is quoted for the shell by the
-                // caller, then for AppleScript, whose string escapes match JSON's for paths.
-                "-e",
-                `do script ${JSON.stringify(shellLine)}`,
-                "-e",
-                "activate",
-                "-e",
-                "end tell",
+                // iTerm2 splits `command` shell-style and needs it to start with an executable
+                // path: the agent line already does once its `exec ` goes, the tmux line is wrapped.
+                `tell application "iTerm" to create window with default profile command ${JSON.stringify(
+                  shellLine.startsWith("exec ")
+                    ? shellLine.slice(5)
+                    : `/bin/zsh -lc ${shq(shellLine)}`,
+                )}`,
               ],
-            ];
+            ]
+          : terminal !== "terminal"
+            ? [
+                "/usr/bin/open",
+                ["-na", TERMINAL_APPS[terminal].name, "--args", ...RUN_PREFIX[terminal], ...argv],
+              ]
+            : [
+                "/usr/bin/osascript",
+                [
+                  "-e",
+                  'tell application "Terminal"',
+                  // do script runs a shell line: the line is quoted for the shell by the
+                  // caller, then for AppleScript, whose string escapes match JSON's for paths.
+                  "-e",
+                  `do script ${JSON.stringify(shellLine)}`,
+                  "-e",
+                  "activate",
+                  "-e",
+                  "end tell",
+                ],
+              ];
   await promisify(execFile)(file, args, { timeout: TERMINAL_LAUNCH_TIMEOUT_MS });
 }

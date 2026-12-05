@@ -46,8 +46,8 @@ describe("handoff config", () => {
     expect(readHandoffConfig("linux")).toBeNull();
   });
 
-  it("reads each supported terminal back, and iterm2 stays unknown", () => {
-    for (const terminal of ["alacritty", "kitty", "wezterm", "rio"] as const) {
+  it("reads each supported terminal back, and an unknown one reads as none", () => {
+    for (const terminal of ["alacritty", "kitty", "wezterm", "rio", "iterm2"] as const) {
       writeHandoffConfig({ enabled: true, tmuxPath: null, terminal });
       expect(readHandoffConfig("darwin")?.terminal).toBe(terminal);
     }
@@ -62,7 +62,7 @@ describe("handoff config", () => {
     });
     writeFileSync(
       handoffConfigPath(),
-      JSON.stringify({ enabled: true, tmuxPath: tmux, terminal: "iterm2" }),
+      JSON.stringify({ enabled: true, tmuxPath: tmux, terminal: "warp" }),
     );
     expect(readHandoffConfig("darwin")?.terminal).toBe("none");
   });

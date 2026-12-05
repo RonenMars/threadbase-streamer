@@ -136,7 +136,7 @@ describe("tb-streamer handoff setup", () => {
     expect(out.join("\n")).toContain("5) Why isn't my terminal listed?");
     expect(questions).toHaveLength(2);
     const note = out.find((m) => m.startsWith("Why isn't my terminal listed?")) ?? "";
-    for (const name of ["iTerm2", "Warp", "Hyper", "Tabby", "/Applications"]) {
+    for (const name of ["Warp", "Hyper", "Tabby", "/Applications"]) {
       expect(note).toContain(name);
     }
     expect(note).toContain("tmux-only option");

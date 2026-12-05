@@ -10,6 +10,7 @@ export const HANDOFF_TERMINALS = [
   "kitty",
   "wezterm",
   "rio",
+  "iterm2",
   "wt",
   "console",
 ] as const;

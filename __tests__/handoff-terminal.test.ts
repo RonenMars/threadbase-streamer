@@ -6,10 +6,13 @@ vi.mock("fs", async (orig) => ({ ...(await orig<typeof import("fs")>()), existsS
 
 import { execFile } from "child_process";
 import { existsSync, writeFileSync } from "fs";
+import { homedir } from "os";
 import {
+  cmdShimUnsafe,
   installedTerminal,
   launchAgentInTerminal,
   launchTerminal,
+  macAppPath,
   tmuxHasClient,
 } from "../src/handoff/terminal";
 import { locateExecutable } from "../src/platform";
@@ -154,6 +157,37 @@ describe("handoff terminal", () => {
     expect(installedTerminal("ghostty")).toBeNull();
   });
 
+  it("runs iTerm2 through osascript, in a login shell", async () => {
+    scriptExec();
+    await launchTerminal("iterm2", "/opt/homebrew/bin/tmux");
+    expect(calls[0].file).toBe("/usr/bin/osascript");
+    expect(calls[0].args).toEqual([
+      "-e",
+      `tell application "iTerm" to create window with default profile command "/bin/zsh -lc ''\\\\''/opt/homebrew/bin/tmux'\\\\'' attach -t threadbase'"`,
+    ]);
+  });
+
+  it("finds a macOS terminal app in ~/Applications when /Applications has none", () => {
+    const own = `${homedir()}/Applications/iTerm.app`;
+    expect(macAppPath("iterm2", (p) => p === own)).toBe(own);
+    expect(macAppPath("iterm2", (p) => p === "/Applications/iTerm.app")).toBe(
+      "/Applications/iTerm.app",
+    );
+    expect(macAppPath("iterm2", () => false)).toBeNull();
+    vi.mocked(existsSync).mockImplementation((p) => p === own);
+    expect(installedTerminal("iterm2")).toEqual({ name: "iTerm2", appPath: own });
+  });
+
+  it("flags a .cmd shim with a cmd.exe metacharacter in an argument, and nothing else", () => {
+    const shim = "C:\\npm\\claude.cmd";
+    expect(cmdShimUnsafe([shim, "--resume", "abc"])).toBe(false);
+    for (const bad of ["a&b", "a|b", "100%", 'a"b', "a^b", "a<b", "a>b", "a\nb"]) {
+      expect(cmdShimUnsafe([shim, bad])).toBe(true);
+    }
+    expect(cmdShimUnsafe(["C:\\x\\claude.exe", "a&b"])).toBe(false);
+    expect(cmdShimUnsafe(["C:\\x\\run.BAT", "a&b"])).toBe(true);
+  });
+
   describe("launchAgentInTerminal", () => {
     // The wrapper line records its shell's pid first: stand in for the terminal app.
     const withPid = (pid: number | null) => {
@@ -210,6 +244,16 @@ describe("handoff terminal", () => {
       await launchAgentInTerminal("terminal", { ...run, cwd: "/work/app" });
       expect(calls[0].file).toBe("/usr/bin/osascript");
       expect(calls[0].args[3]).toMatch(/^do script "exec \/bin\/zsh -lc '.*cd .*\/work\/app.*'"$/);
+    });
+
+    it("runs the agent in iTerm2 with a command that starts at the login shell, not at exec", async () => {
+      withPid(process.pid);
+      await launchAgentInTerminal("iterm2", { ...run, cwd: "/work/app" });
+      expect(calls[0].file).toBe("/usr/bin/osascript");
+      // iTerm2 refuses a command that does not start with an executable path (real run, 2026-12-05).
+      expect(calls[0].args[1]).toMatch(
+        /^tell application "iTerm" to create window with default profile command "\/bin\/zsh -lc 'echo /,
+      );
     });
 
     it("rejects when the agent is already gone after settling", async () => {
