@@ -1,3 +1,9 @@
+## [1.161.6](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.5...v1.161.6) (2026-12-05)
+
+### Bug Fixes
+
+* **deps:** bump @threadbase-sh/scanner from 0.28.0 to 0.28.1 ([#1387](https://github.com/RonenMars/threadbase-streamer/issues/1387)) ([531ed6e](https://github.com/RonenMars/threadbase-streamer/commit/531ed6efa72e4b25b2b072921e3cb008a94d31c5))
+
 ## [1.161.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.4...v1.161.5) (2026-12-05)
 
 ### Bug Fixes
