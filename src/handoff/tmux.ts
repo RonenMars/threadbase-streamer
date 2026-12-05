@@ -1,5 +1,6 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
+import { escapeFormat } from "../tmux/client";
 
 export const HANDOFF_TMUX_SESSION = "threadbase";
 export const HANDOFF_ATTACH_COMMAND = `tmux attach -t ${HANDOFF_TMUX_SESSION}`;
@@ -31,7 +32,18 @@ export async function openTmuxWindow(
   const place = exists
     ? ["new-window", "-P", "-F", "#{pane_id}", "-t", `${exact}:`]
     : ["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", HANDOFF_TMUX_SESSION];
-  const { stdout } = await exec([...place, "-n", opts.name, "-c", opts.cwd, "--", ...opts.argv]);
+  // tmux expands formats in `-c` and `-n`, and `#(cmd)` in `-c` runs `cmd` in a
+  // shell (measured on tmux 3.4): a project directory named `x#(...)` would
+  // run that command at handoff. `##` is a literal `#` in both.
+  const { stdout } = await exec([
+    ...place,
+    "-n",
+    escapeFormat(opts.name),
+    "-c",
+    escapeFormat(opts.cwd),
+    "--",
+    ...opts.argv,
+  ]);
   const paneId = stdout.trim();
 
   // ponytail: settleMs catches an agent that dies at once (bad id, bad flag),

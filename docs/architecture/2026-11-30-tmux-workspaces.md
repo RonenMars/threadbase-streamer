@@ -1,7 +1,7 @@
 # tmux Workspaces — phase 0 findings and phase 1
 
 **Date:** 2026-11-30
-**Status:** phase 1 implemented behind `tmuxWorkspaces` (off by default). Phases 2–5 not started.
+**Status:** phases 1 and 2 implemented behind `tmuxWorkspaces` (off by default). Phases 3–5 not started.
 **Builds on:** [Connect live](2026-11-28-external-agent-control.md), whose shared tmux client (`src/tmux/`) this reuses and extends.
 
 ## Problem
@@ -135,8 +135,94 @@ Markers are correlation hints only: a user can set the same options. Authority i
 - **Role enum:** adds `placeholder` for the inert first pane.
 - **Reconcile cadence:** boot plus throttled on read. No background timer yet; it would cost `ps`/`/proc` reads at idle for a feature nobody may be looking at.
 
+## Phase 2: process lifecycle (2026-12-05)
+
+| Piece | Where |
+| --- | --- |
+| Launch profiles: table, validation, approval check, cwd scope | runtime migration 015, `src/workspaces/launch-profiles.ts`, `WorkspacesRepository` |
+| `tb-streamer workspaces profile add\|list\|revoke` | `cli/workspaces.ts`, `cli/index.ts` |
+| Agent argv for a terminal: resume (`handoffArgv`) and fresh (`freshTerminalArgv`) | `src/handoff/command.ts` |
+| tmux primitives: `new-window`, `respawn-pane` (no `-k`), `kill-pane`, `kill-session` | `src/workspaces/managed-server.ts` |
+| Confirmation tokens | `src/workspaces/confirmations.ts` |
+| Launch, restart, close/stop with previews, screen, receipts, recovery | `src/workspaces/service.ts` |
+| Resume collision probe for a workspace pane | `SessionHandlers.workspaceResumeGuard` |
+| Routes | `src/api/routes/workspaces.routes.ts`, `src/api/routes/workspace-aux.routes.ts` |
+
+### Launch profiles
+
+A non-agent pane runs only a profile approved on the machine:
+
+```bash
+tb-streamer workspaces profile add metro-dev --label Metro --role dev-server --cwd apps/mobile -- /opt/homebrew/bin/npx expo start
+```
+
+The executable must be absolute (no PATH lookup, no shell) and every argument must pass `directArgv` (no element ending in `;`, no NUL).
+`--cwd` is relative to the workspace's project; at launch it is realpath'd and must still be inside the project, so a symlink out of it is refused.
+The profile stores the executable's realpath at approval; if the path now resolves elsewhere (an upgrade, a swapped binary) the launch is refused with `EXECUTABLE_CHANGED` until it is approved again.
+Re-adding an id makes a new revision. A request names the revision it was shown, and a pane restarts only at the revision it ran, so any change to the command, argv or cwd scope un-approves every earlier use.
+No environment values are stored. `GET /api/workspace-profiles` shows id, revision, label and role only.
+
+### Agents
+
+`kind: "agent"` launches Claude Code or Codex (Cursor and Copilot are refused, `PROVIDER_UNSUPPORTED`: neither has exact pid → conversation evidence yet).
+argv comes from the same builders as Hand off to Terminal, so the pane gets the server-wide Claude flags and the default model/effort, and none of the streamer-PTY-only flags (`--settings`, `--permission-mode`).
+A fresh Claude gets `--session-id <uuid>`, as the streamer's own PTY start does.
+The conversation is bound to the run only on the same exact evidence process discovery uses: Claude's `~/.claude/sessions/<pid>.json`, Codex's one open rollout. The pane's pid is the agent's (`env` execs it). A Claude link is re-read each refresh, since `/clear` changes it.
+A resume is refused when any workspace run that may be alive already carries the conversation (`CONVERSATION_BUSY`, `reason: WORKSPACE_RUN`), then passes the resume probe: a live PTY here, a Codex rollout held open, a transcript written in the busy window, or a discovered process resuming it. There is no `force`. A conversation from another project is refused (`CONVERSATION_PROJECT_MISMATCH`): the agent resumes by its working directory.
+The dedicated server now starts without `CLAUDECODE` / `CLAUDE_CODE_*` in its environment, for the reason `buildSpawnEnv` strips them.
+
+A workspace agent is also an External session to process discovery, like any agent in a terminal.
+
+### Mutations
+
+Every mutation is: replay check → reconcile → preconditions → intent (pending receipt plus any new rows) → one tmux command at verified ids → reconcile → receipt.
+A refused precondition writes no receipt and runs no tmux command.
+
+| Route | Body | Notes |
+| --- | --- | --- |
+| `POST /api/workspaces/:id/panes` | `{ operationId, expectedRevision, label, role?, launch, placement? }` | `201 { operationId, paneId, runId, workspace }`. One window per pane (`placement.kind: "new-window"`). 12 open panes max. |
+| `GET /api/workspaces/:id/panes/:paneId/screen` | — | `read` grant. `capturePane`: 200 history lines, 256 KiB, control bytes stripped, never stored. A dead pane shows its last screen. |
+| `POST /api/workspaces/:id/panes/:paneId/restart` | `{ operationId, expectedRevision }` | Only a pane tmux reports dead (`PROCESS_STILL_RUNNING` otherwise). Relaunches the pane's stored launch after the same checks, as a new run. An agent with a bound conversation resumes it; otherwise starts fresh. |
+| `POST /api/workspaces/:id/panes/:paneId/close-preview` | — | `{ confirmationToken, expiresAt, revision, panes: [{ paneId, role, label, processState, processCount, conversation? }], endsWorkspace }` |
+| `POST /api/workspaces/:id/panes/:paneId/close` | `{ operationId, confirmationToken }` | `kill-pane`. Run recorded `exited`, `ended_reason: closed`; pane leaves the topology, history kept. |
+| `POST /api/workspaces/:id/stop-preview` | — | Refused (`WORKSPACE_NOT_VERIFIED`, `reason` = drift kinds) while any pane is unmanaged, moved, linked or unverified. |
+| `POST /api/workspaces/:id/stop` | `{ operationId, confirmationToken }` | `kill-session`, never `kill-server`. Runs `exited`, `ended_reason: stopped`; workspace `stopped`. |
+| `GET /api/workspace-operations/:operationId` | — | The receipt, to the device that submitted it only (404 to anyone else). |
+
+`expectedRevision` that is not current answers `409 WORKSPACE_STALE` with the current `revision`; the client refreshes, it does not retry blindly.
+A confirmation token is single-use, lives 60 s in memory, and is bound to the device, workspace, kind, target, revision and an impact hash (pane ids, run ids, pids, process start identities, states). Any topology change between preview and confirm, a streamer restart, or a token used against a different target answers `409 CONFIRMATION_REQUIRED` (`CONFIRMATION_EXPIRED` after 60 s).
+A replayed `operationId` returns its stored receipt with `200` and touches nothing; a different body under the same id is `409 OPERATION_CONFLICT`.
+
+Snapshot capabilities are now live: `launch` (active/degraded, not stale, under the pane limit), `stop` (active), per pane `screen` and `close` (the pane is bound in the current server generation and has no drift), `restart` (also dead, and launched by us). `input` stays `false`.
+
+### Uncertain outcomes
+
+A dispatch that fails or times out, or a pending receipt found at the next refresh (the streamer died mid-operation), is settled from what tmux shows:
+
+| Operation | Seen | Result |
+| --- | --- | --- |
+| launch | a live pane with the operation's pane marker | bound as a new run, receipt `succeeded` |
+| launch | no such pane | logical pane closed (it never existed), receipt `failed` |
+| restart | the pane alive with a different pid | bound as a new run |
+| restart | still dead | `failed` |
+| close / stop | the pane / session gone | applied, `succeeded` |
+| close / stop | still there | `failed` |
+| any | server unreachable | receipt `unknown` (`OUTCOME_UNKNOWN`) |
+
+Nothing is re-run and nothing is killed to compensate.
+
+### Verified (Linux, tmux 3.4, 2026-12-05)
+
+`__tests__/workspaces-lifecycle-tmux.test.ts` on a private socket with fixture processes: profile launch into a marked window, receipt replay, zero tmux mutations on stale/unapproved/revoked/symlink-escape/read-only requests, hostile argv (`#(touch …)`, `$HOME`, `a ; b`) delivered verbatim with no command run, subdir cwd, restart of a dead pane only (new run, same logical pane, other pane untouched), refusal at a changed profile revision, close behind a token invalidated by a topology change, stop refused with an unmanaged pane and then applied (unrelated server untouched), agent launch with `--session-id`, conversation binding from injected pid evidence, both resume refusals, and recovery of a launch from its pane marker.
+
+### Not verified
+
+- macOS, still: nothing here has run on a Mac, and persistence under launchd remains unmeasured.
+- A real Claude Code or Codex in a pane. The agent test uses a stand-in script; real registry/rollout binding is the existing process-discovery code, not re-tested against a live agent here.
+- `workspaceResumeGuard` against a real conversation (it reuses `resumeSession`'s probe pieces; the workspace tests inject the guard).
+- Process counts in previews come from `ps`; tests inject them.
+
 ## Next phases (from the spec)
 
-- **2**: locally approved launch profiles, provider launch via the existing builders, run binding, screen snapshots, restart/close/stop with confirmation and operation receipts, `workspace_launch_profiles`.
 - **3**: mobile workspace overview, scoped events, desktop attach, diagnostics; macOS pilot, Linux after deployment validation.
 - **4–5**: topology moves and templates; control-mode streaming and terminal input.
