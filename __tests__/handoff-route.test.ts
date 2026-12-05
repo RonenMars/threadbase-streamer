@@ -273,6 +273,21 @@ describe.skipIf(process.platform === "win32")("POST /api/sessions/:id/handoff", 
     });
   });
 
+  it("on Windows, refuses a .cmd agent with an argument cmd.exe would act on, before stopping", async () => {
+    await liveSession({ model: "a&b" });
+    vi.mocked(locateProviderExe).mockReturnValue("C:\\npm\\claude.cmd");
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const hold = vi.spyOn(LiveSessionManager.prototype, "putOnHold");
+    try {
+      const res = await handoff();
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("HANDOFF_UNSAFE_ARGS");
+      expect(hold).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("a codex session bound only live resumes by its live bound id", async () => {
     await liveSession({ provider: "codex-cli" });
     vi.mocked(locateProviderExe).mockReturnValue("/usr/local/bin/codex");

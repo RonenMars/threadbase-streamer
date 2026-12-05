@@ -29,6 +29,7 @@ import type { ExternalTailManager } from "../../external-tails";
 import { handoffArgv } from "../../handoff/command";
 import { readHandoffConfig } from "../../handoff/config";
 import {
+  cmdShimUnsafe,
   installedTerminal,
   launchAgentInTerminal,
   launchTerminal,
@@ -2709,6 +2710,13 @@ export class SessionHandlers {
       return;
     }
     const argv = [exe, ...handoffArgv(session, resumeId, this.claudeFlags)];
+    if (process.platform === "win32" && cmdShimUnsafe(argv)) {
+      json(res, 409, {
+        error: "An argument holds a character the agent's .cmd launcher would misread",
+        code: "HANDOFF_UNSAFE_ARGS",
+      });
+      return;
+    }
     const cwd = session.projectPath;
     const window = `${basename(cwd)}-${sessionId.slice(0, 6)}`;
 
