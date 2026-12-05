@@ -2723,7 +2723,10 @@ export class SessionHandlers {
     this.ptyManager.putOnHold(sessionId, "SIGINT", "handoff");
     this.discoveryCache = null;
 
-    if (!(await waitForProcessExit(pid, HANDOFF_TIMING.graceMs))) {
+    // Windows has no SIGINT for a ConPTY child (node-pty throws and putOnHold swallows it), so
+    // the grace period would only be a dead 5 s wait (real Windows run, 2026-12-05).
+    const graceMs = process.platform === "win32" ? 0 : HANDOFF_TIMING.graceMs;
+    if (!(await waitForProcessExit(pid, graceMs))) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {

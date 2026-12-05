@@ -1,5 +1,5 @@
 import { execFileSync } from "child_process";
-import { accessSync, constants, existsSync, statSync } from "fs";
+import { accessSync, constants, existsSync, lstatSync, statSync } from "fs";
 import { homedir, platform } from "os";
 import { delimiter, join } from "path";
 import { loadProviderExecutable, ProviderExecutableError } from "./config/provider-executables";
@@ -331,7 +331,16 @@ function isExecutableFile(path: string): boolean {
     if (!statSync(path).isFile()) return false;
     accessSync(path, constants.X_OK);
     return true;
-  } catch {
+  } catch (err) {
+    // A Windows app execution alias (`wt.exe` under WindowsApps) is a reparse point that stat
+    // refuses with EACCES while lstat still sees the file (real Windows run, 2026-12-05).
+    if (isWindows && (err as NodeJS.ErrnoException).code === "EACCES") {
+      try {
+        return !lstatSync(path).isDirectory();
+      } catch {
+        return false;
+      }
+    }
     return false;
   }
 }

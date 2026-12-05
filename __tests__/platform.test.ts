@@ -176,6 +176,53 @@ describe("locateExecutable (Windows extension handling)", () => {
     expect(locateExecutable("claude")).toBe(target);
   });
 
+  // `wt.exe` under WindowsApps is an app execution alias: stat throws EACCES, lstat sees it
+  // (real Windows run, 2026-12-05). A missing file must still read as absent.
+  const aliasFs = (alias: string, lstatSeesIt: boolean) => {
+    vi.doMock("os", async () => {
+      const actual = await vi.importActual<typeof import("os")>("os");
+      return { ...actual, platform: () => "win32", homedir: () => "C:\\Users\\test" };
+    });
+    vi.doMock("fs", async () => {
+      const actual = await vi.importActual<typeof import("fs")>("fs");
+      const eacces = () => Object.assign(new Error("EACCES"), { code: "EACCES" });
+      return {
+        ...actual,
+        statSync: (p: string) => {
+          if (p === alias) throw eacces();
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        lstatSync: (p: string) => {
+          if (p === alias && lstatSeesIt) return { isDirectory: () => false };
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+        accessSync: () => undefined,
+      };
+    });
+  };
+
+  it("finds an app execution alias that stat refuses but lstat sees", async () => {
+    vi.resetModules();
+    const { join } = await vi.importActual<typeof import("path")>("path");
+    const alias = join(TOOLS_DIR, "wt.exe");
+    aliasFs(alias, true);
+    const { locateExecutable } = await import("../src/platform");
+    process.env.PATH = TOOLS_DIR;
+
+    expect(locateExecutable("wt.exe")).toBe(alias);
+  });
+
+  it("still reports an EACCES path absent when lstat cannot see it either", async () => {
+    vi.resetModules();
+    const { join } = await vi.importActual<typeof import("path")>("path");
+    const alias = join(TOOLS_DIR, "wt.exe");
+    aliasFs(alias, false);
+    const { locateExecutable } = await import("../src/platform");
+    process.env.PATH = TOOLS_DIR;
+
+    expect(locateExecutable("wt.exe")).toBeNull();
+  });
+
   // Permissions do not make a file launchable on Windows; the extension does.
   it("refuses an extension-less file even when it is present", async () => {
     vi.resetModules();
