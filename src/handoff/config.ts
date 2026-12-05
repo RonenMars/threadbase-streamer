@@ -8,8 +8,11 @@ export type HandoffTerminal = (typeof HANDOFF_TERMINALS)[number];
 /** `~/.threadbase/handoff.json`, written by `tb-streamer handoff setup`. */
 export interface HandoffConfig {
   enabled: boolean;
-  /** Absolute path resolved by setup from the user's shell PATH; launchd's PATH differs. */
-  tmuxPath: string;
+  /**
+   * Absolute path resolved by setup from the user's shell PATH; launchd's PATH differs.
+   * null: no tmux on this Mac, so a handoff runs the agent straight in `terminal`.
+   */
+  tmuxPath: string | null;
   /** App a handoff may open on the tmux session. Missing or unknown reads as "none". */
   terminal: HandoffTerminal;
 }
@@ -39,11 +42,13 @@ export function readHandoffConfig(
     return null;
   }
   const c = raw as Partial<HandoffConfig> | null;
-  if (c?.enabled !== true || typeof c.tmuxPath !== "string" || !existsSync(c.tmuxPath)) {
-    return null;
-  }
+  if (c?.enabled !== true) return null;
+  const tmuxPath = c.tmuxPath;
+  if (tmuxPath !== null && (typeof tmuxPath !== "string" || !existsSync(tmuxPath))) return null;
   const terminal = HANDOFF_TERMINALS.find((t) => t === c.terminal) ?? "none";
-  return { enabled: true, tmuxPath: c.tmuxPath, terminal };
+  // Without tmux the terminal app is the only place the agent can run.
+  if (tmuxPath === null && terminal === "none") return null;
+  return { enabled: true, tmuxPath, terminal };
 }
 
 export function writeHandoffConfig(config: HandoffConfig): void {

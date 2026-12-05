@@ -58,4 +58,18 @@ describe("handoff config", () => {
     writeHandoffConfig({ enabled: true, tmuxPath: join(dir, "no-tmux"), terminal: "none" });
     expect(readHandoffConfig("darwin")).toBeNull();
   });
+
+  it("allows no tmux when a terminal app can run the agent, and is off when nothing can", () => {
+    writeHandoffConfig({ enabled: true, tmuxPath: null, terminal: "ghostty" });
+    expect(readHandoffConfig("darwin")).toEqual({
+      enabled: true,
+      tmuxPath: null,
+      terminal: "ghostty",
+    });
+    writeHandoffConfig({ enabled: true, tmuxPath: null, terminal: "none" });
+    expect(readHandoffConfig("darwin")).toBeNull();
+    // A missing key is not the same as an explicit no-tmux choice.
+    writeFileSync(handoffConfigPath(), JSON.stringify({ enabled: true, terminal: "ghostty" }));
+    expect(readHandoffConfig("darwin")).toBeNull();
+  });
 });

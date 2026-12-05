@@ -41,18 +41,24 @@ export async function runHandoffSetup(deps: HandoffSetupDeps): Promise<number> {
   }
   // Resolved from this shell's PATH: the launchd streamer's PATH lacks Homebrew.
   const tmuxPath = (deps.locate ?? locateExecutable)("tmux");
-  if (!tmuxPath) {
-    deps.log.error("tmux not found on PATH. Install it with: brew install tmux");
-    return 1;
-  }
 
   const current = readHandoffConfig(platform);
   const appExists = deps.appExists ?? existsSync;
+  const terminals = (Object.keys(TERMINAL_APPS) as (keyof typeof TERMINAL_APPS)[])
+    .filter((t) => appExists(TERMINAL_APPS[t].appPath))
+    .map((t) => ({ label: TERMINAL_APPS[t].name, enabled: true, terminal: t }));
+  // Without tmux the terminal app is the only place a handoff can run the agent.
+  if (!tmuxPath && terminals.length === 0) {
+    deps.log.error(
+      "tmux not found on PATH and no terminal app (Ghostty, Terminal) found. Install tmux with: brew install tmux",
+    );
+    return 1;
+  }
   const options: { label: string; enabled: boolean; terminal: HandoffTerminal }[] = [
-    ...(Object.keys(TERMINAL_APPS) as (keyof typeof TERMINAL_APPS)[])
-      .filter((t) => appExists(TERMINAL_APPS[t].appPath))
-      .map((t) => ({ label: TERMINAL_APPS[t].name, enabled: true, terminal: t })),
-    { label: "Don't open a terminal (tmux only)", enabled: true, terminal: "none" },
+    ...terminals,
+    ...(tmuxPath
+      ? [{ label: "Don't open a terminal (tmux only)", enabled: true, terminal: "none" as const }]
+      : []),
     { label: "Disable handoff", enabled: false, terminal: "none" },
   ];
   const found = options.findIndex((o) => o.enabled && o.terminal === current?.terminal);
@@ -60,7 +66,9 @@ export async function runHandoffSetup(deps: HandoffSetupDeps): Promise<number> {
   const defaultIndex = !current ? options.length - 1 : found === -1 ? options.length - 2 : found;
   const ask = deps.ask ?? defaultAsk;
   deps.log.info(
-    `Hand off to Terminal moves a session from the app into tmux on this Mac.\n` +
+    (tmuxPath
+      ? `Hand off to Terminal moves a session from the app into tmux on this Mac.\n`
+      : `tmux is not installed, so Hand off to Terminal will run the session straight in a terminal app (no tmux; brew install tmux adds it).\n`) +
       `Which terminal app should a handoff open, when you ask it to from the app?\n` +
       options.map((o, i) => `  ${i + 1}) ${o.label}`).join("\n"),
   );
@@ -72,10 +80,11 @@ export async function runHandoffSetup(deps: HandoffSetupDeps): Promise<number> {
   }
   const { enabled, terminal } = chosen;
 
-  writeHandoffConfig({ enabled, tmuxPath, terminal });
+  writeHandoffConfig({ enabled, tmuxPath: tmuxPath ?? null, terminal });
   deps.log.info(
     enabled
-      ? `Enabled (tmux: ${tmuxPath}, terminal: ${terminal}). Wrote ${handoffConfigPath()}.\nAttach to handed-off sessions with: ${HANDOFF_ATTACH_COMMAND}`
+      ? `Enabled (tmux: ${tmuxPath ?? "none"}, terminal: ${terminal}). Wrote ${handoffConfigPath()}.` +
+          (tmuxPath ? `\nAttach to handed-off sessions with: ${HANDOFF_ATTACH_COMMAND}` : "")
       : `Disabled. Wrote ${handoffConfigPath()}.`,
   );
   return 0;

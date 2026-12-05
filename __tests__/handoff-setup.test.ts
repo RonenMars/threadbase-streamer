@@ -92,4 +92,24 @@ describe("tb-streamer handoff setup", () => {
     expect(await run("9")).toBe(1);
     expect(readHandoffConfig("darwin")).toBeNull();
   });
+
+  it("without tmux, offers only terminal apps and writes a no-tmux config", async () => {
+    const noTmux = (answer: string, apps: string[]) =>
+      run(answer, {
+        locate: () => null,
+        appExists: (p: string) => apps.some((a) => p.includes(a)),
+      });
+    expect(await noTmux("1", ["Ghostty", "Terminal"])).toBe(0);
+    expect(readHandoffConfig("darwin")).toEqual({
+      enabled: true,
+      tmuxPath: null,
+      terminal: "ghostty",
+    });
+    expect(out.join("\n")).toMatch(/1\) Ghostty\n {2}2\) Terminal\n {2}3\) Disable handoff/);
+    expect(out.join("\n")).not.toContain("tmux only");
+    expect(await noTmux("3", ["Ghostty", "Terminal"])).toBe(0);
+    expect(readHandoffConfig("darwin")).toBeNull();
+    // No tmux and no terminal app: nothing can run the agent.
+    expect(await noTmux("1", [])).toBe(1);
+  });
 });

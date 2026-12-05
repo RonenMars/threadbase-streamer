@@ -5,7 +5,12 @@ vi.mock("fs", async (orig) => ({ ...(await orig<typeof import("fs")>()), existsS
 
 import { execFile } from "child_process";
 import { existsSync } from "fs";
-import { installedTerminal, launchTerminal, tmuxHasClient } from "../src/handoff/terminal";
+import {
+  installedTerminal,
+  launchAgentInTerminal,
+  launchTerminal,
+  tmuxHasClient,
+} from "../src/handoff/terminal";
 
 const calls: { file: string; args: string[]; opts: { timeout?: number } }[] = [];
 
@@ -108,5 +113,35 @@ describe("handoff terminal", () => {
     expect(existsSync).toHaveBeenLastCalledWith("/System/Applications/Utilities/Terminal.app");
     vi.mocked(existsSync).mockReturnValue(false);
     expect(installedTerminal("ghostty")).toBeNull();
+  });
+
+  it("runs the agent in Ghostty through a login shell, quoting cwd and argv", async () => {
+    scriptExec();
+    await launchAgentInTerminal("ghostty", {
+      cwd: "/work/it's",
+      argv: ["/bin/claude", "--resume", "a b"],
+    });
+    expect(calls).toEqual([
+      {
+        file: "/usr/bin/open",
+        args: [
+          "-na",
+          "Ghostty",
+          "--args",
+          "-e",
+          "/bin/zsh",
+          "-lc",
+          `cd '/work/it'\\''s' && exec '/bin/claude' '--resume' 'a b'`,
+        ],
+        opts: { timeout: 3000 },
+      },
+    ]);
+  });
+
+  it("runs the agent in Terminal with do script", async () => {
+    scriptExec();
+    await launchAgentInTerminal("terminal", { cwd: "/work/app", argv: ["/bin/claude"] });
+    expect(calls[0].file).toBe("/usr/bin/osascript");
+    expect(calls[0].args[3]).toBe(`do script "cd '/work/app' && exec '/bin/claude'"`);
   });
 });

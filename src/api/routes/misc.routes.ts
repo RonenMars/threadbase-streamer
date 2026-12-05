@@ -494,14 +494,16 @@ export const createMiscRoutes = (
       // answered 404 prompt_not_found rather than the recorded outcome.
       promptContract: { schemaVersion: 1, atomicAnswer: true },
       // POST /api/sessions/:id/handoff works here: macOS, `tb-streamer handoff
-      // setup` enabled it, and its tmux still exists. Absent otherwise, so
+      // setup` enabled it, and its tmux still exists (or, with no tmux, the
+      // configured terminal app does). Absent otherwise, so
       // mobile hides "Hand off to Terminal". openTerminal: the configured
       // terminal app is still on disk, so `{ openTerminal: true }` can open it.
-      ...(handoff && {
-        handoff: terminalApp
-          ? { openTerminal: true, terminalName: terminalApp.name }
-          : { openTerminal: false },
-      }),
+      ...(handoff &&
+        (handoff.tmuxPath || terminalApp) && {
+          handoff: terminalApp
+            ? { openTerminal: true, terminalName: terminalApp.name }
+            : { openTerminal: false },
+        }),
     });
   });
 

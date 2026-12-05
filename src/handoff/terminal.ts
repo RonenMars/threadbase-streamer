@@ -32,24 +32,48 @@ export async function tmuxHasClient(tmuxPath: string): Promise<boolean> {
   return stdout.trim() !== "";
 }
 
+const shq = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+
+/**
+ * Run `argv` in `cwd` in a new window of `terminal`, with no tmux. A login
+ * shell supplies the user's PATH, which `open` and launchd lack and the
+ * agent's own CLI needs; `exec` leaves the agent as the window's process.
+ */
+export async function launchAgentInTerminal(
+  terminal: Exclude<HandoffTerminal, "none">,
+  run: { cwd: string; argv: string[] },
+): Promise<void> {
+  const line = `cd ${shq(run.cwd)} && exec ${run.argv.map(shq).join(" ")}`;
+  await runTerminal(terminal, ["-e", "/bin/zsh", "-lc", line], line);
+}
+
 /** Open `terminal` attached to the `threadbase` session; rejects on failure or timeout. */
 export async function launchTerminal(
   terminal: Exclude<HandoffTerminal, "none">,
   tmuxPath: string,
 ): Promise<void> {
   const attach = ["attach", "-t", HANDOFF_TMUX_SESSION];
+  await runTerminal(terminal, ["-e", tmuxPath, ...attach], `${shq(tmuxPath)} ${attach.join(" ")}`);
+}
+
+/** ghosttyArgs go to Ghostty as argv; shellLine goes to Terminal's `do script`. */
+async function runTerminal(
+  terminal: Exclude<HandoffTerminal, "none">,
+  ghosttyArgs: string[],
+  shellLine: string,
+): Promise<void> {
   const [file, args] =
     terminal === "ghostty"
-      ? ["/usr/bin/open", ["-na", "Ghostty", "--args", "-e", tmuxPath, ...attach]]
+      ? ["/usr/bin/open", ["-na", "Ghostty", "--args", ...ghosttyArgs]]
       : [
           "/usr/bin/osascript",
           [
             "-e",
             'tell application "Terminal"',
-            // do script runs a shell line: quote the path for the shell, then the
-            // line for AppleScript, whose string escapes match JSON's for paths.
+            // do script runs a shell line: the line is quoted for the shell by the
+            // caller, then for AppleScript, whose string escapes match JSON's for paths.
             "-e",
-            `do script ${JSON.stringify(`'${tmuxPath.replaceAll("'", "'\\''")}' ${attach.join(" ")}`)}`,
+            `do script ${JSON.stringify(shellLine)}`,
             "-e",
             "activate",
             "-e",
