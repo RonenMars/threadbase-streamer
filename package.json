@@ -101,7 +101,7 @@
     "@threadbase-sh/agent-types": "^1.1.0",
     "@threadbase-sh/scanner": "^0.28.1",
     "@xterm/headless": "^6.0.0",
-    "better-sqlite3": "^13.0.3",
+    "better-sqlite3": "^13.2.0",
     "chokidar": "^5.0.0",
     "commander": "^15.0.0",
     "date-fns": "^4.4.0",
