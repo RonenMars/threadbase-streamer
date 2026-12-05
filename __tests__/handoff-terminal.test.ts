@@ -7,7 +7,7 @@ vi.mock("fs", async (orig) => ({ ...(await orig<typeof import("fs")>()), existsS
 import { execFile } from "child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { dirname } from "path";
+import { dirname, join } from "path";
 import {
   cmdShimUnsafe,
   installedTerminal,
@@ -162,7 +162,7 @@ describe("handoff terminal", () => {
     scriptExec();
     await launchTerminal("iterm2", "/opt/homebrew/bin/tmux");
     expect(calls[0].file).toBe("/usr/bin/osascript");
-    const cmd = calls[0].args[1].match(/profile command "\/bin\/zsh -l (\S+\/run\.zsh)"$/);
+    const cmd = calls[0].args[1].match(/profile command "\/bin\/zsh -l (\S+[\\/]run\.zsh)"$/);
     expect(cmd).not.toBeNull();
     // the quoting lives in a script file, which removes its own directory before it runs the line
     const script = readFileSync(cmd![1], "utf8");
@@ -171,7 +171,7 @@ describe("handoff terminal", () => {
   });
 
   it("finds a macOS terminal app in ~/Applications when /Applications has none", () => {
-    const own = `${homedir()}/Applications/iTerm.app`;
+    const own = join(homedir(), "Applications", "iTerm.app");
     expect(macAppPath("iterm2", (p) => p === own)).toBe(own);
     expect(macAppPath("iterm2", (p) => p === "/Applications/iTerm.app")).toBe(
       "/Applications/iTerm.app",
@@ -202,7 +202,7 @@ describe("handoff terminal", () => {
         ...rest: unknown[]
       ) => {
         // iTerm2 gets the line through a script file named in its command
-        const script = args.join(" ").match(/(\S+\/run\.zsh)/)?.[1];
+        const script = args.join(" ").match(/(\S+[\\/]run\.zsh)/)?.[1];
         const line =
           args.find((a) => a.includes("echo $$ > ")) ??
           (script ? readFileSync(script, "utf8") : "");
@@ -260,7 +260,7 @@ describe("handoff terminal", () => {
       // iTerm2 refuses a command that does not start with an executable path or has nested quoting
       // (real runs, 2026-12-05), so the command is only `/bin/zsh -l <script>`.
       const cmd = calls[0].args[1].match(
-        /^tell application "iTerm" to create window with default profile command "\/bin\/zsh -l (\S+\/run\.zsh)"$/,
+        /^tell application "iTerm" to create window with default profile command "\/bin\/zsh -l (\S+[\\/]run\.zsh)"$/,
       );
       expect(cmd).not.toBeNull();
       const script = readFileSync(cmd![1], "utf8");
