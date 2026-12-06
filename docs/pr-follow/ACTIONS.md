@@ -13,7 +13,7 @@ Derived from those notes — re-verify against them before acting; each carries 
 
 None of the three is a broken state — item 1 is process, item 2 is verification, item 3 is cleanup.
 
-Open **product** work is no longer tracked here. It lives in GitHub issues ([#472](https://github.com/RonenMars/threadbase-streamer/issues/472), [#473](https://github.com/RonenMars/threadbase-streamer/issues/473), [#480](https://github.com/RonenMars/threadbase-streamer/issues/480)–[#483](https://github.com/RonenMars/threadbase-streamer/issues/483)) and, with the full audited inventory, in [`docs/2026-08-10-open-items-register.md`](../2026-08-10-open-items-register.md).
+Open **product** work is no longer tracked here. It lives in GitHub issues ([#472](https://github.com/RonenMars/threadbase-streamer/issues/472), [#473](https://github.com/RonenMars/threadbase-streamer/issues/473), [#480](https://github.com/RonenMars/threadbase-streamer/issues/480)–[#483](https://github.com/RonenMars/threadbase-streamer/issues/483)) and, with the full audited inventory, in [`docs/2026-08-10-open-items-register.md`](https://github.com/RonenMars/threadbase-streamer/blob/9006c044/docs/2026-08-10-open-items-register.md).
 
 ## Done since the last revision
 

@@ -2,6 +2,7 @@
 
 Issues and PRDs for this repo live as GitHub issues on [`RonenMars/threadbase-streamer`](https://github.com/RonenMars/threadbase-streamer/issues).
 Use the `gh` CLI for all operations — it infers the repo from `git remote -v` when run inside a clone.
+New work starts as an issue; status, priority and roadmap live on the [ThreadWave board](https://github.com/users/RonenMars/projects/2), and plans in `docs/` carry design and reasoning only.
 
 ## Format and labels are defined elsewhere — read that first
 

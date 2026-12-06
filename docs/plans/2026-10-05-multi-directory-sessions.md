@@ -148,6 +148,7 @@ Add `multiDirectory: boolean` to `ProviderCapabilities` (`src/services/providers
 - **Change the directories of a live session.**
   Claude supports an interactive `/add-dir`, which could be injected the way `applyLiveSessionSetting` (`server.ts:3275`) injects `/model`, via a `PATCH /api/sessions/:id/directories`.
   This is deferred because it needs busy/idle gating and has no Codex equivalent.
+  Tracked in [#1397](https://github.com/RonenMars/threadbase-streamer/issues/1397).
 - **Let additional directories sit outside `browseRoot`** behind an admin allowlist.
   Deferred because it is a security-model change.
 

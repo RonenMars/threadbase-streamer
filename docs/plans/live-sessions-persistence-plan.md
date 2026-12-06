@@ -336,6 +336,8 @@ Version handshake (a host built from a different streamer version is killed and 
 
 #### PR 10 — 6e: Windows / ConPTY qualification
 
+Tracked in [#1341](https://github.com/RonenMars/threadbase-streamer/issues/1341) and [#1346](https://github.com/RonenMars/threadbase-streamer/issues/1346).
+
 `SETSID` and controlling-terminal hangup are POSIX semantics; ConPTY teardown differs. Assert **observed** behaviour on Windows rather than assuming parity, and document whichever way it resolves — including "the host buys nothing on Windows", if that is the answer.
 
 Observed on `windows-latest` on 2026-08-01: a detached host preserved a real PowerShell ConPTY and all subsequent output after its launcher exited, while the real named-pipe suite covered status, output, disconnect, and reconnect. The host therefore buys continuity at the Windows process/ConPTY boundary; a real Claude or Codex `tb-streamer prod restart` through Task Scheduler and real-provider replay remain assumed, so `ptyHost` stays off by default.

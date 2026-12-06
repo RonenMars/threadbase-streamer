@@ -5,6 +5,8 @@ Every claim below is tagged **LIVE** (captured by driving a real `copilot` in a 
 
 ## 1. Summary
 
+Tracked in [#1047](https://github.com/RonenMars/threadbase-streamer/issues/1047).
+
 1. Copilot asks in **three visually different families**, all drawn by one Ink TUI in the alternate screen:
    - **Boxed numbered cards** — folder trust, shell, file write, URL, path outside the project, MCP tool, plan approval. Footer is `↑/↓ to navigate · enter to select · esc to cancel` (plan card swaps in `ctrl+e to show full plan`).
    - **`ask_user` forms** — an *unboxed, unnumbered* picker or text box with a header `Copilot needs information.`, a possibly **tabbed multi-field** layout, and the footer `↑/↓ select · enter accept · ctrl+d decline · esc cancel`.
