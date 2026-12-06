@@ -378,19 +378,21 @@ export function codexScreenLooksIdle(lines: string[]): boolean {
  * True when the live compose box still holds `text`: Codex took the submit
  * `\r` as a newline, so the prompt is sitting there unsent. The compose box is
  * the last `›` line on screen; earlier `›` lines are the history echo of past
- * prompts, and a submitted prompt leaves the placeholder behind. Matched on the
- * first line's opening, since a long prompt wraps.
+ * prompts, and a submitted prompt leaves the placeholder behind. Matched on a
+ * line's opening, since a long prompt wraps. Usually that is the first line; a
+ * prompt taller than the screen scrolls the first line off and the `›` row shows
+ * a line from the middle, so any line of 12+ characters counts too (a shorter
+ * one is too weak a probe, except the first line, which always was one).
  */
 export function codexComposeHoldsText(lines: string[], text: string): boolean {
-  const probe = text.split("\n")[0].trim().slice(0, 20);
-  if (!probe) return false;
+  const probes = text
+    .split("\n")
+    .map((l) => l.trim().slice(0, 20))
+    .filter((p, i) => (i === 0 ? p : p.length >= 12));
   const compose = [...lines].reverse().find((l) => /^\s*[›>]\s/.test(l));
-  return (
-    compose
-      ?.replace(/^\s*[›>]\s/, "")
-      .trimStart()
-      .startsWith(probe) ?? false
-  );
+  if (!compose) return false;
+  const row = compose.replace(/^\s*[›>]\s/, "").trimStart();
+  return probes.some((p) => row.startsWith(p));
 }
 
 // Build the question card for a gate, broadcast over the existing `permission`
