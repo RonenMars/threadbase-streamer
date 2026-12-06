@@ -52,7 +52,8 @@ describe("question push option count", () => {
     ]);
 
     const { options, onPrompt } = wiring();
-    options.onLiveQuestion?.("s1", detected!.questions, "occ-1");
+    if (!detected) throw new Error("expected a detected question");
+    options.onLiveQuestion?.("s1", detected.questions, "occ-1");
 
     expect(onPrompt).toHaveBeenCalledWith(
       expect.anything(),
