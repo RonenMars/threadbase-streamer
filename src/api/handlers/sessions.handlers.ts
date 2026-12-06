@@ -12,6 +12,7 @@ import type { ConversationWriter } from "../../agent/conversation-writer";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
+import { bestEffort, endSignoffPrompt } from "../../agent/signoff-prompt";
 import {
   BrowsePathNotFoundError,
   dropCoveredPaths,
@@ -1977,6 +1978,13 @@ export class SessionHandlers {
         });
         return;
       }
+      endSignoffPrompt(
+        this.promptRegistry,
+        sessionId,
+        gate.promptId,
+        "resolved",
+        "answered_legacy",
+      );
       json(res, 200, { ok: true });
       return;
     }
@@ -2843,6 +2851,11 @@ export class SessionHandlers {
         // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
         agentClient: this.agentClient!,
       });
+      if (result.body.event === "stopped") {
+        bestEffort(sessionId, "session_stopped", () =>
+          this.promptRegistry.invalidateSession(sessionId, "session_stopped", "cancelled"),
+        );
+      }
       if (result.status === 200 && deleteAfter) this.softDeleteConversation(sessionId);
       json(res, result.status, result.body);
       const session = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());

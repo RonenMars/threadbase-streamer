@@ -1175,5 +1175,6 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     agentConfig: deps.agentConfig,
     pendingPermission: deps.pendingPermission,
     pendingPermissionKey: deps.pendingPermissionKey,
+    promptRegistry: deps.promptRegistry,
   };
 }
