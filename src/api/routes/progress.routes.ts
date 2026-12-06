@@ -22,6 +22,7 @@ import type {
   Stage,
 } from "@threadbase-sh/agent-types";
 import { Hono } from "hono";
+import { getLogger } from "../../logger";
 import { permissionGateKey } from "../../services/questions/detectPermissionGate";
 import type { SessionStatus, WSMessage } from "../../types";
 import type { AppEnv } from "../app";
@@ -46,6 +47,7 @@ interface AgentDeps {
       content: string;
       reviewerOverruled?: boolean;
     }) => Promise<void>;
+    appendFailedTurn: (a: { sessionId: string; turnId: string; reason: string }) => Promise<void>;
   } | null;
   agentConfig: {
     enabled: boolean;
@@ -53,6 +55,8 @@ interface AgentDeps {
     dedupe: { perSessionCapacity: number };
   };
 }
+
+const log = getLogger("agent.progress");
 
 function verifySignature(
   timestamp: string,
@@ -230,6 +234,21 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
     } else if (event.type === "terminal_failure") {
       if (openGateId()) closeGate();
       const reason = (event.payload as { reason?: string } | undefined)?.reason ?? "unknown";
+      // Written before the frame, so a client that refetches on it finds the
+      // row. Only for the running turn: a late failure for an earlier turn,
+      // or one after `done`, is not this session's answer.
+      if (session.currentTurnId === event.turnId && deps.conversationWriter) {
+        try {
+          await deps.conversationWriter.appendFailedTurn({
+            sessionId,
+            turnId: event.turnId,
+            reason,
+          });
+        } catch (err) {
+          // A failed write must not keep the turn lock held.
+          log.warn("could not save the failed turn", { sessionId, turnId: event.turnId, err });
+        }
+      }
       const msg: WSMessage = {
         type: "turn_failure",
         sessionId: event.sessionId,

@@ -62,9 +62,13 @@ The status is `running` from an accepted input until the turn ends, and `waiting
 A late event for an earlier turn changes nothing.
 No push notification is sent when a multi-agent turn ends.
 
-`GET /api/conversations/:id` answers with each accepted prompt and each final answer, in the same shape and with the same `msg_limit` paging as any other conversation.
+`GET /api/conversations/:id` answers with each accepted prompt and each final answer, in the same shape and with the same `msg_limit` paging as any other conversation, plus one row for each turn that failed.
 They come from `<sessionId>.jsonl` under `THREADBASE_CONVERSATIONS_DIR` (default: `conversations/` beside the cache directory), so they survive a restart.
-A turn that ends in `terminal_failure` keeps its prompt and has no answer.
+A turn that ends in `terminal_failure` keeps its prompt and gets an `assistant` row whose `text` is the failure reason (the `turn_failure` frame's `reason`, `"unknown"` when the worker sent none) and which carries `failed: true`.
+No other message has a `failed` field, so a client that ignores it shows the reason as an answer.
+The row is written before the `turn_failure` frame is broadcast, so a client that refetches on the frame finds it.
+It is written only for the turn that holds the lock: a replayed event (same `eventId`), a late failure for an earlier turn, or a failure after `stage: "done"` writes nothing.
+If the write fails it is logged as `could not save the failed turn` and the turn still ends: the frame goes out, the lock is released and the status becomes `waiting_input`.
 `?delete=true` renames the file to `<sessionId>.jsonl.deleted`.
 The conversation list and the search-target endpoint do not include these conversations.
 
