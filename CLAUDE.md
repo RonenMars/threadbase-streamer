@@ -204,7 +204,7 @@ Read it before filing, labelling, or re-prioritising anything. The shape:
 - Exactly one priority (`P0`–`P3`), exactly one type (`bug`, `enhancement`, `documentation`, `question`, `tech-debt`), any number of areas (`ci`, `e2e`, `performance`, `security`, `observability`, `platform`, `native`, `provider`, `ux`).
 - A `## Verified state` section citing a `file.ts:123`, a PR number, or a quoted log line, with the date it was checked. An assertion with no evidence costs the next reader a re-investigation.
 
-**GitHub is the worklist for open work; the docs are not.** `docs/BACKLOG.md` and `docs/ROADMAP.md` carry diagnosis and plans, never status. Duplicating an item's status into a doc is exactly what produced the drift catalogued in [docs/2026-08-10-open-items-register.md](docs/2026-08-10-open-items-register.md), where eight merged PRs still read as "🔄 In flight".
+**GitHub is the worklist for open work; the docs are not.** New work starts as an issue, and status, priority and roadmap live on the [ThreadWave board](https://github.com/users/RonenMars/projects/2). Plans in `docs/` carry design and reasoning only, never status. Duplicating an item's status into a doc is exactly what produced the drift catalogued in [docs/2026-08-10-open-items-register.md](https://github.com/RonenMars/threadbase-streamer/blob/9006c044/docs/2026-08-10-open-items-register.md), where eight merged PRs still read as "🔄 In flight".
 
 Cross-repo work is filed in **both** repos, each describing its own half, linked by URL — never one issue spanning both, or one side tracks work it cannot close.
 

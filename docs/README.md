@@ -11,9 +11,8 @@
 | Smoke-testing the built CLI in an isolated `HOME` (`scripts/smoke-isolated.sh`) | [guides/isolated-smoke.md](guides/isolated-smoke.md) |
 | How the streamer was designed (per-feature design docs) | [architecture/](architecture/) |
 | Postmortems for resolved incidents | [postmortems/](postmortems/) |
-| Known bugs | [BACKLOG.md](BACKLOG.md) |
-| Planned features | [ROADMAP.md](ROADMAP.md) |
-| Everything open or closed, audited against code | [2026-08-10-open-items-register.md](2026-08-10-open-items-register.md) |
+| Open bugs and planned features (new work starts as an issue) | [GitHub issues](https://github.com/RonenMars/threadbase-streamer/issues) |
+| Status, priority and roadmap | [ThreadWave board](https://github.com/users/RonenMars/projects/2) |
 | Issue labels and format (canonical, all Threadbase repos) | [threadbase/docs/issue-tracker.md](https://github.com/RonenMars/threadbase/blob/main/docs/issue-tracker.md) |
 | Optional AI-assistant tooling this repo declares (plugins, MCP servers, install paths) | [agents/tooling.md](agents/tooling.md) |
 | Prompt-contract program record (Phase 1–3 briefs, plans, probe report, GO-NO-GO; 2026-08) | [plans/2026-08-prompt-contract-program/](plans/2026-08-prompt-contract-program/) |

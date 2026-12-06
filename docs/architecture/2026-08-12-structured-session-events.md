@@ -71,6 +71,8 @@ The symmetry across providers is the important part: **turn boundaries are avail
 
 ## Design
 
+Tracked in [#535](https://github.com/RonenMars/threadbase-streamer/issues/535).
+
 A provider-agnostic session event model becomes the source of truth. The terminal becomes one optional view of it rather than the channel state is recovered from.
 
 ```

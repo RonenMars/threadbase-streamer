@@ -1,9 +1,11 @@
 # Task outcomes: knowing which conversations actually finished
 
-Status: proposal, not started. Nothing here is filed as an issue yet.
+Status: proposal, not started.
 Code anchors were read on 2026-10-11 against `origin/main` at `0b5c9d77`; re-grep before relying on a line number.
 
 ## Goal
+
+Tracked in [RonenMars/threadbase#33](https://github.com/RonenMars/threadbase/issues/33).
 
 The streamer reports whether a session is `running`, `waiting_input` or `idle`.
 That says nothing about whether the *task* the conversation was started for is done.
@@ -159,6 +161,8 @@ Docs to update in the same PRs: `docs/compatibility/tb-mobile.md` (new field, en
 
 ## Mobile (tb-mobile)
 
+Tracked in [RonenMars/threadbase-mobile#1709](https://github.com/RonenMars/threadbase-mobile/issues/1709).
+
 Anchors from a read of the checkout on 2026-10-11.
 
 1. **Types and capability.** `taskOutcome?` on `Conversation` (`types/api.ts:189`) with a `narrowOutcome(raw): TaskOutcome | null` helper. `outcomes?` on `ServerInfo` (`types/api.ts:479`). Map it in `adaptPage` (`hooks/useConversations.ts:74`) and `RawSessionMeta` (`:32`). A small `useOutcomeSupport(serverId)` reads `serverInfo.outcomes` from `stores/servers.ts`.
@@ -171,6 +175,8 @@ Anchors from a read of the checkout on 2026-10-11.
 8. **Open question for the mobile side:** the home list cache key `['conversations-eager']` is only invalidated in the code I read and I did not find what fills it. Confirm what actually feeds the home list before wiring cache patches.
 
 ## Phases and PRs
+
+Tracked in [#1398](https://github.com/RonenMars/threadbase-streamer/issues/1398).
 
 Each PR is small, conventional, rebased and merged one at a time. Docs-only PRs carry `[skip-ci]`.
 

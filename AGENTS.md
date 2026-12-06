@@ -23,6 +23,19 @@ The layers are core (`src/`), API (`src/api/` plus `src/index.ts`), and CLI (`cl
 
 Vitest globals are enabled. Every new feature requires tests under `__tests__/`.
 
+## Triage rule: judge a local suite failure by its kind, not its file
+
+On this hardware, load-induced failures are **timeouts**; real regressions are **assertion failures**. Check which you have before spending anything:
+
+```sh
+grep -c "timed out" <output>                        # load
+grep -cE "AssertionError|toBe|toEqual" <output>     # possibly real
+```
+
+All timeouts ⇒ load, not the change. Push and let CI decide — it runs a clean box across Node 20, 22 and 24, and it is the authoritative gate. Any assertion failure ⇒ compare against the base commit in full.
+
+This replaced an enumerated list of "known flaky files", which was already incomplete by three files and drifted every time the box got busier.
+
 ## Session and API contracts
 
 - Live statuses are `running`, `waiting_input`, and `idle`. Historical resumable conversations use `on_hold`; mobile treats `idle` and `on_hold` as equivalent.
@@ -97,7 +110,7 @@ Where a real value is genuinely needed to run something, it belongs in untracked
 
 ## Repository workflows
 
-- GitHub Issues are the worklist. Follow [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md); do not duplicate status into `docs/BACKLOG.md` or `docs/ROADMAP.md`.
+- GitHub Issues are the worklist, and new work starts as an issue. Status, priority and roadmap live on the [ThreadWave board](https://github.com/users/RonenMars/projects/2), not in docs; plans in `docs/` carry design and reasoning only. Follow [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
 - `CHANGELOG.md` is generated; never edit it manually. Milestone merge PRs carry the `milestone` label and add manually written notes under `docs/release-notes/` using `_template.md`.
 - When setup, deployment, or runtime exposes an undocumented failure, ask before adding it to `docs/troubleshooting.md`; document symptom, cause, and fix alongside the code change.
 - Merging is rebase-then-squash, one PR at a time, only on green CI (full rules: `CLAUDE.md` → "Merging PRs"). Three repo behaviours trip automation: semantic-release pushes a `[skip ci]` release commit to `main` after every merge and protection requires up-to-date branches, so wait for it before the final rebase; GitHub auto-deletes head branches, so check `gh pr view <N> --json state` says `MERGED` before any branch cleanup (deleting the head of a refused merge closes the PR); the push hook in `scripts/git-hooks` rebases and rewrites SHAs, so compare content with `git patch-id`, not SHAs.

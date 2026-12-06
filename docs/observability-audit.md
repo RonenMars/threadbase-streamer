@@ -6,9 +6,9 @@
 > middleware it cites at `api/app.ts:38-48` now lives at `api/app.ts:137`, and `session.jsonl_wired`, cited at
 > `server.ts:2139`, moved to `src/session-watchers.ts` when the server file was split. Several findings are also
 > fixed: the `597` in the request log (R4) was corrected, and the request line now reports the real status.
-> **Which findings still stand is tracked in [2026-08-10-open-items-register.md](2026-08-10-open-items-register.md),
-> not here** — restating status in this file is what produced that register in the first place. Re-derive a citation
-> before acting on it, and add new events to the register rather than back-filling them into the tables below.
+> **Which findings still stand is tracked in [#493](https://github.com/RonenMars/threadbase-streamer/issues/493),
+> not here** — restating status in this file is what produced the [open-items register](https://github.com/RonenMars/threadbase-streamer/blob/9006c044/docs/2026-08-10-open-items-register.md) in the first place. Re-derive a citation
+> before acting on it, and add new events to #493 rather than back-filling them into the tables below.
 
 ---
 
@@ -160,6 +160,8 @@ The codebase has a pino-backed structured logger (`src/logger.ts`) with a child-
 ---
 
 ## 3. Missing Logs (Gaps)
+
+Tracked in [#493](https://github.com/RonenMars/threadbase-streamer/issues/493).
 
 ### 3.1 Flows with zero structured logging
 

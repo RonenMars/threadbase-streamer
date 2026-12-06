@@ -36,6 +36,8 @@ Establishing this first, because two of the three asks are largely built and the
 
 ## 2. Feature 1 — Session source
 
+Tracked in [#1399](https://github.com/RonenMars/threadbase-streamer/issues/1399).
+
 ### 2.1 The JSONL answers it for the desktop app
 
 Measured directly by running one session of each kind side by side (2026-07-30):
@@ -360,6 +362,8 @@ This is deliberate. `SIGTERM` lets the CLI flush its transcript; `SIGKILL` does 
 
 ## 4. Feature 3 — Overtake as a first-class action
 
+Tracked in [#1400](https://github.com/RonenMars/threadbase-streamer/issues/1400).
+
 ### 4.1 What is being reversed, and why it was there
 
 Overtake works today but is reachable **only** as recovery from a `409 CONVERSATION_BUSY` during resume. Two deliberate guards:
@@ -540,10 +544,10 @@ So:
 
 **Mobile**
 
-- [ ] **M3** — `source` and `remoteControlled` in `types/api.ts`; both shown on session rows and the session screen
+- [ ] **M3** — `source` and `remoteControlled` in `types/api.ts`; both shown on session rows and the session screen. Tracked in [RonenMars/threadbase-mobile#1710](https://github.com/RonenMars/threadbase-mobile/issues/1710).
 - [ ] **M4** — stop confirmation dialog; `{ confirm: true }`; navigate to the read-only conversation view on `stopped` only
 - [ ] **M5** — route `ownership: 'external' && processLiveness === 'alive'` to a screen offering Overtake + Stop, both behind confirmation dialogs; send `{ confirm: true }` on **stop** only. Adopt needs no body, so this **no longer has to ship with S5** (§5.2)
-- [ ] **M6** — source filter chips on the sessions list, backed by `?source=` / `?ownership=` / `?remoteControlled=`
+- [ ] **M6** — source filter chips on the sessions list, backed by `?source=` / `?ownership=` / `?remoteControlled=`. Tracked in [RonenMars/threadbase-mobile#1710](https://github.com/RonenMars/threadbase-mobile/issues/1710).
 
 Order: S1 → S2 → **S2a → S2b** → S3. S2b gates everything downstream for desktop-app sessions. S5 and M5 are now independent (§5.2) — neither blocks the other. S4 before M4.
 

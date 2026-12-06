@@ -1475,7 +1475,7 @@ and install `pm2-logrotate` so no single log can grow unbounded.
 
 **Why rotation is not the fix here.** The supervisor holds the descriptor via `StandardOutPath`/`StandardErrorPath`. Renaming or unlinking the file leaves the daemon writing to an unlinked inode nobody can read while the visible file stays frozen at zero bytes — so log rotation *by rename*, which is what `newsyslog` and `logrotate` do by default, silently breaks logging instead of bounding it. Only truncation-in-place preserves the inode.
 
-**Why the cap runs at boot and only under `--prod`.** `truncate(2)` resets the inode size but not any open writer's seek offset, so emptying a live daemon's log leaves its next write landing at the old offset with the kernel filling `0..N` with NULs — the sparse-log symptom in `docs/BACKLOG.md`. At boot the process has written nothing, so its own fd is still at 0 and no gap can form. An ad-hoc `serve` logs to its terminal, so truncating prod's file from one would both destroy history and race the live daemon's offset.
+**Why the cap runs at boot and only under `--prod`.** `truncate(2)` resets the inode size but not any open writer's seek offset, so emptying a live daemon's log leaves its next write landing at the old offset with the kernel filling `0..N` with NULs — the sparse-log symptom fixed by [#259](https://github.com/RonenMars/threadbase-streamer/pull/259). At boot the process has written nothing, so its own fd is still at 0 and no gap can form. An ad-hoc `serve` logs to its terminal, so truncating prod's file from one would both destroy history and race the live daemon's offset.
 
 **Manual escape hatch:** `tb-streamer service logs --clear` truncates both files in place and kickstarts so the descriptors reopen at 0.
 

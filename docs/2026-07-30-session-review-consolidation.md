@@ -68,6 +68,8 @@ That tests the last-wins assumption directly, which is the part never proven.
 
 ## 7 — The nightly restart
 
+Tracked in [#512](https://github.com/RonenMars/threadbase-streamer/issues/512).
+
 `com.ronen.threadbase-nightly-restart` runs `launchctl kickstart -k gui/501/com.ronen.threadbase` at 04:00 daily.
 `-k` kills before restarting, so every live PTY dies with the process.
 Effective max session lifetime is "until 04:00" — the 7-day `pty_grace_period_ms` can never be exercised past one night.
