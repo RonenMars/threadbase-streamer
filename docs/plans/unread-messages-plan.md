@@ -74,6 +74,8 @@ Both sides are **transcript timestamps**: the server never stamps `Date.now()` a
 
 ## 4. Streamer changes
 
+Tracked in [#1296](https://github.com/RonenMars/threadbase-streamer/issues/1296).
+
 ### 4.1 Schemas
 
 **Cache** — `src/db/migrations/030_add_unread_eligibility.sql` (next free number after `029`). Rebuildable, so it lives with the cache:
@@ -182,6 +184,8 @@ Additive only: optional fields on list items, session payloads and messages, one
 
 ### 4.7 Counted notifications (phase 2)
 
+Tracked in [#1322](https://github.com/RonenMars/threadbase-streamer/issues/1322).
+
 **Today.** A turn that ends sends one "finished" push, from `WaitingInputNotifier` for a managed session and `ExternalTurnNotifier` for an external one (`waitingInputMessage(…, "turn_done")`).
 Each push already carries `collapseId` and `tag` equal to the session id, so a newer push replaces the banner on screen, but its text never says how many replies the user has missed: three finished turns read the same as one.
 
@@ -196,6 +200,8 @@ Each push already carries `collapseId` and `tag` equal to the session id, so a n
 - **Reading clears it on the device that read**: mobile dismisses the session's presented notification (§5.6). A device that did not read cannot be reached without a silent push; §8.
 
 ## 5. Mobile changes
+
+Tracked in [RonenMars/threadbase-mobile#1590](https://github.com/RonenMars/threadbase-mobile/issues/1590) (5.1–5.3).
 
 Anchors checked against tb-mobile `main` on 2026-11-20; line numbers drift, the quoted anchors do not.
 
@@ -255,6 +261,8 @@ Unit and integration suites (`test:unit` alone is a false green):
 
 ### 5.6 Counted notifications (phase 2)
 
+Tracked in [RonenMars/threadbase-mobile#1650](https://github.com/RonenMars/threadbase-mobile/issues/1650).
+
 - The notification itself needs no mobile code: it replaces by `collapseId` (iOS) and `tag` (Android) already, and its text is server-composed (§4.7).
 - **Dismiss on read.** When the session's conversation turns read (the ack response or a `read_state_changed` with `unread: false` for it), call `Notifications.getPresentedNotificationsAsync()`, keep the ones whose `data.sessionId` and `data.serverId` match, and `dismissNotificationAsync` each. Today only `services/live-activity.android.ts` dismisses anything. Without this, "3 new replies" stays in the tray after the user read all three.
 - **Foreground suppression stays**: `setNotificationHandler` in `services/push.ts` already hides a push for the session on screen; the count is not shown there.
@@ -311,7 +319,7 @@ Each PR closes out with a status comment on its issue (CLAUDE.md "Issue status u
 | Unread **count on rows** | Someone asks for a number. The push count (§4.7) already counts the countable messages above the frontier with no ack, for one conversation at send time; a row count needs a batched query for the list and a rule for what the number means when replies were skipped. |
 | Dismissing the notification on **other devices** | A device that did not read keeps "3 new replies" until opened. Clearing it means a silent push per paired device to dismiss by `collapseId`; add when users report stale banners. |
 | **Mark as unread** | Asked for. Delete the message's ack and pull the frontier back below it; it breaks the frontier's monotonicity, so it needs its own test. |
-| **App icon badge** | Pushes already carry the conversation. Badge = number of unread conversations; needs the count of `unread` across the list, server-side so a push can set it. |
+| **App icon badge** | Pushes already carry the conversation. Badge = number of unread conversations; needs the count of `unread` across the list, server-side so a push can set it. Tracked in [#1364](https://github.com/RonenMars/threadbase-streamer/issues/1364). |
 | Advancing the read point when the user **sends input** | Only if a client sends input without the conversation open. Today replying means the screen is open, which already acks. |
 | Per-device read state | Someone wants the phone and the web client to disagree. D1 says shared. |
 | Clearing the dot for replies **read at the desk terminal** | Users report dots for replies they already read. Only Threadbase clients can ack a message, so a reply read in the terminal still lights the phone until the conversation is opened there. v1 accepts it. |

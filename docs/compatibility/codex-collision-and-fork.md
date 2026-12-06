@@ -105,4 +105,6 @@ The Claude collision contract therefore stays as it is: `jsonl_mtime` + `process
 
 ## Still unverified
 
+Tracked in [#496](https://github.com/RonenMars/threadbase-streamer/issues/496).
+
 The live matrix from the report is not covered by tests: a real Codex session owned by a standalone terminal, by VS Code, and by the desktop app, plus a real `codex fork` producing a usable independent rollout.

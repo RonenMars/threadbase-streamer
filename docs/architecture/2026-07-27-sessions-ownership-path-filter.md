@@ -81,6 +81,8 @@ Param name on the sessions list: **`projectPath`** (align with search and `Sessi
 
 ## Proposal (v1)
 
+Tracked in [#506](https://github.com/RonenMars/threadbase-streamer/issues/506) (`ownership`) and [#1401](https://github.com/RonenMars/threadbase-streamer/issues/1401) (`projectPath`).
+
 ### Extend `GET /api/sessions`
 
 Add two optional query parameters to the existing paginated list path.
@@ -192,6 +194,8 @@ Touch points — keep the change surgical:
 ---
 
 ## Phase B (follow-up): historical streamer sessions
+
+Tracked in [#1402](https://github.com/RonenMars/threadbase-streamer/issues/1402).
 
 Live `ownership=managed` does not answer “show history of chats I started through the streamer.”
 

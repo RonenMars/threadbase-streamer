@@ -410,6 +410,8 @@ Corroborating: **CUP targets exactly two absolute rows in the whole turn — 37 
 
 ### The CSI histogram settles the deferred family
 
+Tracked in [RonenMars/threadbase-mobile#668](https://github.com/RonenMars/threadbase-mobile/issues/668).
+
 Measured over the same capture, with a positive control:
 
 | final | count | consequence |
