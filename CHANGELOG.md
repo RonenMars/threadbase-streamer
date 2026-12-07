@@ -1,3 +1,9 @@
+## [1.161.14](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.13...v1.161.14) (2026-12-07)
+
+### Bug Fixes
+
+* **agent:** persist a failed multi-agent turn in the transcript ([#1407](https://github.com/RonenMars/threadbase-streamer/issues/1407)) ([bfc6533](https://github.com/RonenMars/threadbase-streamer/commit/bfc653365a5a58a6699e7fab7b9d646cc35afc4c))
+
 ## [1.161.13](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.12...v1.161.13) (2026-12-05)
 
 ## [1.161.12](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.11...v1.161.12) (2026-12-05)
