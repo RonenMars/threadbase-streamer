@@ -25,6 +25,7 @@ import type { RelayState } from "../../relay/connector";
 import type { PendingPermission } from "../../server-wiring";
 import type { CacheIntegrityMonitor } from "../../services/cache-integrity/cacheIntegrityMonitor";
 import type { HostPressureMonitor } from "../../services/host-pressure/hostPressure";
+import type { PromptRegistry } from "../../services/prompts/promptRegistry";
 import type { ExpoPushSender } from "../../services/push/expoPushSender";
 import type { Principal } from "../../services/security/capabilities";
 import type { ReconcileVerdict } from "../../services/sessions/reconcileSessions";
@@ -203,4 +204,6 @@ export type ApiDeps = {
   /** The open permission card per session; the progress route opens sign-off gates here. */
   pendingPermission: Map<string, PendingPermission>;
   pendingPermissionKey: Map<string, string>;
+  /** Sign-off gates are registered here too, beside the legacy card. */
+  promptRegistry: PromptRegistry;
 };

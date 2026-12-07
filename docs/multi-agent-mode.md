@@ -107,6 +107,26 @@ The streamer turns it into the `permission` card mobile already shows, with opti
 `POST /api/sessions/:id/permission/answer` runs the usual gate, option and label checks, then sends a `gateAnswer` signal (`{ gateId, optionIndex }`) to the turn's child workflow, `turn-<turnId>`, and answers 200 without closing the card; a failed signal answers 503 and leaves the card up.
 The worker's `gate_closed` for the open `gateId` broadcasts `permission_cancelled` and sets the session back to `running`; a `gate_closed` for an earlier gate is ignored, and a `terminal_failure` cancels any open card.
 
+The same gate is also a prompt in the streamer's prompt registry, beside the card, so it appears in `prompt_snapshot` and in `pendingPrompts` on `GET /api/sessions` with `intent: "approval"`, the gate's options in order, `expiresAt: null` and `provenance: { source: "provider", confidence: "authoritative" }`.
+The `permission` frame is unchanged: it does not carry the `promptId`.
+`POST /api/sessions/:id/prompt/answer` sends the same `gateAnswer` signal, with `optionIndex` being the chosen option's position.
+A failed signal answers 502 `provider_error` and leaves the prompt open, while the legacy route answers 503 for the same failure.
+A successful legacy answer resolves the prompt with reason `answered_legacy`, so a later contract answer gets 409 `already_resolved`.
+The legacy route itself is unchanged: a second legacy answer is still forwarded to the worker.
+
+| Event | Prompt state | Reason |
+|---|---|---|
+| `gate_closed` | `resolved` | `gate_closed` |
+| `gate_closed` with `timedOut` | `expired` | `gate_timeout` |
+| `terminal_failure` | `cancelled` | `turn_failed` |
+| `done` for the gate's turn | `cancelled` | `turn_done` (the card is left as before) |
+| `gate_open` with a new `gateId` (rework) | `cancelled` | `replaced`, and a new prompt opens |
+| `POST /api/sessions/:id/stop` | `cancelled` | `session_stopped` |
+
+A `gate_open` sent again for the same `gateId` keeps its one prompt.
+A registry error is logged as `agent.signoff_prompt_failed` (ids only, never prompt text or labels) and never blocks the gate, the legacy answer or the turn lock.
+Neither the gate nor the prompt survives a streamer restart: both are in memory, so a gate open at restart is answered by the worker's own timeout.
+
 ## Smoke test
 
 With all three processes running, send a user input via the WebSocket as you would in PTY mode. Watch:

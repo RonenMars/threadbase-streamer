@@ -1,0 +1,89 @@
+// A multi-agent sign-off gate as a PromptRegistry prompt, beside the legacy
+// permission card. The progress route opens and closes it; POST /prompt/answer
+// answers it with the same gateAnswer signal the legacy route sends.
+//
+// The registry is additive here: every call is best-effort, so a registry
+// failure is logged (ids only, never prompt text or labels) and the gate, the
+// legacy answer and the turn lock carry on exactly as they did without it.
+
+import { getLogger } from "../logger";
+import type { PendingPermission } from "../server-wiring";
+import type {
+  PromptAnswerAdapter,
+  PromptDraft,
+  PromptRegistry,
+} from "../services/prompts/promptRegistry";
+import { permissionPromptDraft } from "../services/prompts/ptyPromptAdapter";
+import type { AgentClient } from "./agent-client";
+
+type TerminalState = Parameters<PromptRegistry["transition"]>[1];
+
+export function bestEffort<T>(sessionId: string, action: string, fn: () => T): T | undefined {
+  try {
+    return fn();
+  } catch (err) {
+    getLogger("agent").warn("sign-off prompt registry call failed", {
+      event: "agent.signoff_prompt_failed",
+      sessionId,
+      action,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return undefined;
+  }
+}
+
+/** The PTY permission draft, but the worker's gate is reported, not scraped. */
+export function signoffPromptDraft(sessionId: string, gate: PendingPermission): PromptDraft {
+  return {
+    ...permissionPromptDraft(sessionId, gate),
+    provenance: { source: "provider", confidence: "authoritative" },
+  };
+}
+
+/**
+ * Sibling of SessionHandlers.permissionAnswerAdapter: same gate and option
+ * checks, but the answer is a signal to the turn's workflow, not keystrokes.
+ * A failed signal leaves the prompt open for a retry; the worker's gate_closed
+ * retires it.
+ */
+export function signoffAnswerAdapter(
+  sessionId: string,
+  pendingPermission: Map<string, PendingPermission>,
+  agentClient: Pick<AgentClient, "sendGateAnswer"> | null,
+): PromptAnswerAdapter {
+  return async ({ prompt, answer }) => {
+    const gate = pendingPermission.get(sessionId);
+    if (!gate?.agentTurnId || gate.promptId !== prompt.promptId) {
+      return {
+        ok: false,
+        code: "prompt_unavailable",
+        terminal: { state: "unavailable", reason: "provider_prompt_missing" },
+      };
+    }
+    const selectedId = answer.responses[0]?.optionIds?.[0];
+    const optionIndex =
+      prompt.questions[0]?.options.findIndex((option) => option.optionId === selectedId) ?? -1;
+    if (optionIndex < 0 || !gate.options[optionIndex]) return { ok: false, code: "unknown_option" };
+    if (!agentClient) return { ok: false, code: "provider_error" };
+    // A throw here is the registry's provider_error, with the prompt left open.
+    await agentClient.sendGateAnswer(gate.agentTurnId, { gateId: gate.gateId, optionIndex });
+    return { ok: true };
+  };
+}
+
+/** Ends the prompt if it is still open; a prompt already settled is left alone. */
+export function endSignoffPrompt(
+  registry: PromptRegistry,
+  sessionId: string,
+  promptId: string | undefined,
+  state: TerminalState,
+  reason: string,
+): void {
+  if (!promptId) return;
+  bestEffort(sessionId, reason, () => {
+    const prompt = registry.get(promptId);
+    if (prompt?.state === "open" || prompt?.state === "updated") {
+      registry.transition(promptId, state, reason);
+    }
+  });
+}

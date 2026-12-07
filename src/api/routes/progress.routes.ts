@@ -22,7 +22,14 @@ import type {
   Stage,
 } from "@threadbase-sh/agent-types";
 import { Hono } from "hono";
+import {
+  bestEffort,
+  endSignoffPrompt,
+  signoffAnswerAdapter,
+  signoffPromptDraft,
+} from "../../agent/signoff-prompt";
 import { getLogger } from "../../logger";
+import type { PendingPermission } from "../../server-wiring";
 import { permissionGateKey } from "../../services/questions/detectPermissionGate";
 import type { SessionStatus, WSMessage } from "../../types";
 import type { AppEnv } from "../app";
@@ -152,7 +159,11 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
     // A sign-off gate is a permission card, held in the same map the PTY gates
     // use, so a phone that subscribes later gets it replayed. `agentTurnId`
     // marks it as the worker's: the answer route signals instead of typing.
-    const closeGate = (): void => {
+    // The same gate is also a registry prompt (signoff-prompt.ts), ended here
+    // with the card.
+    const closeGate = (state: "resolved" | "expired" | "cancelled", reason: string): void => {
+      const promptId = deps.pendingPermission.get(sessionId)?.promptId;
+      endSignoffPrompt(deps.promptRegistry, sessionId, promptId, state, reason);
       deps.pendingPermission.delete(sessionId);
       deps.pendingPermissionKey.delete(sessionId);
       deps.wsHub.broadcast({ type: "permission_cancelled", sessionId });
@@ -203,6 +214,19 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         });
       }
 
+      // A finished turn has no gate left to answer, even if its gate_closed
+      // never came. Only the prompt ends: the card is left as it always was.
+      const pending = deps.pendingPermission.get(sessionId);
+      if (event.stage === "done" && pending?.agentTurnId === event.turnId) {
+        endSignoffPrompt(
+          deps.promptRegistry,
+          sessionId,
+          pending.promptId,
+          "cancelled",
+          "turn_done",
+        );
+      }
+
       // Release the session lock when the turn completes (spec §6).
       if (event.stage === "done" && session.currentTurnId === event.turnId) {
         (session as { currentTurnId: string | null }).currentTurnId = null;
@@ -210,17 +234,36 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       }
     } else if (event.type === "gate_open") {
       const payload = event.payload as unknown as GateOpenPayload;
-      const gate = {
+      const gate: PendingPermission = {
         prompt: payload.prompt,
         ...(payload.detail ? { detail: payload.detail } : {}),
         options: payload.options.map((label, i) => ({ index: i + 1, label })),
         gateId: payload.gateId,
         agentTurnId: event.turnId,
       };
+      const prior = deps.pendingPermission.get(sessionId);
+      if (prior?.agentTurnId && prior.gateId === gate.gateId) {
+        // The same gate sent again keeps its one prompt.
+        gate.promptId = prior.promptId;
+      } else {
+        // Rework asks again under a new gateId: the old prompt is replaced.
+        if (prior?.agentTurnId) {
+          endSignoffPrompt(deps.promptRegistry, sessionId, prior.promptId, "cancelled", "replaced");
+        }
+        gate.promptId = bestEffort(
+          sessionId,
+          "open",
+          () =>
+            deps.promptRegistry.open(
+              signoffPromptDraft(sessionId, gate),
+              signoffAnswerAdapter(sessionId, deps.pendingPermission, deps.agentClient),
+            ).promptId,
+        );
+      }
       const contentKey = permissionGateKey(gate);
       deps.pendingPermission.set(sessionId, gate);
       deps.pendingPermissionKey.set(sessionId, contentKey);
-      const { agentTurnId: _, ...card } = gate;
+      const { agentTurnId: _, promptId: __, ...card } = gate;
       deps.wsHub.broadcast({ type: "permission", sessionId, ...card, contentKey });
       setStatus("waiting_input");
     } else if (event.type === "gate_closed") {
@@ -228,11 +271,14 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       // A close for an earlier card (rework asks again under a new id) must
       // not retire the one on screen.
       if (openGateId() === payload.gateId) {
-        closeGate();
+        closeGate(
+          payload.timedOut ? "expired" : "resolved",
+          payload.timedOut ? "gate_timeout" : "gate_closed",
+        );
         setStatus("running");
       }
     } else if (event.type === "terminal_failure") {
-      if (openGateId()) closeGate();
+      if (openGateId()) closeGate("cancelled", "turn_failed");
       const reason = (event.payload as { reason?: string } | undefined)?.reason ?? "unknown";
       // Written before the frame, so a client that refetches on it finds the
       // row. Only for the running turn: a late failure for an earlier turn,
