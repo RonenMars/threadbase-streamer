@@ -1,7 +1,7 @@
 // A multi-agent session read back over REST (#1337), through a real server.
 // Only the Temporal client is faked: progress events arrive as the worker sends them.
 import crypto from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -114,11 +114,20 @@ describe("multi-agent session read-back", () => {
 
     const second = await api(`/api/sessions/${id}/input`, { text: "second question" });
     expect((await api(`/api/sessions/${id}`)).body.status).toBe("running");
+    // What a client that refetches on the frame would find on disk at that moment.
+    let onDiskAtFrame = "";
+    broadcast.mockImplementation(function (this: unknown, m: { type: string }) {
+      if (m.type === "turn_failure") {
+        onDiskAtFrame = readFileSync(join(tmpBase, "conversations", `${id}.jsonl`), "utf8");
+      }
+    });
     await progress(id, second.body.turnId, {
       type: "terminal_failure",
       payload: { reason: "boom" },
     });
     expect((await api(`/api/sessions/${id}`)).body.status).toBe("waiting_input");
+    expect(onDiskAtFrame).toContain('"failed":true');
+    broadcast.mockRestore();
 
     await vi.waitFor(
       async () => expect((await api(`/api/conversations/${id}`)).status).not.toBe(503),
@@ -132,17 +141,55 @@ describe("multi-agent session read-back", () => {
       ["user", "first question"],
       ["assistant", "first answer"],
       ["user", "second question"],
+      ["assistant", "boom"],
     ]);
-    expect(conversation.body.meta).toMatchObject({ id, messageCount: 3, resumable: true });
+    expect(conversation.body.messages.map((m: { failed?: boolean }) => m.failed)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      true,
+    ]);
+    expect(conversation.body.messages[1]).not.toHaveProperty("failed");
+    expect(conversation.body.meta).toMatchObject({ id, messageCount: 4, resumable: true });
 
     const page = await api(`/api/conversations/${id}?msg_limit=2`);
     expect(page.body.messages.map((m: { message_index: number }) => m.message_index)).toEqual([
-      1, 2,
+      2, 3,
     ]);
-    expect(page.body.message_pagination).toMatchObject({ total: 3, has_more_older: true });
+    expect(page.body.message_pagination).toMatchObject({ total: 4, has_more_older: true });
 
     const stopped = await api(`/api/sessions/${id}/stop?delete=true`, {});
     expect(stopped.status).toBe(200);
     expect((await api(`/api/conversations/${id}`)).body.messages ?? []).toEqual([]);
+  });
+
+  it("serves a transcript written before failed records existed unchanged", async () => {
+    const id = "pre_change_transcript";
+    writeFileSync(
+      join(tmpBase, "conversations", `${id}.jsonl`),
+      '{"role":"user","turnId":"t1","content":"old question","timestamp":1000}\n' +
+        '{"role":"assistant","turnId":"t1","content":"old answer","timestamp":2000,"reviewerOverruled":true}\n',
+    );
+    const conversation = await api(`/api/conversations/${id}`);
+    expect(conversation.status).toBe(200);
+    const row = (uuid: string, index: number, role: string, text: string, at: number) => ({
+      uuid,
+      message_index: index,
+      role,
+      timestamp: new Date(at).toISOString(),
+      text,
+      tool_calls: [],
+      has_images: false,
+      parent_uuid: null,
+      permission_mode: null,
+      is_sidechain: false,
+      is_tool_result: false,
+      attachment: null,
+      content: [],
+    });
+    expect(conversation.body.messages).toEqual([
+      row("t1-user", 0, "user", "old question", 1000),
+      row("t1-assistant", 1, "assistant", "old answer", 2000),
+    ]);
   });
 });

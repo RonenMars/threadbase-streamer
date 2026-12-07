@@ -1127,6 +1127,7 @@ export class ConversationHandlers {
       role: turn.role,
       text: turn.content,
       timestamp: new Date(turn.timestamp).toISOString(),
+      ...(turn.failed ? { failed: true } : {}),
     }));
     return {
       id,
@@ -1777,6 +1778,8 @@ export class ConversationHandlers {
                 : null,
             }
           : {}),
+        // Only on a multi-agent turn that ended in terminal_failure.
+        ...(m.failed ? { failed: true } : {}),
       };
     });
 
