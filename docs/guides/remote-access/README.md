@@ -1,6 +1,6 @@
 # Remote access
 
-The streamer binds to `127.0.0.1:8766` and never opens itself to the network on its own. The mobile app (`tb-mobile`) can only reach it when *something else* — a tunnel, a funnel, or a reverse proxy — forwards HTTPS traffic to that local port. This document is the hub for every supported way of doing that.
+By default the streamer listens on port 8766 on all interfaces, so devices on the same LAN can reach it directly. Start it with `tb-streamer serve --host 127.0.0.1` to keep it on this machine only; every setup below works with that. From outside the LAN, the mobile app (`tb-mobile`) can only reach it when *something else* — a tunnel, a funnel, or a reverse proxy — forwards HTTPS traffic to that local port. This document is the hub for every supported way of doing that.
 
 ## The mental model
 
