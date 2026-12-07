@@ -582,6 +582,11 @@ export interface InputNotSubmitted {
 export interface SessionResponse {
   /** True for a multi-agent session, which has no terminal. Absent for a PTY one. */
   multiAgent?: boolean;
+  /**
+   * Multi-agent only: the turn in flight, or null when none is. Absent for a PTY session.
+   * Set while a sign-off card is up too, when the status is waiting_input.
+   */
+  currentTurnId?: string | null;
   isSubagent?: boolean;
   parentConversationId?: string | null;
   id: string; // JSONL UUID
