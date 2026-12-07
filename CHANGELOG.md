@@ -1,3 +1,9 @@
+## [1.162.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.14...v1.162.0) (2026-12-07)
+
+### Features
+
+* **agent:** expose currentTurnId on multi-agent sessions ([#1410](https://github.com/RonenMars/threadbase-streamer/issues/1410)) ([522ffda](https://github.com/RonenMars/threadbase-streamer/commit/522ffdad82d329a7884356522deb170c0168914b)), closes [#1407](https://github.com/RonenMars/threadbase-streamer/issues/1407) [#1408](https://github.com/RonenMars/threadbase-streamer/issues/1408) [#1407](https://github.com/RonenMars/threadbase-streamer/issues/1407) [#1407](https://github.com/RonenMars/threadbase-streamer/issues/1407)
+
 ## [1.161.14](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.13...v1.161.14) (2026-12-07)
 
 ### Bug Fixes
