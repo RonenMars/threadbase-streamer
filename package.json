@@ -48,7 +48,7 @@
     "node": ">=22 <25"
   },
   "scripts": {
-    "build": "tsup && tsc -p tsconfig.build.json && node -e \"const{cpSync}=require('fs');cpSync('src/db/migrations','dist/migrations',{recursive:true});cpSync('src/db/runtime-migrations','dist/runtime-migrations',{recursive:true});cpSync('src/db/pg-migrations','dist/pg-migrations',{recursive:true})\"",
+    "build": "tsup && tsc -p tsconfig.build.json && node scripts/fix-dts-extensions.mjs dist && node -e \"const{cpSync}=require('fs');cpSync('src/db/migrations','dist/migrations',{recursive:true});cpSync('src/db/runtime-migrations','dist/runtime-migrations',{recursive:true});cpSync('src/db/pg-migrations','dist/pg-migrations',{recursive:true})\"",
     "dev": "tsup --watch",
     "dev:verbose": "node \"$npm_execpath\" run build && mkdir -p ~/.threadbase/logs && node dist/cli.cjs serve --verbose 2>&1 | tee -a ~/.threadbase/logs/dev.log",
     "preinstall": "node scripts/check-node-version.mjs --warn && node scripts/check-native-abi.mjs --warn",
