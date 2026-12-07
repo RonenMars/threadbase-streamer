@@ -1,3 +1,9 @@
+## [1.163.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.162.0...v1.163.0) (2026-12-07)
+
+### Features
+
+* **agent:** register sign-off gates as prompts ([#1408](https://github.com/RonenMars/threadbase-streamer/issues/1408)) ([bce8975](https://github.com/RonenMars/threadbase-streamer/commit/bce8975861848dc6e48e1966dc52bfdd5a1b20ad))
+
 ## [1.162.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.161.14...v1.162.0) (2026-12-07)
 
 ### Features
