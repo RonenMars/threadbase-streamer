@@ -54,7 +54,9 @@ When `MULTI_AGENT_FLOW=true`, the PTY-oriented endpoints route to the multi-agen
 
 ### Reading a session back
 
-A session object of a multi-agent session carries `multiAgent: true`; a PTY session has no such field.
+A session object of a multi-agent session carries `multiAgent: true` and `currentTurnId`; a PTY session has neither field.
+`currentTurnId` is the id of the turn in flight, or `null` when none is, in `GET /api/sessions`, `GET /api/sessions/:id` and every `session_update` that carries the session.
+It stays set while a sign-off card is up, when the status is `waiting_input`, so a client that joins mid-turn can tell an open turn from one that ended without an answer.
 It has no terminal, so a client shows the conversation instead.
 A session started without `path` has an empty `projectPath` and no `failureReason`.
 
@@ -72,7 +74,8 @@ If the write fails it is logged as `could not save the failed turn` and the turn
 `?delete=true` renames the file to `<sessionId>.jsonl.deleted`.
 The conversation list and the search-target endpoint do not include these conversations.
 
-Internal: `session.currentTurnId` (on `ManagedSession`) is set when an input POST acquires the lock and cleared by the webhook receiver when `stage=done` or `terminal_failure` fires for the matching turn. Two-layer race defense: the HTTP-level 429 check plus the orchestrator's signal-queue serialization (milestone B spec §7.2).
+`currentTurnId` is the turn lock itself (on `ManagedSession`), serialized as is: it is set when an input POST acquires the lock, and the `session_update` after the 202 carries it.
+The webhook receiver clears it when `stage=done` or `terminal_failure` fires for the matching turn, and ending the session clears it too; the `session_update` each of those sends carries `null`, and on `done` the answer is already in the transcript when it goes out. Two-layer race defense: the HTTP-level 429 check plus the orchestrator's signal-queue serialization (milestone B spec §7.2).
 
 Full design and decision rationale: `tb-multi-agent/docs/superpowers/specs/2026-06-04-plan-3.5-multi-agent-ws-wiring.md`.
 

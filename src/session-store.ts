@@ -530,7 +530,9 @@ function managedToResponse(
     }),
     ...(s.statusUpdatedAt != null && { statusUpdatedAt: s.statusUpdatedAt.toISOString() }),
     // Only a multi-agent session carries currentTurnId (null between turns).
-    ...(s.currentTurnId !== undefined && { multiAgent: true }),
+    // It is the turn lock itself, so a client can tell a turn is in flight
+    // even while a sign-off card holds the status at waiting_input.
+    ...(s.currentTurnId !== undefined && { multiAgent: true, currentTurnId: s.currentTurnId }),
     ...(s.filePath != null && { filePath: s.filePath }),
     ...(s.failureReason != null && { failureReason: s.failureReason }),
     ...(s.resumedFromConversationId != null && {
