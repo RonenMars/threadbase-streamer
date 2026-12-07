@@ -8,9 +8,10 @@
 // identity, which is what the Noise `IK` handshake later builds on
 // (specs/end-to-end-encryption/design.md §2.2, §2.3).
 //
-// This module is only the identity half. Nothing here encrypts anything and no
-// handshake uses the key yet. That scoping is deliberate: publishing a public
-// key is additive and cannot break a released client.
+// This module is only the identity half: nothing here encrypts anything. The
+// key is the static key of the E2EE Noise handshakes (pair exchange in
+// server.ts, session open in api/routes/e2ee.routes.ts) and of the relay
+// connector's handshake with the relay (server.ts).
 
 import {
   createHash,
