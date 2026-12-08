@@ -179,6 +179,8 @@ describe("multi-agent currentTurnId", () => {
       progress(id, first.body.turnId, { type: "terminal_failure", payload: { reason: "boom" } }),
     );
     expect(failed).toEqual([expect.objectContaining({ turn: null, status: "waiting_input" })]);
+    // A client refetching history on that frame finds the failed turn already written.
+    expect(failed[0]?.transcript).toContain('"failed":true');
     expect(await turnOf(id)).toEqual({ turn: null, status: "waiting_input" });
 
     const second = await api(`/api/sessions/${id}/input`, { text: "q2" });
