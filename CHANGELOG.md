@@ -1,3 +1,9 @@
+## [1.164.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.164.0...v1.164.1) (2026-12-08)
+
+### Bug Fixes
+
+* **hooks:** skip biome when a branch changes no lintable files ([#1417](https://github.com/RonenMars/threadbase-streamer/issues/1417)) ([9ab60f5](https://github.com/RonenMars/threadbase-streamer/commit/9ab60f560cc8cf2e0ce79bb8a28228f9e843f798))
+
 ## [1.164.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.163.2...v1.164.0) (2026-12-08)
 
 ### Features
