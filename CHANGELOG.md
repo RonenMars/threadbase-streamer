@@ -1,3 +1,9 @@
+## [1.163.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.163.0...v1.163.1) (2026-12-08)
+
+### Bug Fixes
+
+* **build:** add .js extensions to relative specifiers in dist declarations ([#1412](https://github.com/RonenMars/threadbase-streamer/issues/1412)) ([dd7986a](https://github.com/RonenMars/threadbase-streamer/commit/dd7986a56ecf580d7c597fb529455be9d8536070)), closes [#1272](https://github.com/RonenMars/threadbase-streamer/issues/1272)
+
 ## [1.163.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.162.0...v1.163.0) (2026-12-07)
 
 ### Features
