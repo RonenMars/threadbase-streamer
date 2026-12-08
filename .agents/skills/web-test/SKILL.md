@@ -1,14 +1,15 @@
 ---
-name: web-test-streamer
-description: Test a feature or bug fix end to end with this streamer and the tb-mobile app running in web, driven in Google Chrome. Starts an isolated streamer and the mobile web build, checks the change in the browser, and reports evidence. Use when the user says test in web, run it in Chrome, check this in the web app, or asks to verify a streamer change in the mobile app without a phone.
+name: web-test
+description: Test a feature or bug fix end to end with the Threadbase streamer and the tb-mobile app running in web, driven in Google Chrome. Starts an isolated streamer and the mobile web build, checks the change in the browser, and reports evidence. Use when the user says test in web, run it in Chrome, check this in the web app, or asks to verify a streamer change in the mobile app without a phone.
 ---
 
 # Web test (streamer + mobile web, Chrome)
 
-Runs this checkout's streamer on a spare port in a throwaway home, points tb-mobile's web build at it, and checks one change in Chrome.
+Runs a streamer checkout on a spare port in a throwaway home, points tb-mobile's web build at it, and checks one change in Chrome.
 It starts local processes only: never deploy, push or touch the real streamer on 8766 or `~/.threadbase`.
 
-`STREAMER` is this worktree and `MOBILE` is a tb-mobile worktree (`git -C ~/dev/ai-tools/tb-mobile worktree add ~/dev/worktrees/tb-mobile/<slug> -b <type>/<slug> origin/main`).
+`STREAMER` and `MOBILE` are worktrees of tb-streamer and tb-mobile, cut from `origin/main` or the PR branch being checked (`git -C <repo> worktree add ~/dev/worktrees/<repo>/<slug> -b <type>/<slug> <base>`).
+If the change is in one repo, the other stays on `origin/main`.
 A worktree has no `node_modules`: run `npm ci` in each first.
 
 ## 1. Decide what to check
@@ -31,7 +32,7 @@ HOME="$S" node dist/cli.cjs serve --port 8799 --prod
 
 Run it with `run_in_background` and note the PID.
 `--prod` is how launchd runs the artifact and skips the dev takeover, so no supervisor is consulted.
-`browser_cors` is what lets the web page call the streamer: without it every request fails in the browser with no server-side error ([docs/troubleshooting.md](../../../docs/troubleshooting.md)).
+`browser_cors` is what lets the web page call the streamer: without it every request fails in the browser with no server-side error (the streamer's `docs/troubleshooting.md`).
 The throwaway home has no conversations; copy a fixture in (`__tests__/fixtures/providers/claude-code/2.1.214/conversation.jsonl` into `$S/.claude/projects/-tmp-smoke/<sessionId>.jsonl`, as `scripts/smoke-isolated.sh` does) when the check needs history.
 
 Prove it with requests that could fail, not only `/healthz`:
@@ -62,7 +63,7 @@ Load the Chrome tools first (`Skill("claude-in-chrome")`), call `tabs_context_mc
 - Do not trigger `alert`, `confirm` or `prompt` dialogs: they block the browser tools.
   If a click may open one, warn the user first.
 
-Also run the tests that already cover the area (`__tests__` here, and `npm run web:export && npm run test:e2e:web` in `$MOBILE`, which uses a mock server and so is a regression check, not proof about this streamer).
+Also run the tests that already cover the area (`__tests__` in the streamer, and `npm run web:export && npm run test:e2e:web` in `$MOBILE`, which uses a mock server and so is a regression check, not proof about this streamer).
 
 ## 5. Clean up and report
 

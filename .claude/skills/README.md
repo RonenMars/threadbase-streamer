@@ -13,7 +13,7 @@ just to make it visible; it already is.
 
 The same four operational skills are mirrored under `.agents/skills/` for Codex and other runtimes.
 
-`add-provider`, `integration-by-batches` and `web-test-multi-agent` are **shared** with the other Threadbase repos: they come from the `threadbase-skills` plugin (install in [docs/agents/tooling.md](../../docs/agents/tooling.md)) and are mirrored, byte for byte, into `.agents/skills/` by `scripts/sync-agents-skills.sh` from the umbrella repo. Never edit those mirrors by hand; `.github/workflows/shared-skills.yml` fails when they drift. The `-streamer` skills below hold only what is specific to this repo, and carry a different name so they never collide with the shared ones.
+`add-provider`, `integration-by-batches`, `web-test` and `web-test-multi-agent` are **shared** with the other Threadbase repos: they come from the `threadbase-skills` plugin (install in [docs/agents/tooling.md](../../docs/agents/tooling.md)) and are mirrored, byte for byte, into `.agents/skills/` by `scripts/sync-agents-skills.sh` from the umbrella repo. Never edit those mirrors by hand; `.github/workflows/shared-skills.yml` fails when they drift. The `-streamer` skills below hold only what is specific to this repo, and carry a different name so they never collide with the shared ones.
 
 ## What is here
 
@@ -26,7 +26,6 @@ The same four operational skills are mirrored under `.agents/skills/` for Codex 
 | [`add-provider-streamer`](add-provider-streamer/SKILL.md) | The streamer half of adding a new agent CLI as a live SessionRunner, beside the shared `threadbase-skills:add-provider`. Phone chips and history indexing live in the mobile and scanner skills |
 | [`integration-by-batches-streamer`](integration-by-batches-streamer/SKILL.md) | The streamer's QA targets (local or demo Fly), gate commands and landing rules, beside the shared `threadbase-skills:integration-by-batches` |
 | [`threadwave-streamer`](threadwave-streamer/SKILL.md) | The ThreadWave name for `integration-by-batches-streamer`; runs only when typed. Claude Code only |
-| [`web-test-streamer`](web-test-streamer/SKILL.md) | Testing a change end to end with an isolated streamer and tb-mobile's web build driven in Chrome |
 
 ## Adding one
 
