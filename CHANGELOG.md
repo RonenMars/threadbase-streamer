@@ -1,3 +1,9 @@
+## [1.163.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.163.1...v1.163.2) (2026-12-08)
+
+### Bug Fixes
+
+* **security:** stop sealing the shared key to e2ee clients and rotate on revoke ([#1414](https://github.com/RonenMars/threadbase-streamer/issues/1414)) ([b2119db](https://github.com/RonenMars/threadbase-streamer/commit/b2119db7ce23f454242825e126e66d6ec732e71a)), closes [#1319](https://github.com/RonenMars/threadbase-streamer/issues/1319) [threadbase-mobile#768](https://github.com/RonenMars/threadbase-mobile/issues/768)
+
 ## [1.163.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.163.0...v1.163.1) (2026-12-08)
 
 ### Bug Fixes
