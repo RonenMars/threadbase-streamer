@@ -13,7 +13,7 @@ just to make it visible; it already is.
 
 The same four operational skills are mirrored under `.agents/skills/` for Codex and other runtimes.
 
-`add-provider` and `integration-by-batches` are **shared** with the other Threadbase repos: they come from the `threadbase-skills` plugin (install in [docs/agents/tooling.md](../../docs/agents/tooling.md)) and are mirrored, byte for byte, into `.agents/skills/` by `scripts/sync-agents-skills.sh` from the umbrella repo. Never edit those mirrors by hand; `.github/workflows/shared-skills.yml` fails when they drift. The `-streamer` skills below hold only what is specific to this repo, and carry a different name so they never collide with the shared ones.
+`add-provider`, `integration-by-batches`, `web-test` and `web-test-multi-agent` are **shared** with the other Threadbase repos: they come from the `threadbase-skills` plugin (install in [docs/agents/tooling.md](../../docs/agents/tooling.md)) and are mirrored, byte for byte, into `.agents/skills/` by `scripts/sync-agents-skills.sh` from the umbrella repo. Never edit those mirrors by hand; `.github/workflows/shared-skills.yml` fails when they drift. The `-streamer` skills below hold only what is specific to this repo, and carry a different name so they never collide with the shared ones.
 
 ## What is here
 
