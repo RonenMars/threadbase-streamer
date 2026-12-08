@@ -1,3 +1,9 @@
+## [1.164.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.163.2...v1.164.0) (2026-12-08)
+
+### Features
+
+* **skills:** mirror the shared web-test and web-test-multi-agent skills ([#1413](https://github.com/RonenMars/threadbase-streamer/issues/1413)) ([e5a9810](https://github.com/RonenMars/threadbase-streamer/commit/e5a9810096022c8f19420930c804c284479a03b4))
+
 ## [1.163.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.163.1...v1.163.2) (2026-12-08)
 
 ### Bug Fixes
