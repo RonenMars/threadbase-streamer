@@ -383,6 +383,12 @@ function truncateFields(
   return { fieldsTruncated: truncateString(serialized, maxLen) };
 }
 
+/** Shown when a rotation lives in memory only and the next restart restores the old key. */
+export const ROTATE_NOT_PERSISTED_WARNING =
+  "Key rotated in memory only. The server was started with --api-key, so the " +
+  "old key will be restored on restart. Remove --api-key and let the server " +
+  "manage the key via ~/.threadbase/server.yaml for rotation to survive restarts.";
+
 export const createMiscRoutes = (
   deps: Pick<
     ApiDeps,
@@ -535,14 +541,7 @@ export const createMiscRoutes = (
     return c.json({
       apiKey: newKey,
       persisted,
-      ...(persisted
-        ? {}
-        : {
-            warning:
-              "Key rotated in memory only. The server was started with --api-key, so the " +
-              "old key will be restored on restart. Remove --api-key and let the server " +
-              "manage the key via ~/.threadbase/server.yaml for rotation to survive restarts.",
-          }),
+      ...(persisted ? {} : { warning: ROTATE_NOT_PERSISTED_WARNING }),
     });
   });
 
