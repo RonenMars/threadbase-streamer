@@ -184,12 +184,16 @@ describe("pair exchange with a Noise handshake", () => {
     });
 
     /**
-     * The sealed API key is still sent on the E2EE path.
+     * The shared API key is never sent on the E2EE path (#1319).
      *
-     * An old app is the only thing that reads it, and the response must grow a
-     * field rather than lose one — a new app simply ignores these.
+     * Only a client that predates E2EE pairing reads the sealed key, and such a
+     * client never completes this handshake. A client that does complete it
+     * reads only message 2 and ignores the outer fields (tb-mobile
+     * `services/pair-exchange.ts`, since #768). Sending the key anyway gave
+     * every new phone the owner's admin credential, which revoking the device
+     * cannot take back.
      */
-    it("still returns the legacy sealed payload, and it still decrypts", async () => {
+    it("never hands the shared API key to a client that completed the handshake", async () => {
       const token = await mintToken();
       const initiator = startHandshake(token);
       const recipient = nacl.box.keyPair();
@@ -199,20 +203,16 @@ describe("pair exchange with a Noise handshake", () => {
         clientPublicKey: naclUtil.encodeBase64(recipient.publicKey),
         e2ee: { v: 1, noise: initiator.message.toString("base64") },
       });
-      const body = (await res.json()) as {
-        ciphertext: string;
-        nonce: string;
-        ephemeralPublicKey: string;
-      };
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
 
-      const plain = nacl.box.open(
-        naclUtil.decodeBase64(body.ciphertext),
-        naclUtil.decodeBase64(body.nonce),
-        naclUtil.decodeBase64(body.ephemeralPublicKey),
-        recipient.secretKey,
-      );
-      expect(plain).not.toBeNull();
-      expect(naclUtil.encodeUTF8(plain as Uint8Array)).toBe(API_KEY);
+      expect(body.ciphertext).toBeUndefined();
+      expect(body.nonce).toBeUndefined();
+      expect(body.ephemeralPublicKey).toBeUndefined();
+      expect(JSON.stringify(body)).not.toContain(API_KEY);
+      // It still pairs: the device token is the credential it keeps.
+      expect(body.deviceToken).toBeDefined();
+      expect(body.e2ee).toBeDefined();
     });
 
     // The device is identified by a key it proved it holds, not by a string it

@@ -2873,9 +2873,9 @@ export class StreamerServer {
     });
 
     // Mint a per-device credential alongside the shared key (C5). The sealed
-    // apiKey is still returned so an existing client keeps working unchanged;
-    // a client that understands deviceToken can use the narrower credential and
-    // become individually revocable.
+    // apiKey is still returned to a client that skipped the handshake, so an
+    // existing client keeps working unchanged; one that completed it gets only
+    // this narrower credential and is individually revocable (#1319).
     //
     // Best-effort on the legacy path: a registry failure must not break pairing,
     // which would lock the user out of their own server. Losing the row costs
@@ -3010,13 +3010,17 @@ export class StreamerServer {
     }
 
     json(res, 200, {
-      // Unchanged and still sent on the E2EE path, deliberately. An older app
-      // is the only thing that can read these and it cannot be force-updated
-      // (docs/compatibility/tb-mobile.md); a new app ignores them and uses the
-      // Noise result. The response grows a field, it never loses one.
-      ciphertext: sealed.ciphertext,
-      nonce: sealed.nonce,
-      ephemeralPublicKey: sealed.ephemeralPublicKey,
+      // The shared API key, sealed, for a client that did not complete the
+      // handshake: an older app cannot be force-updated and has no other
+      // credential (docs/compatibility/tb-mobile.md). A client that completed
+      // it reads only the Noise result and never this (tb-mobile since #768),
+      // so it does not get the owner's key: a device token is all it holds,
+      // and revoking the device takes that away (#1319).
+      ...(!handshake && {
+        ciphertext: sealed.ciphertext,
+        nonce: sealed.nonce,
+        ephemeralPublicKey: sealed.ephemeralPublicKey,
+      }),
       // Advertises, does not dictate. This is what the server believes its
       // public address to be; the address the client talks to is the one its
       // user typed or scanned. Do not build anything on the assumption that a
