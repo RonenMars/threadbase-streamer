@@ -153,6 +153,8 @@ export type ConversationWatcherWiringDeps = {
   trackCacheWrite: (task: Promise<unknown>) => void;
   processJsonlQuestions: (sessionId: string, lines: string[]) => void;
   noteTranscriptLines: (sessionId: string, lines: string[]) => void;
+  /** Adds the sender's clientMessageId to typed prompt lines; same length and order. */
+  tagClientMessageIds: (sessionId: string, lines: string[]) => string[];
   broadcastConversationLines: (
     sessionId: string,
     lines: string[],
@@ -238,7 +240,11 @@ export function createConversationWatcherEvents(
           // Codex rollout lines are normalized to Claude shape here — mobile
           // parseLineToMessage only understands type:user|assistant.
           const seqs = deps.pendingLineSeqs.get(filePath);
-          deps.broadcastConversationLines(sessionId, lines, seqs);
+          deps.broadcastConversationLines(
+            sessionId,
+            deps.tagClientMessageIds(sessionId, lines),
+            seqs,
+          );
           break;
         }
       }

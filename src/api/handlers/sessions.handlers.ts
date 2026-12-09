@@ -97,6 +97,8 @@ import { detectStartupChoiceGate } from "../../services/questions/detectStartupC
 import { parseStatusLine } from "../../services/questions/parseStatusLine";
 import { permissionAnswerKeys } from "../../services/questions/permissionAnswerKeys";
 import { resolveAnswer } from "../../services/questions/resolveAnswer";
+import type { ClientMessageIds } from "../../services/sessions/clientMessageIds";
+import { readClientMessageId } from "../../services/sessions/clientMessageIds";
 import { type CodexOwnerSource, findRolloutOwner } from "../../services/sessions/codexRolloutOwner";
 import {
   type BusySignal,
@@ -369,6 +371,8 @@ export type SessionHandlersDeps = {
   registryBoot: SessionRegistryBoot;
   externalTailManager: ExternalTailManager;
   idempotency: IdempotencyStore;
+  /** Optional so test harnesses that predate it keep constructing. */
+  clientMessageIds?: ClientMessageIds;
   sessionStatusBus: EventEmitter;
   sessionFileMap: Map<string, string>;
   promptRegistry: PromptRegistry;
@@ -1301,6 +1305,13 @@ export class SessionHandlers {
     }
     const body = await readBody(req);
     const { input, keys } = body;
+    let clientMessageId: string | undefined;
+    try {
+      clientMessageId = readClientMessageId(body as Record<string, unknown>);
+    } catch (err) {
+      json(res, 400, { error: err instanceof Error ? err.message : "Invalid clientMessageId" });
+      return;
+    }
 
     // Idempotency (C4). A retry — flaky network, double-tap, client resend on
     // timeout — must not submit the same prompt to the agent twice. Checked
@@ -1445,6 +1456,8 @@ export class SessionHandlers {
 
     try {
       const promptCount = this.ptyManager.sendInput(sessionId, input);
+      // Echoed on the transcript line this prompt produces (clientMessageIds.ts).
+      if (clientMessageId) this.deps.clientMessageIds?.enqueue(sessionId, clientMessageId);
       this.sessionStore.updateManaged(sessionId, { promptCount });
       const updated = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
       if (updated) {

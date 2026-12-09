@@ -183,6 +183,7 @@ import {
   questionsFromLines,
   shouldBroadcastQuestion,
 } from "./services/questions/questionBroadcast";
+import { ClientMessageIds } from "./services/sessions/clientMessageIds";
 import { sweepCodexFormat } from "./services/sessions/codexFormatCanary";
 import type { CodexOwnerSource } from "./services/sessions/codexRolloutOwner";
 import { type BusySignal, resolveResumeBusyWindowMs } from "./services/sessions/conversationBusy";
@@ -542,6 +543,7 @@ export class StreamerServer {
   // Recently accepted input idempotency keys (C4). A retried POST replays its
   // original outcome instead of submitting the prompt to the agent twice.
   private idempotency = new IdempotencyStore();
+  private clientMessageIds = new ClientMessageIds();
   // sessionId → lifecycle verdict from boot reconciliation. Only holds sessions
   // this run did NOT spawn; live ones derive their lifecycle from ptyAttached.
   private sessionVerdicts = new Map<string, ReconcileVerdict>();
@@ -839,6 +841,7 @@ export class StreamerServer {
           this.noteLastMessage(sessionId, lines);
           this.ptyManager.settleFromTranscript(sessionId, lines);
         },
+        tagClientMessageIds: (sessionId, lines) => this.clientMessageIds.tag(sessionId, lines),
         broadcastConversationLines: (sessionId, lines, seqs) =>
           this.broadcastConversationLines(sessionId, lines, seqs),
       }),
@@ -954,6 +957,7 @@ export class StreamerServer {
     const agentClient = this.agentClient;
 
     this.conversationHandlers = new ConversationHandlers({
+      clientMessageIds: this.clientMessageIds,
       includeSubagentSessions: () => this.featureFlags.subagentSessions,
       scannerManager: this.scannerManager,
       sessionStore: this.sessionStore,
@@ -992,6 +996,7 @@ export class StreamerServer {
       registryBoot: this.registryBoot,
       externalTailManager: this.externalTailManager,
       idempotency: this.idempotency,
+      clientMessageIds: this.clientMessageIds,
       sessionStatusBus: this.sessionStatusBus,
       sessionFileMap: this.sessionFileMap,
       pendingQuestions: this.pendingQuestions,
@@ -1465,6 +1470,7 @@ export class StreamerServer {
       this.lastAgentChunkAt.delete(session.id);
       this.terminalSeq.delete(session.id);
       this.idempotency.clear(session.id);
+      this.clientMessageIds.clear(session.id);
       this.sessionSubscribers.delete(session.id);
       reaped.push(session.id);
 

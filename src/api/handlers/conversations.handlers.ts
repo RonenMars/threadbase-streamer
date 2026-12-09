@@ -46,6 +46,7 @@ import {
   parseSearchQuery,
   SearchQueryError,
 } from "../../services/search/searchQuery";
+import type { ClientMessageIds } from "../../services/sessions/clientMessageIds";
 import type { SessionStore } from "../../session-store";
 import { TRANSCRIPT_WATCH_DEADLINE_MS } from "../../session-watchers";
 import type { ManagedSession, ServerWarmupState } from "../../types";
@@ -157,6 +158,8 @@ function withCamelMetaAliases<T extends SnakeConversationMeta>(meta: T) {
  * that spans well beyond conversations.
  */
 export type ConversationHandlersDeps = {
+  /** Ids clients sent with their input, by transcript uuid (clientMessageIds.ts). */
+  clientMessageIds?: ClientMessageIds;
   includeSubagentSessions?: () => boolean;
   scannerManager: ScannerManager;
   sessionStore: SessionStore;
@@ -1731,6 +1734,7 @@ export class ConversationHandlers {
     }
 
     const messagesPayload = slice.map((m: any, localIdx: number) => {
+      const clientMessageId = this.deps.clientMessageIds?.forUuid(m.uuid);
       const content: unknown[] = [];
       if (m.isThinking) {
         content.push({
@@ -1764,6 +1768,8 @@ export class ConversationHandlers {
         is_tool_result: m.isToolResult ?? false,
         attachment: m.attachment ?? null,
         content,
+        // Only on a prompt sent with a clientMessageId, so other rows are unchanged.
+        ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
         // Only on a compaction summary row, so every other message's payload
         // is byte-identical to what it was before these fields existed.
         ...(m.isCompactSummary
