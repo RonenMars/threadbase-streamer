@@ -18,6 +18,8 @@ This file is hand-maintained and drifts between updates. The client checkout is 
 - `/api/conversations`, `/api/conversations/count`, `/api/conversations/{id}`
 - `/api/search`, `/api/browse`, `/api/browse/mkdir`
 
+**`clientMessageId` echo (additive).** `POST /api/sessions/{id}/input` accepts an optional `clientMessageId` (1-200 chars, 400 if malformed). The next typed prompt line Claude writes for that session carries it back: as `clientMessageId` on the raw line in `conversation_events` / `conversation_event`, and as `client_message_id` on that message in `GET /api/conversations/{id}`. A client drops its optimistic bubble by id; text matching stays the fallback for older servers and for providers whose lines are never tagged (Codex, Cursor, Copilot). Kept in memory only (`src/services/sessions/clientMessageIds.ts`), so a REST read after a streamer restart has no id.
+
 **New endpoint** — purely additive; older mobile builds simply don't call it:
 
 - `GET /project-chats` — unified active-sessions + historical-conversations list. Accepts `?refreshConversations=1` (or legacy `?refresh=1`) to force a rescan; otherwise the server short-circuits via `cache_metadata.last_conversation_id`. Response shape is `{ projectChats: ProjectChat[] }` where `ProjectChat` is a discriminated union on `type: "session" | "conversation"`. Both variants carry `projectId` (the canonical project identity) and `projectPath` (compatibility metadata).
