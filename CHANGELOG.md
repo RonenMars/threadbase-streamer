@@ -1,3 +1,9 @@
+## [1.165.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.164.1...v1.165.0) (2026-12-09)
+
+### Features
+
+* **sessions:** echo clientMessageId on the saved prompt line ([#1418](https://github.com/RonenMars/threadbase-streamer/issues/1418)) ([eb47243](https://github.com/RonenMars/threadbase-streamer/commit/eb47243113f6b4f60e37b287c02d5695682f350e))
+
 ## [1.164.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.164.0...v1.164.1) (2026-12-08)
 
 ### Bug Fixes
