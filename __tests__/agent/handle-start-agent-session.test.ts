@@ -104,7 +104,19 @@ describe("handleStartAgentSession", () => {
     expect(deps.agentClient.startSession).not.toHaveBeenCalled();
   });
 
-  it.each([[{ path: "" }], [{ path: 3 }], [{ conversationId: "" }]])(
+  it("returns the session id as `id` too, which the mobile app routes by", async () => {
+    const result = await handleStartAgentSession({}, makeDeps() as any);
+    expect(result.body.id).toBe(result.body.sessionId);
+  });
+
+  it("resolves an empty path to the browse root", async () => {
+    const deps = makeDeps();
+    const result = await handleStartAgentSession({ path: "", projectName: "~" }, deps as any);
+    expect(result.status).toBe(200);
+    expect(deps.resolveProjectPath).toHaveBeenCalledWith("");
+  });
+
+  it.each([[{ path: 3 }], [{ conversationId: "" }]])(
     "returns 400 INVALID_BODY for %j",
     async (body) => {
       const deps = makeDeps();
@@ -114,6 +126,14 @@ describe("handleStartAgentSession", () => {
       expect(deps.resolveProjectPath).not.toHaveBeenCalled();
     },
   );
+
+  it("accepts the extra fields the mobile app always sends", async () => {
+    const deps = makeDeps();
+    const body = { path: "repo", projectName: "repo", provider: "codex", additionalPaths: ["x"] };
+    const result = await handleStartAgentSession(body, deps as any);
+    expect(result.status).toBe(200);
+    expect(deps.resolveProjectPath).toHaveBeenCalledWith("repo");
+  });
 
   it("returns 400 INVALID_BODY when body has unknown shape", async () => {
     const deps = makeDeps();
