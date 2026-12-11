@@ -507,8 +507,8 @@ describe("CodexPtyRunner — gate answer interception (sendKeys)", () => {
     const session = await spawnFresh(runner);
     const proc = getMockProc(runner, session.id);
     proc._emit("data", HOOKS_GATE_SCREEN);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(cards).toHaveLength(1);
+    // Gate detection waits on xterm's parser, which can take more than one tick under load.
+    await vi.waitFor(() => expect(cards).toHaveLength(1));
     proc.write.mockClear();
     return { runner, session, proc, cards };
   }
@@ -538,14 +538,14 @@ describe("CodexPtyRunner — gate answer interception (sendKeys)", () => {
   });
 
   it("non-digit keys and keys outside an open gate are untouched", async () => {
-    const { runner, session, proc } = await openHooksGate();
+    const { runner, session, proc, cards } = await openHooksGate();
 
     runner.sendKeys(session.id, "\x1b[B");
     expect(proc.write).toHaveBeenCalledWith("\x1b[B");
 
     // Close the gate (normal boot screen) — digits now pass through verbatim.
     proc._emit("data", "\x1b[2J\x1b[H› compose\r\n");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(cards.at(-1)).toBeNull());
     proc.write.mockClear();
     runner.sendKeys(session.id, "4\r");
     expect(proc.write).toHaveBeenCalledWith("4\r");
