@@ -1,3 +1,9 @@
+## [1.165.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.0...v1.165.1) (2026-12-11)
+
+### Bug Fixes
+
+* **agent:** accept the mobile app's start request on multi-agent sessions ([#1419](https://github.com/RonenMars/threadbase-streamer/issues/1419)) ([6fc1c62](https://github.com/RonenMars/threadbase-streamer/commit/6fc1c62c6e87dd932143d9c2c5a95e130d56561c))
+
 ## [1.165.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.164.1...v1.165.0) (2026-12-09)
 
 ### Features
