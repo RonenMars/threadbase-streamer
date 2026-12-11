@@ -332,6 +332,12 @@ export class ConversationHandlers {
     return this.deps.sessionStore?.externalProcesses?.() ?? [];
   }
 
+  /** `externalTag` plus the status of a managed session running the conversation. */
+  private liveTag(external: Set<string>, id: string) {
+    const liveSessionStatus = this.deps.sessionStore?.liveManagedStatus?.(id);
+    return { ...externalTag(external, id), ...(liveSessionStatus && { liveSessionStatus }) };
+  }
+
   private async externalConversationIds(waitForDiscovery = true): Promise<Set<string>> {
     // The single-conversation view must not wait on a cold process scan (slow on
     // Windows, and the #368 latency test fails on it): refresh in the background
@@ -478,7 +484,7 @@ export class ConversationHandlers {
         provider: canonicalizeProviderName(c.provider) ?? c.provider ?? CLAUDE_CODE_PROVIDER,
         ...this.importFlags(c),
         teamName: c.teamName,
-        ...externalTag(external, c.id),
+        ...this.liveTag(external, c.id),
       }));
       json(res, 200, {
         conversations: adapted,
@@ -541,7 +547,7 @@ export class ConversationHandlers {
         provider: canonicalizeProviderName(c.provider) ?? c.provider ?? CLAUDE_CODE_PROVIDER,
         ...this.importFlags(c),
         teamName: c.teamName ?? null,
-        ...externalTag(external, id),
+        ...this.liveTag(external, id),
       };
     });
     json(res, 200, { conversations: adapted, hasMore: offset + limit < total, offset, total });
@@ -1884,7 +1890,7 @@ export class ConversationHandlers {
     const body: Record<string, unknown> = {
       meta: withCamelMetaAliases({
         id,
-        ...externalTag(external, id),
+        ...this.liveTag(external, id),
         isSubagent: this.cache?.getMetaById(id)?.isSubagent,
         parentConversationId: this.cache?.getMetaById(id)?.parentConversationId,
         profile_id: conv.account,
@@ -2130,7 +2136,7 @@ export class ConversationHandlers {
     // hold a search response, and an untagged row is the safe fallback.
     const external = await this.externalConversationIds(false);
     json(res, 200, {
-      conversations: page.items.map((r) => ({ ...r, ...externalTag(external, r.id) })),
+      conversations: page.items.map((r) => ({ ...r, ...this.liveTag(external, r.id) })),
       hasMore: page.hasMore,
       offset: page.offset,
       total: page.total,

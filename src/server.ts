@@ -254,6 +254,8 @@ export function resolveIdleReapAfterMs(env: NodeJS.ProcessEnv = process.env): nu
 // How often the sweep runs. Coarse on purpose — reaping 5 minutes late costs
 // nothing, and a frequent timer on an idle server does not earn its wakeups.
 export const IDLE_REAP_SWEEP_MS = 5 * 60 * 1000;
+/** Matches the discovery TTL, so a tick is a real scan at most once per window. */
+export const DISCOVERY_SWEEP_MS = 15_000;
 
 // A `running` turn with no output chunk and no transcript line for this long
 // logs `pty.turn_ceiling` once. It only reports (#1048): the status stays
@@ -549,6 +551,7 @@ export class StreamerServer {
   private sessionVerdicts = new Map<string, ReconcileVerdict>();
   // Periodic sweep that releases PTYs no agent is using. Null until listen().
   private idleReaperTimer: ReturnType<typeof setInterval> | null = null;
+  private discoverySweepTimer: ReturnType<typeof setInterval> | null = null;
   private codexFormatCanaryTimer: ReturnType<typeof setInterval> | null = null;
   // Map of clientId → WS socket (populated by the "register" WS handshake)
   private clientIdToWs = new Map<string, WebSocket>();
@@ -1932,6 +1935,12 @@ export class StreamerServer {
       this.idleReaperTimer.unref?.();
     }
 
+    this.discoverySweepTimer = setInterval(
+      () => this.sweepDiscoveryForClients(),
+      DISCOVERY_SWEEP_MS,
+    );
+    this.discoverySweepTimer.unref?.();
+
     // Codex owns the rollout format and does not version it. Sample the newest
     // files periodically so a change is a log line rather than a user reporting
     // an empty conversation weeks later. Reads at most a few files' opening
@@ -2519,6 +2528,16 @@ export class StreamerServer {
 
   // `exiting`: the caller exits the process right after, so the file watchers
   // are detached rather than closed. See ConversationWatcher.detach().
+  /**
+   * Discovery runs only on request, so nothing would notice an external agent
+   * starting or exiting while no client asks. With a client connected, scan on
+   * a timer so the change is pushed to it; with none, stay idle.
+   */
+  private sweepDiscoveryForClients(): void {
+    if (this.wsHub.connectionCount === 0) return;
+    void this.sessionHandlers.refreshDiscovery();
+  }
+
   private async closeOnce({ exiting = false }: { exiting?: boolean }): Promise<void> {
     for (const timer of this.ptyGraceTimers.values()) clearTimeout(timer);
     this.ptyGraceTimers.clear();
@@ -2526,6 +2545,10 @@ export class StreamerServer {
     if (this.idleReaperTimer) {
       clearInterval(this.idleReaperTimer);
       this.idleReaperTimer = null;
+    }
+    if (this.discoverySweepTimer) {
+      clearInterval(this.discoverySweepTimer);
+      this.discoverySweepTimer = null;
     }
     if (this.codexFormatCanaryTimer) {
       clearInterval(this.codexFormatCanaryTimer);

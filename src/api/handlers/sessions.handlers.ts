@@ -698,6 +698,43 @@ export class SessionHandlers {
     return discovered.filter((d) => !ownedPids.has(d.pid));
   }
 
+  private livenessBaselined = false;
+
+  private liveExternalConversationIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const d of this.sessionStore.externalProcesses()) {
+      if (d.conversationId) ids.add(d.conversationId);
+    }
+    return ids;
+  }
+
+  /**
+   * Discovery only runs on request, so nothing else tells a client that an
+   * external conversation's process started or exited. Compare each sweep with
+   * the previous one and push the difference. The first sweep has no previous
+   * one, so it announces nothing.
+   */
+  private announceLivenessChanges(before: Set<string>): void {
+    const after = this.liveExternalConversationIds();
+    if (this.livenessBaselined) {
+      for (const id of after) if (!before.has(id)) this.broadcastLiveness(id, "alive");
+      for (const id of before) if (!after.has(id)) this.broadcastLiveness(id, "gone");
+    }
+    this.livenessBaselined = true;
+  }
+
+  private broadcastLiveness(conversationId: string, processLiveness: "alive" | "gone"): void {
+    const meta = this.deps.cache()?.getMetaById(conversationId);
+    this.wsHub.broadcast({
+      type: "conversation_updated",
+      conversationId,
+      messageCount: meta?.messageCount ?? 0,
+      lastActivity: meta?.lastActivity ?? new Date().toISOString(),
+      ownership: "external",
+      processLiveness,
+    });
+  }
+
   /**
    * Refresh the discovered-process list, sharing one in-flight enumeration
    * across concurrent callers and honouring the 15s TTL cache.
@@ -715,7 +752,9 @@ export class SessionHandlers {
     flight = (async (): Promise<DiscoveredProcess[]> => {
       try {
         const discovered = await this.discoverExternalProcesses();
+        const before = this.liveExternalConversationIds();
         this.sessionStore.setDiscovered(discovered);
+        this.announceLivenessChanges(before);
         this.discoveryCache = { entries: discovered, fetchedAt: Date.now() };
         return discovered;
       } catch (err) {
