@@ -56,7 +56,11 @@ describe("findFreePort", () => {
   it.skipIf(process.platform === "win32")(
     "returns start if no free port within the 50-port window",
     async () => {
-      for (let p = 55100; p < 55150; p++) blockers.push(await listen(p));
+      for (let p = 55100; p < 55150; p++) {
+        // A port another process already holds is just as taken as one we bind.
+        const srv = await listen(p).catch(() => null);
+        if (srv) blockers.push(srv);
+      }
       expect(await findFreePort(55100)).toBe(55100);
     },
   );
