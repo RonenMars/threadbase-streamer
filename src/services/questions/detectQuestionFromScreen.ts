@@ -27,7 +27,9 @@ import { terminalRowKind } from "./terminalOnlyRows";
 // positive signal that this block IS a structured picker (vs a permission gate,
 // which uses a different footer and y/n phrasing).
 const ASK_FOOTER_RE = /Enter to select/i;
-const ASK_FOOTER_ROW_RE = /^\s*Enter to select/i;
+// A whole `·`-separated segment of the row, not just its start: Claude Code
+// 2.1.341 paints "↑/↓ to navigate · enter to select · esc to cancel".
+const ASK_FOOTER_ROW_RE = /(?:^|·)\s*Enter to select\s*(?:·|$)/i;
 // Generous bound on rows between a menu's first option and its footer
 // (options + wrapped descriptions + borders).
 const MENU_WINDOW_ROWS = 30;
@@ -292,7 +294,7 @@ export function isSubmitConfirmationScreen(lines: string[]): boolean {
  * present. Used to reject an answer for a menu that already closed. Pure.
  */
 export function isQuestionMenuOnScreen(lines: string[]): boolean {
-  // The footer must START its row (after any box gutter) and sit under at least two
+  // The footer must be a whole segment of its row (after any box gutter) and sit under at least two
   // option rows. A bare substring test also matched prose that quotes the footer,
   // which held a finished turn open as `running` for as long as the text stayed on
   // screen. ponytail: a quoted footer at a row start under a numbered list still
