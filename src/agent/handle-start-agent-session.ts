@@ -35,6 +35,8 @@ export interface StartAgentSessionResult {
 }
 
 const BODY_KEYS = ["conversationId", "path"];
+/** Sent by the mobile app on every start; a multi-agent session has no use for them. */
+const IGNORED_KEYS = ["projectName", "provider", "additionalPaths"];
 
 /**
  * Validate body shape. Accept `{}`, with an optional `conversationId` and an
@@ -48,7 +50,11 @@ function validateBody(
   }
   const fields = body as Record<string, unknown>;
   for (const [key, v] of Object.entries(fields)) {
-    if (!BODY_KEYS.includes(key) || typeof v !== "string" || v.length === 0) return { ok: false };
+    if (IGNORED_KEYS.includes(key)) continue;
+    // An empty `path` is the browse root itself, which the mobile Browse screen sends.
+    if (!BODY_KEYS.includes(key) || typeof v !== "string" || (v.length === 0 && key !== "path")) {
+      return { ok: false };
+    }
   }
   return {
     ok: true,
@@ -88,7 +94,7 @@ export async function handleStartAgentSession(
   }
 
   let projectPath = "";
-  if (parsed.path) {
+  if (parsed.path !== null) {
     try {
       projectPath = await deps.resolveProjectPath(parsed.path);
     } catch (err) {
@@ -138,6 +144,7 @@ export async function handleStartAgentSession(
 
   return {
     status: 200,
-    body: { sessionId, conversationId, status: "running" },
+    // `id` is what the mobile app routes by; `sessionId` stays for existing consumers.
+    body: { id: sessionId, sessionId, conversationId, status: "running" },
   };
 }
