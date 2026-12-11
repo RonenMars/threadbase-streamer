@@ -405,7 +405,9 @@ export const createMiscRoutes = (
     | "expoPushEnabled"
     | "expoPushSender"
     | "featureFlagsConfig"
-  >,
+  > &
+    // Optional so route tests can leave it out; the server always passes it.
+    Partial<Pick<ApiDeps, "ptyManager">>,
 ) => {
   const app = new Hono<AppEnv>();
 
@@ -423,6 +425,11 @@ export const createMiscRoutes = (
       machineName: hostname(),
       platform: process.platform,
       activeSessions: deps.sessionStore.list(ptyIds).filter((s) => s.status === "running").length,
+      // Whether this run's PTYs live in the pty-host, so a streamer restart
+      // leaves them running. The flag alone does not say: a failed attach
+      // falls back to in-process PTYs, which a restart kills. scripts/deploy.sh
+      // reads this to decide whether live sessions block a redeploy.
+      ptyHost: deps.ptyManager?.isRemote() === true,
       publicUrl: deps.publicUrl,
       // Additive, and absent when the relay is off. A paired client adopts it
       // only from a sealed response, which is what makes it authoritative.

@@ -344,12 +344,14 @@ cmd_predeploy_check() {
   check_active_sessions "$force"
 }
 
-# Refuse to redeploy while users have live PTY sessions: a restart kills every
-# Claude child mid-turn, leaving JSONLs truncated and mobile clients holding
-# stale cached state. Probes the running streamer's session list and counts
-# entries with `ptyAttached: true` (managed/live PTYs only — ignores discovered
-# processes and idle JSONL stubs). Unreachable server → proceed-OK (no live
-# PTYs to harm).
+# Refuse to redeploy while users have live in-process PTY sessions: a restart
+# kills every Claude child mid-turn, leaving JSONLs truncated and mobile clients
+# holding stale cached state. Probes the running streamer's session list and
+# counts entries with `ptyAttached: true` (managed/live PTYs only — ignores
+# discovered processes and idle JSONL stubs). Unreachable server → proceed-OK
+# (no live PTYs to harm). Sessions held by the pty-host survive the restart, so
+# when /api/info reports `ptyHost: true` they do not block; an older server
+# without the field, or a run that fell back to in-process PTYs, still does.
 check_active_sessions() {
   local force="${1:-}"
   local yaml="$INSTALL_DIR/server.yaml"
@@ -374,6 +376,15 @@ check_active_sessions() {
   # Plain `(( count == 0 ))` returns exit 1 under set -e when the comparison is
   # false. The `if` form contains the non-zero exit.
   if (( count == 0 )); then
+    return 0
+  fi
+
+  local info_json
+  info_json="$(curl -fsS --max-time 2 \
+    -H "Authorization: Bearer $api_key" \
+    "http://localhost:$PORT/api/info" 2>/dev/null || true)"
+  if [[ "$info_json" == *'"ptyHost":true'* ]]; then
+    ok "$count live session(s) are held by the pty-host and survive the restart; they keep running the old build until they end (scripts/deploy-restart-host.sh replaces the host)"
     return 0
   fi
 

@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const deployScript = readFileSync(resolve(import.meta.dirname, "../scripts/deploy.sh"), "utf8");
 
@@ -112,5 +114,67 @@ describe("POSIX deploy script", () => {
   it("sets launchd NumberOfFiles to 65536 and heals the previous 16384 cap", () => {
     expect(deployScript).toMatch(/<key>NumberOfFiles<\/key>\s*<integer>65536<\/integer>/);
     expect(deployScript).toContain("plist SoftResourceLimits is still 16384 — rewriting to 65536");
+  });
+
+  // Runs the real function against a stubbed curl: one live PTY session, and
+  // /api/info answering with whatever `info` is. No TTY, so a refusal exits 1.
+  describe.skipIf(process.platform === "win32")("live-session check", () => {
+    const fn = (() => {
+      const start = deployScript.indexOf("check_active_sessions() {");
+      expect(start).toBeGreaterThan(-1);
+      const end = deployScript.indexOf("\n}", start);
+      expect(end).toBeGreaterThan(start);
+      return deployScript.slice(start, end + 2);
+    })();
+
+    const run = (info: string) => {
+      const dir = mkdtempSync(join(tmpdir(), "tb-deploy-check-"));
+      try {
+        writeFileSync(join(dir, "server.yaml"), "api_key: tb_test\n");
+        writeFileSync(join(dir, "info.json"), info);
+        const curl = join(dir, "curl");
+        writeFileSync(
+          curl,
+          `#!/usr/bin/env bash\nfor a; do url="$a"; done\ncase "$url" in\n  */api/sessions) printf '[{"id":"a","ptyAttached":true}]' ;;\n  */api/info) cat "${dir}/info.json" ;;\nesac\n`,
+        );
+        chmodSync(curl, 0o755);
+        const script = [
+          "set -euo pipefail",
+          'ok() { echo "OK $*"; }; warn() { echo "WARN $*"; }; err() { echo "ERR $*"; }',
+          "read_yaml_key() { echo false; }",
+          `INSTALL_DIR='${dir}'; PORT=1`,
+          fn,
+          'check_active_sessions ""',
+          "echo PROCEEDED",
+        ].join("\n");
+        return spawnSync("bash", ["-c", script], {
+          encoding: "utf8",
+          input: "",
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it("proceeds when the sessions are held by the pty-host", () => {
+      const r = run('{"version":"1","ptyHost":true}');
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("held by the pty-host");
+      expect(r.stdout).toContain("PROCEEDED");
+    });
+
+    it("refuses when the run uses in-process PTYs", () => {
+      const r = run('{"version":"1","ptyHost":false}');
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain("1 live PTY session(s)");
+      expect(r.stdout).not.toContain("PROCEEDED");
+    });
+
+    it("refuses when an older server does not report ptyHost", () => {
+      const r = run('{"version":"1"}');
+      expect(r.status).toBe(1);
+      expect(r.stdout).not.toContain("PROCEEDED");
+    });
   });
 });
