@@ -24,7 +24,7 @@ jobs:
     name: Shared skills mirror
     runs-on: ubuntu-latest
     env:
-      UMBRELLA_SHA: 6d9b66c288052ff72a2cf1b297231c3f58819204
+      UMBRELLA_SHA: d684bd476950834f1bfd30679cb95ee191cc7245
     steps:
       - uses: actions/checkout@v5
         with:
