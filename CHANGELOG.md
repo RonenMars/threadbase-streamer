@@ -1,3 +1,9 @@
+## [1.165.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.3...v1.165.4) (2026-12-11)
+
+### Bug Fixes
+
+* **questions:** recognise the AskUserQuestion footer on Claude Code 2.1.341 ([#1422](https://github.com/RonenMars/threadbase-streamer/issues/1422)) ([92f6660](https://github.com/RonenMars/threadbase-streamer/commit/92f6660bf61360c89fabff4bfc363e31dbf8cdb7))
+
 ## [1.165.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.2...v1.165.3) (2026-12-11)
 
 ## [1.165.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.1...v1.165.2) (2026-12-11)
