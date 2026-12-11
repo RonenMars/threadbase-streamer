@@ -116,6 +116,19 @@ describe("PTY prompt normalization", () => {
     expect(questionPromptDraft(SESSION, QUESTIONS, "transcript").expiresAt).toBeNull();
   });
 
+  it("offers the terminal's own rows only on a lone single-select transcript question", () => {
+    const multi: AskQuestion[] = [{ ...QUESTIONS[0], multiSelect: true }];
+    const flags = (draft: ReturnType<typeof questionPromptDraft>) =>
+      draft.questions.map((question) => question.allowOther);
+
+    expect(flags(questionPromptDraft(SESSION, QUESTIONS, "transcript"))).toEqual([true]);
+    expect(flags(questionPromptDraft(SESSION, QUESTIONS, "screen"))).toEqual([false]);
+    expect(flags(questionPromptDraft(SESSION, multi, "transcript"))).toEqual([false]);
+    expect(flags(questionPromptDraft(SESSION, [QUESTIONS[0], QUESTIONS[0]], "transcript"))).toEqual(
+      [false, false],
+    );
+  });
+
   it("maps JSONL questions as authoritative transcript provenance", () => {
     const draft = questionPromptDraft(SESSION, QUESTIONS, "transcript");
 
