@@ -1,3 +1,9 @@
+## [1.165.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.1...v1.165.2) (2026-12-11)
+
+### Bug Fixes
+
+* **deploy:** let pty-host sessions through the live-session check ([#1421](https://github.com/RonenMars/threadbase-streamer/issues/1421)) ([e129315](https://github.com/RonenMars/threadbase-streamer/commit/e129315b9f933d230c5c634dcbf8442ed6a40ea4)), closes [#1375](https://github.com/RonenMars/threadbase-streamer/issues/1375) [#512](https://github.com/RonenMars/threadbase-streamer/issues/512)
+
 ## [1.165.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.0...v1.165.1) (2026-12-11)
 
 ### Bug Fixes
