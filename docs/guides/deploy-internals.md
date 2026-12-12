@@ -99,6 +99,7 @@ Only the updater layout (`current\`, `releases\<semver>\`) can still be loaded b
 
 `scripts/deploy-restart-host.sh [--no-resume] <session-id>...` deploys the checkout it lives in with `npm run deploy:force` and replaces the pty-host, which a plain deploy keeps while it holds a session.
 It stops every live managed session, deploys, checks that the host PID changed, and resumes the sessions.
+A session that was never prompted has nothing to resume: the streamer forgets it on stop, and the script reports it as skipped instead of failing.
 Name each session you agree to stop: another live one, an unreadable session list, or a dirty tree ends the run before anything changes.
 It backs up `runtime.db` and `server.yaml` to `~/.threadbase/backups/pre-deploy-<time>/` and writes the deploy log there.
 It skips lint and tests, so run them first.
