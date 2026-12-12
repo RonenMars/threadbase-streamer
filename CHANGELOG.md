@@ -1,3 +1,9 @@
+## [1.168.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.4...v1.168.0) (2026-12-12)
+
+### Features
+
+* **prompts:** accept the terminal's free-text and chat rows on /prompt/answer ([#1424](https://github.com/RonenMars/threadbase-streamer/issues/1424)) ([0836d5d](https://github.com/RonenMars/threadbase-streamer/commit/0836d5dbdf8ce5196830358f6febcab172d48a5a))
+
 ## [1.167.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.3...v1.167.4) (2026-12-12)
 
 ### Bug Fixes
