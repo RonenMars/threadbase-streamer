@@ -1,3 +1,9 @@
+## [1.166.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.9...v1.166.0) (2026-12-12)
+
+### Features
+
+* **conversations:** push external liveness changes and tag managed session status ([#1431](https://github.com/RonenMars/threadbase-streamer/issues/1431)) ([104e5bf](https://github.com/RonenMars/threadbase-streamer/commit/104e5bf30ce02f5b63e8095679d8f39064951631))
+
 ## [1.165.9](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.8...v1.165.9) (2026-12-12)
 
 ### Bug Fixes
