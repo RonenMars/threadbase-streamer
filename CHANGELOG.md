@@ -1,3 +1,9 @@
+## [1.167.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.2...v1.167.3) (2026-12-12)
+
+### Bug Fixes
+
+* **sessions:** keep an answered question from coming back ([#1340](https://github.com/RonenMars/threadbase-streamer/issues/1340)) ([529815d](https://github.com/RonenMars/threadbase-streamer/commit/529815d429fe520b86ae9c7fdb9a2baab7a1bcbc))
+
 ## [1.167.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.1...v1.167.2) (2026-12-12)
 
 ### Bug Fixes
