@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync as nodeRealpathSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "fs";
@@ -5364,8 +5365,16 @@ describe("StreamerServer", () => {
           toolNames: [],
         },
       ]);
-      // A cached row without stored search text is re-parsed on purpose (#1311).
+      // A cached row without stored search text (#1311) or without a search-index
+      // document is re-parsed on purpose.
       cache.replaceSearchTexts(new Map([[convId, "hi"]]));
+      const { mtimeMs, size } = statSync(jsonlPath);
+      cache.searchIndex.enqueue(
+        { id: convId, sessionId: convId, filePath: jsonlPath, toolNames: [] } as never,
+        { text: "hi", thinking: "", tools: "" },
+        { mtimeMs, size },
+      );
+      await new Promise((resolve) => setImmediate(resolve)); // let the index write it
       cache.close();
 
       const scanCalls: Array<{ persistent: boolean; hasStatCache: boolean }> = [];
