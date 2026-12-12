@@ -489,6 +489,15 @@ export class PromptRegistry {
         if (typeof response.text !== "string") return "incomplete_answer";
         continue;
       }
+      // The terminal's own free-text and chat rows are never listed as options;
+      // a question offers them only by saying allowOther.
+      if (
+        (typeof response.text === "string" || response.chatAbout === true) &&
+        question.allowOther &&
+        question.inputMode === "single"
+      ) {
+        continue;
+      }
       const optionIds = response.optionIds;
       if (!optionIds) return "incomplete_answer";
       if (question.inputMode === "single" && optionIds.length !== 1) {

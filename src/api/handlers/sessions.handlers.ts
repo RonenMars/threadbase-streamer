@@ -77,7 +77,11 @@ import {
   questionPromptDraft,
 } from "../../services/prompts/ptyPromptAdapter";
 import { capabilitiesFor } from "../../services/providers/capabilities";
-import { keysForMove } from "../../services/questions/answersToKeystrokes";
+import {
+  type AnswerValue,
+  CHAT_ROW,
+  keysForMove,
+} from "../../services/questions/answersToKeystrokes";
 import { CODEX_ACTIVE_WRITER_CODE } from "../../services/questions/codexScreen";
 import {
   detectGateScreen,
@@ -1829,14 +1833,21 @@ export class SessionHandlers {
           terminal: { state: "unavailable", reason: "provider_prompt_missing" },
         };
       }
-      const answers: Record<string, string | string[]> = {};
+      const answers: Record<string, AnswerValue> = {};
       for (const question of prompt.questions) {
         const response = answer.responses.find((item) => item.questionId === question.questionId);
-        if (!response?.optionIds) return { ok: false, code: "unsupported_prompt_shape" };
-        answers[question.text] = response.optionIds.map((optionId) => {
-          const option = question.options.find((item) => item.optionId === optionId);
-          return option?.label ?? "";
-        });
+        if (typeof response?.text === "string") {
+          answers[question.text] = { other: response.text };
+        } else if (response?.chatAbout === true) {
+          answers[question.text] = CHAT_ROW;
+        } else if (response?.optionIds) {
+          answers[question.text] = response.optionIds.map((optionId) => {
+            const option = question.options.find((item) => item.optionId === optionId);
+            return option?.label ?? "";
+          });
+        } else {
+          return { ok: false, code: "unsupported_prompt_shape" };
+        }
       }
       const resolution = resolveAnswer(pending, {
         toolUseId: pending.toolUseId,
@@ -1851,8 +1862,6 @@ export class SessionHandlers {
             : "prompt_unavailable";
         return { ok: false, code };
       }
-      // Free text needs the sequenced route; this adapter builds label answers only.
-      if ("freeText" in resolution) return { ok: false, code: "unsupported_prompt_shape" };
       if (!(await this.questionMenuStillOpen(sessionId))) {
         this.pendingQuestions.delete(sessionId);
         this.pendingQuestionKey.delete(sessionId);
@@ -1871,7 +1880,17 @@ export class SessionHandlers {
         return { ok: false, code: "prompt_cancelled" };
       }
       try {
-        this.ptyManager.sendKeys(sessionId, resolution.keys);
+        if ("freeText" in resolution) {
+          const outcome = await this.typeIntoQuestion(
+            sessionId,
+            pending.toolUseId,
+            resolution.freeText,
+          );
+          if (outcome === "gone") return { ok: false, code: "prompt_cancelled" };
+          if (outcome === "timeout") return { ok: false, code: "provider_error" };
+        } else {
+          this.ptyManager.sendKeys(sessionId, resolution.keys);
+        }
       } catch {
         return { ok: false, code: "provider_error" };
       }

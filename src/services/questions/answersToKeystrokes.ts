@@ -47,7 +47,7 @@ export class IncompleteAnswerError extends Error {
 export const MAX_FREE_TEXT = 2000;
 
 const TYPE_ROW = "Type something.";
-const CHAT_ROW = "Chat about this";
+export const CHAT_ROW = "Chat about this";
 
 /** The free-text answer shape: `{ "<question>": { other: "<text>" } }`. */
 export type FreeTextAnswer = { other: string };
