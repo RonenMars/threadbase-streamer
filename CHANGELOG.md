@@ -1,3 +1,9 @@
+## [1.167.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.166.0...v1.167.0) (2026-12-12)
+
+### Features
+
+* **search:** write a full-text index of every conversation ([#1440](https://github.com/RonenMars/threadbase-streamer/issues/1440)) ([efb7ce6](https://github.com/RonenMars/threadbase-streamer/commit/efb7ce66e27f71d17c56ff623417d3cc9bedb730))
+
 ## [1.166.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.9...v1.166.0) (2026-12-12)
 
 ### Features
