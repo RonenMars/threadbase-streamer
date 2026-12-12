@@ -282,6 +282,7 @@ describe("resolveSessionIds", () => {
         throw new Error("codexTurn not stubbed");
       },
       codexScreen: async () => null,
+      cursor: async () => null,
       teammate: async () => null,
       ...overrides,
     };
@@ -560,6 +561,7 @@ describe("resolveSessionIds for a teammate", () => {
     codex: async () => null,
     codexTurn: async () => ({ state: "unknown", updatedAt: new Date(0), observedAt: new Date(0) }),
     codexScreen: async () => null,
+    cursor: async () => null,
     teammate: async () => null,
   };
 
