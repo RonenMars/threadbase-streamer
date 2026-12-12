@@ -1,3 +1,9 @@
+## [1.167.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.3...v1.167.4) (2026-12-12)
+
+### Bug Fixes
+
+* **questions:** recognise the question menu of Claude Code 2.1.345 ([#1442](https://github.com/RonenMars/threadbase-streamer/issues/1442)) ([db61ab1](https://github.com/RonenMars/threadbase-streamer/commit/db61ab12f4f3cb1363227a4e250f02e68cea240a)), closes [#1339](https://github.com/RonenMars/threadbase-streamer/issues/1339) [#1340](https://github.com/RonenMars/threadbase-streamer/issues/1340)
+
 ## [1.167.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.2...v1.167.3) (2026-12-12)
 
 ### Bug Fixes
