@@ -1,3 +1,9 @@
+## [1.165.9](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.8...v1.165.9) (2026-12-12)
+
+### Bug Fixes
+
+* **cli:** keep the pair link out of service logs ([#1434](https://github.com/RonenMars/threadbase-streamer/issues/1434)) ([fae0363](https://github.com/RonenMars/threadbase-streamer/commit/fae0363127bcb2c1fe81657d1f3eb80b3e6a444f))
+
 ## [1.165.8](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.7...v1.165.8) (2026-12-12)
 
 ### Bug Fixes
