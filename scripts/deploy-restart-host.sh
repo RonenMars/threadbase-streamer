@@ -101,8 +101,17 @@ mkdir -p "$backup" && chmod 700 "$backup" &&
   cp "$tb/server.yaml" "$backup/" || die "backup failed"
 say "backup $backup"
 
+# A stop forgets a session the streamer considers empty, and does not say so in its
+# reply: the server then answers 404 for the id, and 200 for one it kept. Ask
+# now, not after the restart, when a 404 can also mean a stopped session with
+# history that the new server did not reload.
+removed=" "
 for id in $live; do
-  say "stop $id: $(api -o /dev/null -w '%{http_code}' -X POST "$base/api/sessions/$id/stop")"
+  code=$(api -o /dev/null -w '%{http_code}' -X POST "$base/api/sessions/$id/stop")
+  say "stop $id: $code"
+  if [[ "$code" == 2* && "$(api -o /dev/null -w '%{http_code}' "$base/api/sessions/$id")" == 404 ]]; then
+    removed+="$id "
+  fi
 done
 sleep 8
 
@@ -132,6 +141,10 @@ fi
 # Resume even after a failed deploy, so no session is left stopped.
 if [[ -n "$resume_after" ]]; then
   for id in $live; do
+    if [[ "$removed" == *" $id "* ]]; then
+      say "resume $id: skipped, the stop removed it as empty"
+      continue
+    fi
     resume "$id" || failed=1
     sleep 15
   done
