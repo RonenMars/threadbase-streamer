@@ -20,11 +20,12 @@ const B = "bbbbbbbb-0000-4000-8000-000000000002";
 // Stands in for curl against a streamer with two live managed sessions. Every
 // request is logged; resume bodies go one per line so a split body shows up.
 const CURL_STUB = `#!/usr/bin/env bash
-url="" body="" code_fmt=""
+url="" body="" code_fmt="" out=/dev/stdout
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -d) body="$2"; shift ;;
     -w) code_fmt="$2"; shift ;;
+    -o) out="$2"; shift ;;
     http://*) url="$1" ;;
   esac
   shift
@@ -36,13 +37,33 @@ case "$url" in
     if [[ -f "$STATE/stopped" && -z "\${STOP_IGNORED:-}" ]]; then echo '{"sessions":[]}'
     else echo '{"sessions":[{"id":"${A}","ownership":"managed","ptyAttached":true},{"id":"${B}","ownership":"managed","ptyAttached":true},{"id":"c","ownership":"external","ptyAttached":false}]}'
     fi ;;
-  */stop) touch "$STATE/stopped"; printf 200 ;;
+  */stop)
+    id="\${url%/stop}"; id="\${id##*/}"
+    if [[ -n "\${STOP_404:-}" ]]; then
+      printf '{"error":"Session not found"}' > "$out"; printf 404; exit
+    fi
+    touch "$STATE/stopped" "$STATE/stopped-$id"
+    printf '{"event":"stopping","sessionId":"%s"}\\n{"event":"stopped","sessionId":"%s"}\\n' "$id" "$id" > "$out"
+    printf 200 ;;
   */api/sessions/resume)
     echo "$body" >> "$STATE/bodies"
     if [[ -n "\${FAIL_RESUME:-}" ]]; then printf '{"error":"Missing sessionId"}\\n400'
+    elif [[ -n "\${NO_HISTORY:-}" && "$body" == *"$NO_HISTORY"* ]]; then
+      printf '{"error":"Conversation history file is missing; it can no longer be resumed","code":"history_file_missing"}\\n404'
     elif [[ -n "\${BUSY_FIRST:-}" && "$body" == *"${A}"* && "$(grep -c "${A}" "$STATE/bodies")" -le "$BUSY_FIRST" ]]; then
       printf '{"code":"CONVERSATION_BUSY","reasonCode":"%s"}\\n409' "\${BUSY_REASON:-CODEX_SESSION_ACTIVE}"
     else printf '{}\\n201'; fi ;;
+  */api/sessions/*)
+    # A stopped session is still found, unless the stop forgot it as empty. After
+    # the restart the new server may not know a stopped session either.
+    id="\${url##*/}"
+    if [[ -n "\${LOOKUP_503:-}" ]]; then
+      printf '{"error":"Server is warming up","code":"SERVER_WARMING_UP"}' > "$out"; printf 503
+    elif [[ -f "$STATE/npm" || ( "$id" == "\${EMPTY:-}" && -f "$STATE/stopped-$id" ) || -n "\${STOP_404:-}" ]]; then
+      printf '{"error":"Session not found"}' > "$out"; printf 404
+    else
+      printf '{"id":"%s","status":"idle","ownership":"managed","ptyAttached":false}' "$id" > "$out"; printf 200
+    fi ;;
   */healthz) echo '{"ok":true}' ;;
 esac
 `;
@@ -155,6 +176,35 @@ describe.skipIf(process.platform === "win32")("deploy-restart-host.sh", () => {
 
     expect(result.stdout).toContain('FAILED 400 {"error":"Missing sessionId"}');
     expect(result.status).not.toBe(0);
+  });
+
+  it("does not resume a session the stop removed as empty, and says so", () => {
+    const result = run([A, B], { EMPTY: A, NO_HISTORY: A });
+
+    expect(lines("bodies").map((line) => JSON.parse(line).sessionId)).toEqual([B]);
+    expect(result.stdout).toContain(`resume ${A}: skipped, the stop removed it`);
+    expect(result.stdout).not.toContain(`resume ${B}: skipped`);
+    expect(result.stdout).toMatch(/DONE\n$/);
+    expect(result.status).toBe(0);
+  });
+
+  it("fails when a session the server kept has no history to resume", () => {
+    const result = run([A, B], { NO_HISTORY: A });
+
+    expect(result.stdout).toContain(`resume ${A}: FAILED 404`);
+    expect(result.stdout).toContain("history_file_missing");
+    expect(lines("bodies")).toHaveLength(2);
+    expect(result.status).not.toBe(0);
+  });
+
+  it.each([
+    ["the lookup after the stop gives no answer", { LOOKUP_503: "1" }],
+    ["the stop itself was refused", { STOP_404: "1" }],
+  ])("still resumes when %s", (_case, env) => {
+    const result = run([A, B], env);
+
+    expect(result.stdout).not.toContain("skipped");
+    expect(lines("bodies")).toHaveLength(2);
   });
 
   it("retries a Codex rollout 409 until the session resumes", () => {
