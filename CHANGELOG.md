@@ -1,3 +1,9 @@
+## [1.165.7](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.6...v1.165.7) (2026-12-12)
+
+### Bug Fixes
+
+* **server:** handle errors while a request is being set up ([#1426](https://github.com/RonenMars/threadbase-streamer/issues/1426)) ([77c73d9](https://github.com/RonenMars/threadbase-streamer/commit/77c73d956dd753f9562eeead244c839b192dd8f6))
+
 ## [1.165.6](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.5...v1.165.6) (2026-12-11)
 
 ## [1.165.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.4...v1.165.5) (2026-12-11)
