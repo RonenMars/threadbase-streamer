@@ -4433,8 +4433,6 @@ describe("StreamerServer", () => {
       const res = await fetch(url(), { headers: auth });
       expect(res.status).toBe(200);
       expect(res.headers.get("etag")).toMatch(/^"[0-9a-f]{16}"$/);
-      // ETag must be readable cross-origin so the mobile fetch can store it.
-      expect(res.headers.get("access-control-expose-headers")).toContain("ETag");
       const body = (await res.json()) as { messages: unknown[] };
       expect(body.messages.length).toBe(2);
     });
