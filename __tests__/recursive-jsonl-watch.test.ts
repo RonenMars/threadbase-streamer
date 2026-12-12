@@ -20,7 +20,7 @@ describe("watchJsonlRecursively", () => {
   /**
    * The FSEvents stream starts asynchronously and drops writes made before it
    * is up, so write probes until one is reported, then start from a clean slate.
-   * Opening another watch rebuilds the process-wide stream: arm again after it.
+   * Opening another directory watch rebuilds the process-wide stream: arm again after it.
    */
   async function arm(reports: string[]) {
     const probe = join(dir, "arm.jsonl");
