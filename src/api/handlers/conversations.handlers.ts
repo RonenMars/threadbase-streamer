@@ -206,6 +206,8 @@ export class ConversationHandlers {
     if (this.cache?.isAgentFileFiltered(meta.filePath)) return null;
     const id = this.cache?.getIdByFilePath(meta.filePath);
     const row = id ? this.cache?.getMetaById(id) : null;
+    // A soft-deleted row answers 404, so it must not be listed either.
+    if (row?.deletedAt) return null;
     if (row) return this.cache?.isVisible(row.id) ? { ...meta, sessionId: row.id } : null;
     try {
       const classification = classifyConversationFile(meta.filePath, meta.provider);
