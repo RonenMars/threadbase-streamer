@@ -1,3 +1,9 @@
+## [1.167.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.1...v1.167.2) (2026-12-12)
+
+### Bug Fixes
+
+* **pty:** close the permission card claimed off a half-painted question menu ([#1339](https://github.com/RonenMars/threadbase-streamer/issues/1339)) ([bd3494b](https://github.com/RonenMars/threadbase-streamer/commit/bd3494bec6a1c63ac47cfd9c7a2309f048ba60e6))
+
 ## [1.167.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.0...v1.167.1) (2026-12-12)
 
 ## [1.167.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.166.0...v1.167.0) (2026-12-12)
