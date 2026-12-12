@@ -9,7 +9,7 @@ import {
 } from "./answersToKeystrokes";
 
 export type AnswerResolution =
-  | { ok: true; keys: string }
+  | { ok: true; keys: string; chatRow?: true }
   // Free text: not one burst of keys, the handler sequences it (see planAnswer).
   | { ok: true; freeText: { row: number; text: string } }
   | {

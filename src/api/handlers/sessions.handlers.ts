@@ -87,6 +87,7 @@ import {
   scrapePermissionGate,
 } from "../../services/questions/detectPermissionGate";
 import {
+  isChatRowOnScreen,
   isLossyViewOf,
   isQuestionMenuOnScreen,
   questionContentKey,
@@ -96,7 +97,7 @@ import { detectShellPrompt } from "../../services/questions/detectShellPrompt";
 import { detectStartupChoiceGate } from "../../services/questions/detectStartupChoiceGate";
 import { parseStatusLine } from "../../services/questions/parseStatusLine";
 import { permissionAnswerKeys } from "../../services/questions/permissionAnswerKeys";
-import { resolveAnswer } from "../../services/questions/resolveAnswer";
+import { type AnswerResolution, resolveAnswer } from "../../services/questions/resolveAnswer";
 import type { ClientMessageIds } from "../../services/sessions/clientMessageIds";
 import { readClientMessageId } from "../../services/sessions/clientMessageIds";
 import { type CodexOwnerSource, findRolloutOwner } from "../../services/sessions/codexRolloutOwner";
@@ -1906,6 +1907,9 @@ export class SessionHandlers {
           terminal: { state: "cancelled", reason: "provider_closed" },
         };
       }
+      if (await this.chatRowMissing(sessionId, resolution)) {
+        return { ok: false, code: "unsupported_prompt_shape" };
+      }
       if (this.pendingQuestions.get(sessionId)?.promptId !== prompt.promptId) {
         return { ok: false, code: "prompt_cancelled" };
       }
@@ -2350,6 +2354,8 @@ export class SessionHandlers {
     const body = await readBody(req);
     const pending = this.pendingQuestions.get(sessionId);
     const resolution = resolveAnswer(pending, body);
+    const unanswerableError =
+      "This prompt needs an answer the app cannot give yet; answer it in the terminal";
     if (!resolution.ok) {
       // Shapes this PTY path cannot answer (multi-question, an unreadable
       // multi-select picker, or an answer for a question that was never given)
@@ -2361,12 +2367,7 @@ export class SessionHandlers {
       json(res, 400, {
         ok: false,
         reason: resolution.reason,
-        ...(unanswerable
-          ? {
-              error:
-                "This prompt needs an answer the app cannot give yet; answer it in the terminal",
-            }
-          : {}),
+        ...(unanswerable ? { error: unanswerableError } : {}),
       });
       return;
     }
@@ -2381,6 +2382,10 @@ export class SessionHandlers {
     if (!(await this.questionMenuStillOpen(sessionId))) {
       this.closeGoneQuestion(sessionId, pending?.promptId, toolUseId);
       json(res, 409, { ok: false, reason: "question_gone" });
+      return;
+    }
+    if (await this.chatRowMissing(sessionId, resolution)) {
+      json(res, 400, { ok: false, reason: "unsupported_prompt_shape", error: unanswerableError });
       return;
     }
     try {
@@ -2508,12 +2513,24 @@ export class SessionHandlers {
     return "ok";
   }
 
+  private questionMenuStillOpen(sessionId: string): Promise<boolean> {
+    return this.screenShows(sessionId, isQuestionMenuOnScreen);
+  }
+
+  /** The answer is "Chat about this" and the CLI painted no such row to pick. */
+  private async chatRowMissing(sessionId: string, resolution: AnswerResolution): Promise<boolean> {
+    return "chatRow" in resolution && !(await this.screenShows(sessionId, isChatRowOnScreen));
+  }
+
   // Best-effort: a session we don't own a PTY for, or one that raced away
   // mid-read, is not ours to veto — say yes and let the write decide.
-  private async questionMenuStillOpen(sessionId: string): Promise<boolean> {
+  private async screenShows(
+    sessionId: string,
+    check: (lines: string[]) => boolean,
+  ): Promise<boolean> {
     if (!this.ptyManager.hasSession(sessionId)) return true;
     try {
-      return isQuestionMenuOnScreen(await this.ptyManager.getOutputLines(sessionId, PTY_ROWS));
+      return check(await this.ptyManager.getOutputLines(sessionId, PTY_ROWS));
     } catch {
       return true;
     }

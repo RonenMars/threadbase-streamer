@@ -62,6 +62,7 @@ describe("AskUserQuestion on Claude Code 2.1.328", () => {
     });
     expect(planAnswer(questions, { [q]: "Chat about this" })).toEqual({
       keys: `${"\x1b[B".repeat(await cursorOf("chat-row-focused"))}\r`,
+      chatRow: true,
     });
   });
 });

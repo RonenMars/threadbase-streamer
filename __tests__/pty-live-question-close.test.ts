@@ -59,6 +59,21 @@ describe("PTYManager — AskUserQuestion screen menu open → close", () => {
     mgr.dispose();
   });
 
+  it("fires on Claude Code 2.1.345's multi-select footer when it lands in its own chunk", async () => {
+    const opened: AskQuestion[][] = [];
+    const mgr = new PTYManager({ onLiveQuestion: (_id, qs) => opened.push(qs) });
+    const session = await spawnFresh(mgr);
+    const proc = getMockProc(mgr, session.id);
+
+    proc._emit("data", "Which fruits?\r\n\r\n❯ 1. □ Apple\r\n  2. □ Pear\r\n");
+    await settle();
+    expect(opened).toHaveLength(0);
+    proc._emit("data", "\r\n↑/↓ to navigate · space to toggle · esc to cancel");
+    await waitForOpened(opened);
+    expect(opened[0][0]).toMatchObject({ question: "Which fruits?" });
+    mgr.dispose();
+  });
+
   it("treats an AskUserQuestion menu as a question even when an OSC-777 notify fired (footer wins)", async () => {
     // Claude emits OSC 777 for BOTH permission gates and AskUserQuestion menus.
     // The "Enter to select" footer is the discriminator — with it on screen this
