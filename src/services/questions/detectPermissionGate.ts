@@ -22,6 +22,8 @@
 //      prose above the gate can match the same option shape and must not be
 //      swept in.
 
+import { ASK_FOOTER_RE } from "./askFooter";
+
 export interface PermissionOption {
   /** The real leading number shown on screen (NOT a 1-based array index). */
   index: number;
@@ -262,9 +264,6 @@ function scrapeDetail(lines: string[], promptLine: number): string | undefined {
 // segment of the gutter-stripped row, so prose that merely quotes the footer
 // ("The footer reads: Esc to cancel · …") does not count.
 const GATE_FOOTER_RE = /(?:^|·)\s*esc to cancel\s*(?:·|$)/i;
-// AskUserQuestion footer — that path has priority (its footer also contains
-// "Esc to cancel", so this must be tested first).
-const ASK_MENU_FOOTER_RE = /Enter to select/i;
 // Yes/No-family option label (prefix). detectQuestionFromScreen rejects only
 // exact Yes/No so Ask menus like "Yes, commit …" stay on the question path.
 const YES_NO_LABEL_RE = /^(yes|no)\b/i;
@@ -276,7 +275,7 @@ const YES_NO_LABEL_RE = /^(yes|no)\b/i;
  * Yes/No-family option label. Pure — no I/O.
  */
 export function detectGateScreen(lines: string[]): PermissionGate | null {
-  if (lines.some((l) => ASK_MENU_FOOTER_RE.test(l))) return null;
+  if (lines.some((l) => ASK_FOOTER_RE.test(l))) return null;
   if (!lines.some((l) => GATE_FOOTER_RE.test(stripGutter(l).trim()))) return null;
   const gate = scrapePermissionGate(lines);
   if (!gate || gate.options.length < 2) return null;
@@ -308,7 +307,7 @@ const AGENT_OUTPUT_RE = /^\s*[⏺●⎿]/;
  * detectGateScreen's. Pure — no I/O.
  */
 export function detectPickerScreen(lines: string[]): PermissionGate | null {
-  if (lines.some((l) => ASK_MENU_FOOTER_RE.test(l))) return null;
+  if (lines.some((l) => ASK_FOOTER_RE.test(l))) return null;
   const gate = scrapePermissionGate(lines);
   if (!gate || gate.cursor === undefined || gate.options.length < 2) return null;
   const cursorRow = cursorRowOf(lines, gate.cursor);
