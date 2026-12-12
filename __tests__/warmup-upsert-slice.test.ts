@@ -44,14 +44,15 @@ async function warmUpBatchSizes(
     scanProfiles: [{ id: "t", label: "t", configDir: seed(count), enabled: true, emoji: "" }],
   });
   const sizes: number[] = [];
-  const orig = ConversationCache.prototype.upsertFromScannerMeta;
   const spy = vi
     .spyOn(ConversationCache.prototype, "upsertFromScannerMeta")
-    .mockImplementation(function (this: ConversationCache, metas) {
+    .mockImplementation((metas) => {
       sizes.push(metas.length);
       const end = performance.now() + costMs(metas.length);
       while (performance.now() < end) {}
-      return orig.call(this, metas);
+      // Skip the real write: its disk and SQLite time would count against the
+      // budget and make the sizes depend on how loaded the machine is.
+      return [];
     });
   try {
     await server.listen(0, { awaitReady: true });
