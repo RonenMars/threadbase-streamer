@@ -4,13 +4,30 @@ The Threadbase web app at **https://app.threadbase.sh** runs in a browser, so it
 Out of the box it does not: browser CORS is **off by default**, and the app's pairing screen fails with *"Could not reach that server"* even though the streamer is running and the tunnel is up.
 The native mobile app is unaffected, because it sends no `Origin` header.
 
-This guide enables the web app in one step.
+This guide allows the web app and makes sure the pairing link carries an address a browser can open.
 
 ## Before you start
 
 - The streamer must be reachable over **HTTPS** from the internet (a tunnel, funnel or reverse proxy — see [remote-access](remote-access/README.md)).
   An `https://` page cannot call a plain `http://` server; the browser blocks it as mixed content.
 - Run the steps below **on the machine that runs the streamer**.
+
+## Set your public address
+
+Skip this if `~/.threadbase/server.yaml` already has a `public_url:` line with your HTTPS address.
+
+`tb-streamer pair` puts one address in the pairing link, and without `public_url` it is the machine's local one, such as `http://192.168.1.5:8766`.
+A browser blocks that address, so pasting the link into the web app fails even when the tunnel works.
+Add your own HTTPS address to `~/.threadbase/server.yaml`, unquoted:
+
+```yaml
+public_url: https://tb.example.com
+```
+
+Use the file rather than `THREADBASE_PUBLIC_URL`: `tb-streamer pair` reads only the file.
+Don't put a temporary tunnel address here: it changes on every run, and the next pairing link would point nowhere.
+
+Then allow the web app with one of the two options below.
 
 ## Option 1 — run the script
 
@@ -50,7 +67,7 @@ Prefer an environment variable on a supervised install where you do not want to 
 
 ## Apply it
 
-The setting is read at boot, so restart the streamer:
+The streamer reads these settings at boot, so restart it:
 
 ```bash
 tb-streamer service restart
@@ -70,7 +87,7 @@ curl -si -X OPTIONS https://tb.example.com/healthz \
   -H 'Access-Control-Request-Headers: authorization'
 ```
 
-- `HTTP/2 204` with `access-control-allow-origin: https://app.threadbase.sh` — allowed. Pair from the web app.
+- `HTTP/2 204` with `access-control-allow-origin: https://app.threadbase.sh` — allowed. Run `tb-streamer pair` for a fresh link and pair from the web app.
 - `HTTP/2 403` with no `access-control-allow-origin` — the origin is not allowed yet. Recheck the value against the rules above, and that the streamer restarted.
 
 If you put **Cloudflare Access** in front of the tunnel and the check still returns 403 after a restart, Access may be answering the preflight itself.
