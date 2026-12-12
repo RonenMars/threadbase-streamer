@@ -1,6 +1,7 @@
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { vi } from "vitest";
 import WebSocket from "ws";
 import { resolveAllowedOrigins } from "../src/api/middleware/cors.middleware";
 import { StreamerServer } from "../src/server";
@@ -197,5 +198,71 @@ describe("browser clients (Expo web)", () => {
       socket.on("error", (err) => resolve(`error ${err.message}`));
     });
     expect(outcome).toBe("open");
+  });
+});
+
+// The route writes its own headers, so it can replace what the CORS middleware
+// exposed. A browser then cannot see that a reply is sealed and refuses it.
+describe("browser clients: conversation detail", () => {
+  const API_KEY = "tb_browser_cors_test_key_000000";
+  const ORIGIN = "https://app.example.com";
+  const ID = "0f9a6b1e-3c2d-4e5f-8a7b-9c0d1e2f3a4b";
+  const EXPOSED = ["ETag", "Accept-Query", "x-tb-e2ee", "x-tb-env"];
+  let originalCorsEnv: string | undefined;
+  let server: StreamerServer;
+
+  beforeEach(async () => {
+    originalCorsEnv = process.env.THREADBASE_ALLOW_BROWSER_CORS;
+    process.env.THREADBASE_ALLOW_BROWSER_CORS = ORIGIN;
+    const configDir = mkdtempSync(join(tmpdir(), "tb-cors-conversation-"));
+    const project = join(configDir, "projects", "-tmp-cors");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(
+      join(project, `${ID}.jsonl`),
+      `${JSON.stringify({
+        type: "user",
+        uuid: "u1",
+        sessionId: ID,
+        cwd: "/tmp/cors",
+        timestamp: "2026-12-01T10:00:00.000Z",
+        message: { role: "user", content: "hello" },
+      })}\n`,
+    );
+    server = new StreamerServer({
+      port: EPHEMERAL_PORT,
+      apiKey: API_KEY,
+      localNoAuth: false,
+      verbose: false,
+      disableDb: true,
+      cacheDir: mkdtempSync(join(tmpdir(), "tb-cors-conversation-cache-")),
+      scanProfiles: [{ id: "test", label: "Test", configDir, enabled: true, emoji: "T" }],
+      codexRoots: [],
+      scannerPersistent: false,
+    });
+    await server.listen(EPHEMERAL_PORT);
+  });
+
+  afterEach(async () => {
+    await server.close();
+    if (originalCorsEnv === undefined) delete process.env.THREADBASE_ALLOW_BROWSER_CORS;
+    else process.env.THREADBASE_ALLOW_BROWSER_CORS = originalCorsEnv;
+  });
+
+  it("keeps the sealed-response headers exposed on the 200 and the 304", async () => {
+    const get = (extra: Record<string, string> = {}) =>
+      fetch(`http://localhost:${server.port}/api/conversations/${ID}?msg_limit=80`, {
+        headers: { Authorization: `Bearer ${API_KEY}`, Origin: ORIGIN, ...extra },
+      });
+    const exposed = (res: Response) =>
+      res.headers.get("access-control-expose-headers")?.split(", ");
+
+    // 503 until the first scan has finished.
+    await vi.waitFor(async () => expect((await get()).status).toBe(200), { timeout: 15_000 });
+    const full = await get();
+    expect(exposed(full)).toEqual(EXPOSED);
+
+    const revalidated = await get({ "If-None-Match": full.headers.get("etag") as string });
+    expect(revalidated.status).toBe(304);
+    expect(exposed(revalidated)).toEqual(EXPOSED);
   });
 });
