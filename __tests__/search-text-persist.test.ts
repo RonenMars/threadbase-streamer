@@ -195,3 +195,31 @@ describe("search text across scanner boots (#1311)", () => {
     expect(storedText()).toContain("zebrafish");
   });
 });
+
+describe("033 clears search text stored before the scanner's extraction fixes", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "search-text-033-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("an upgraded cache drops old bodies once, then keeps new ones", () => {
+    const path = join(dir, "cache.db");
+    let cache = ConversationCache.open(path, 3);
+    cache.replaceSearchTexts(new Map([["a", "old body"]]));
+    // A cache from before 033: the old body is stored and 033 has not run.
+    (cache as unknown as { db: import("better-sqlite3").Database }).db
+      .prepare("DELETE FROM schema_migrations WHERE id = ?")
+      .run("033_clear_conversation_search_text.sql");
+    cache.close();
+
+    cache = ConversationCache.open(path, 3);
+    expect(cache.getSearchTexts().size).toBe(0);
+    cache.upsertSearchText("a", "new body");
+    cache.close();
+
+    cache = ConversationCache.open(path, 3);
+    expect([...cache.getSearchTexts()]).toEqual([["a", "new body"]]);
+    cache.close();
+  });
+});
