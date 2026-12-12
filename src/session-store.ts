@@ -151,6 +151,20 @@ export class SessionStore {
     );
   }
 
+  /**
+   * The status of the managed session working on this conversation, only while
+   * it is running or waiting on the user. A stub with no process behind it
+   * reports nothing, as in `ownsConversation`.
+   */
+  liveManagedStatus(conversationId: string): "running" | "waiting_input" | undefined {
+    for (const s of this.managed.values()) {
+      if (isProcessless(s)) continue;
+      if (s.status !== "running" && s.status !== "waiting_input") continue;
+      if (s.id === conversationId || s.boundConversationId === conversationId) return s.status;
+    }
+    return undefined;
+  }
+
   /** The outside process running this conversation, or null. */
   externalFor(conversationId: string): DiscoveredProcess | null {
     return this.externalProcesses().find((d) => d.conversationId === conversationId) ?? null;

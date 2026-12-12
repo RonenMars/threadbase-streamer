@@ -420,6 +420,10 @@ export type WSMessage =
       messageCount: number;
       lastActivity: string;
       ownership: "external" | "managed";
+      // Set when the push is a liveness change of the process behind this
+      // conversation (it appeared or exited) rather than new transcript lines.
+      // Absent on a line-driven push. Additive — old clients ignore it.
+      processLiveness?: "alive" | "gone";
     }
   // A parent conversation's sub-agent count changed. `total` is always the full
   // count (never a delta) so a missed frame is corrected by the next. Same rows
