@@ -101,7 +101,7 @@ mkdir -p "$backup" && chmod 700 "$backup" &&
   cp "$tb/server.yaml" "$backup/" || die "backup failed"
 say "backup $backup"
 
-# A stop forgets a session that was never prompted, and does not say so in its
+# A stop forgets a session the streamer considers empty, and does not say so in its
 # reply: the server then answers 404 for the id, and 200 for one it kept. Ask
 # now, not after the restart, when a 404 can also mean a stopped session with
 # history that the new server did not reload.
@@ -142,7 +142,7 @@ fi
 if [[ -n "$resume_after" ]]; then
   for id in $live; do
     if [[ "$removed" == *" $id "* ]]; then
-      say "resume $id: skipped, the stop removed it (never prompted, so no history to resume)"
+      say "resume $id: skipped, the stop removed it as empty"
       continue
     fi
     resume "$id" || failed=1
