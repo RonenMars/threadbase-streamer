@@ -150,6 +150,8 @@ export class ScannerManager {
   // it or every rescan stays reachable until the process dies (18 generations
   // were in the 2026-11-13 heap snapshot, at the 4.2 GB limit).
   private lastBuiltScanner: ConversationScanner | null = null;
+  // Tells the search index that the scanner's full scan succeeded.
+  private finishIndexing = new WeakMap<ConversationScanner, () => void>();
   private lastAutoFullReconcileAt = 0;
   // reconcileMode() returns "full" on every poll while a permanent drift
   // condition holds (e.g. an orphan row) — without a cooldown each poll
@@ -277,11 +279,14 @@ export class ScannerManager {
     previousScanner: ConversationScanner | null,
   ): Map<string, { stat: FileStatEntry; meta: ConversationMeta }> | undefined {
     const all = this.buildStatCacheUnfiltered(previousScanner);
-    const have = this.deps.cache()?.getSearchTexts();
-    if (!all || !have) return all;
+    const cache = this.deps.cache();
+    if (!all || !cache) return all;
+    const have = cache.getSearchTexts();
     // A hit skips the parse, so an entry with no stored body would be indexed
-    // empty. Drop it and let the scanner parse it once (#1311).
-    for (const [path, entry] of all) if (!have.has(entry.meta.id)) all.delete(path);
+    // empty. Drop it and let the scanner parse it once (#1311). The same goes for
+    // one the search index has no current document for.
+    for (const [path, { stat, meta }] of all)
+      if (!have.has(meta.id) || cache.searchIndex.needs(meta, stat)) all.delete(path);
     return all.size > 0 ? all : undefined;
   }
 
@@ -325,9 +330,12 @@ export class ScannerManager {
   }
 
   newScanner(options?: ConstructorParameters<typeof ConversationScanner>[0]): ConversationScanner {
-    const scanner = new ConversationScanner(
-      options ?? (this.persistenceDisabled ? { persistent: false } : undefined),
-    );
+    const index = this.deps.cache()?.searchIndex;
+    const scanner = new ConversationScanner({
+      ...(options ?? (this.persistenceDisabled ? { persistent: false } : {})),
+      ...(index ? { onSearchDocument: index.enqueue.bind(index) } : {}),
+    });
+    if (index) this.finishIndexing.set(scanner, index.beginScan());
     // A stat-cache hit skips the parse and reads the body from the scanner's own
     // map, which a new scanner starts without (#1311). Seed it from the persisted copy.
     const texts = this.deps.cache()?.getSearchTexts();
@@ -337,6 +345,7 @@ export class ScannerManager {
 
   /** Persist a finished scan's search bodies so the next boot can seed them. */
   persistSearchText(scanner: ConversationScanner): void {
+    this.finishIndexing.get(scanner)?.();
     try {
       // A seeded body outlives its transcript in the scanner's map, so store only
       // what this scan found; otherwise deleted text is never removed.
@@ -511,7 +520,10 @@ export class ScannerManager {
             // Keep the stored body current too, or a restart reads this file's stale text.
             const body = state.scanner.getSearchContent(meta.id);
             if (body !== undefined) this.deps.cache()?.upsertSearchText(meta.id, body);
-          } else this.deps.cache()?.reconcileClassification(state.filePath);
+          } else {
+            this.deps.cache()?.searchIndex.remove(state.filePath);
+            this.deps.cache()?.reconcileClassification(state.filePath);
+          }
         } catch (err) {
           this.log.warn("Failed to cache refreshed conversation classification", { err });
         }

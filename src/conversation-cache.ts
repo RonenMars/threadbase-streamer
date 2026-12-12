@@ -34,6 +34,7 @@ import {
   isAgentFile,
   isAgentLine,
 } from "./services/conversations/isAgentConversation";
+import { SearchIndex } from "./services/search/search-index";
 import { canonicalizeFilePath } from "./utils/canonicalizeFilePath";
 import { parseCodexMessageAt } from "./utils/codexConversationLine";
 import { fileIdentity, type LineSpan, splitCompleteLines } from "./utils/fileIdentity";
@@ -366,6 +367,7 @@ export class ConversationCache {
   };
 
   private migrationsDir?: string;
+  readonly searchIndex: SearchIndex;
 
   // When true, ingestion drops conversations whose JSONL `entrypoint` belongs
   // to `agentEntrypoints`. See isAgentConversation.ts.
@@ -390,6 +392,11 @@ export class ConversationCache {
     this.onSubagentRow = options?.onSubagentRow;
     db.exec(SCHEMA);
     runSqliteMigrations(db, this.migrationsDir);
+    this.searchIndex = new SearchIndex(
+      db,
+      (filePath) => this.isAgentFileFiltered(filePath),
+      this.migrationsDir,
+    );
     this.fileAliases = db.prepare(
       "SELECT id FROM conversation_meta WHERE file_path = ? AND id != ?",
     );
@@ -1212,6 +1219,7 @@ export class ConversationCache {
   }
 
   close(): void {
+    this.searchIndex.close();
     this.db.close();
   }
 
@@ -2096,8 +2104,11 @@ export class ConversationCache {
       this.forgetFileIndexId(id);
     } else {
       this.classifiers.clear();
-      this.stmts.deleteTailAll.run();
-      this.stmts.deleteAll.run();
+      this.db.transaction(() => {
+        this.stmts.deleteTailAll.run();
+        this.stmts.deleteAll.run();
+        this.searchIndex.clearMarker();
+      })();
       this.fileIndex.clear();
     }
   }
@@ -2121,6 +2132,8 @@ export class ConversationCache {
     // Canonicalize so a native-separator path (chokidar) matches the
     // forward-slash file_path a scanner upsert wrote (P1.a).
     const key = canonicalizeFilePath(filePath);
+    // By path, before the row lookup: a document can exist without a row.
+    if (!opts?.skipIfTailed) this.searchIndex.remove(key);
     const row = this.stmts.getIdByFilePath.get(key) as { id: string } | undefined;
     if (!row) return null;
     // Change path: never delete (upsert-or-leave). Only the unlink path (no opts)
@@ -2147,6 +2160,8 @@ export class ConversationCache {
     });
     for (const row of rows) {
       if (exists(row.file_path)) continue;
+      // Tailed or not: a deleted transcript is viewable from its tail, not searchable.
+      this.searchIndex.remove(row.file_path);
       if (this.stmts.hasTail.get(row.id)) continue;
       ghosts.push(row.id);
     }
@@ -2154,6 +2169,7 @@ export class ConversationCache {
       prune(ghosts);
       for (const id of ghosts) this.forgetFileIndexId(id);
     }
+    this.searchIndex.collectGarbage(exists);
     return ghosts;
   }
 
@@ -2210,6 +2226,7 @@ export class ConversationCache {
       drop(removed);
       for (const id of removed) this.forgetFileIndexId(id);
     }
+    this.searchIndex.collectGarbage(exists);
     return removed;
   }
 
@@ -2272,6 +2289,9 @@ export class ConversationCache {
       this.stmts.deleteTailAll.run();
       this.stmts.deleteAll.run();
       this.db.exec("DELETE FROM conversation_message_index");
+      // The documents stay: the transcripts did not change, and deleting them
+      // row by row blocks the event loop for seconds.
+      this.searchIndex.clearMarker();
     })();
     this.fileIndex = new Map();
   }

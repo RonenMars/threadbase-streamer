@@ -99,7 +99,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@temporalio/client": "^1.27.0",
     "@threadbase-sh/agent-types": "^1.1.0",
-    "@threadbase-sh/scanner": "^0.28.6",
+    "@threadbase-sh/scanner": "^0.29.0",
     "@xterm/headless": "^6.0.0",
     "better-sqlite3": "^13.2.0",
     "chokidar": "^5.0.0",
