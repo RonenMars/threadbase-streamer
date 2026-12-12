@@ -29,7 +29,9 @@ describe("terminal-only rows", () => {
     expect(isTerminalOnlyRow("  type something ")).toBe(true);
     expect(isTerminalOnlyRow("Chat about this")).toBe(true);
     expect(isTerminalOnlyRow("Red")).toBe(false);
-    expect(isTerminalOnlyRow("Type something else")).toBe(false);
+    // Claude Code 2.1.345's wording.
+    expect(isTerminalOnlyRow("Type something else")).toBe(true);
+    expect(isTerminalOnlyRow("Type something new")).toBe(false);
   });
 
   it("counts only the model's own options", () => {

@@ -1,5 +1,5 @@
 import type { AskQuestion } from "../../types";
-import { isTerminalOnlyRow, isTypeRow } from "./terminalOnlyRows";
+import { isChatRow, isTerminalOnlyRow, isTypeRow } from "./terminalOnlyRows";
 
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
@@ -54,13 +54,17 @@ export type FreeTextAnswer = { other: string };
 export type AnswerValue = string | string[] | FreeTextAnswer;
 
 /**
- * What answering means for the PTY. Plain labels are one burst of keys. Free
+ * What answering means for the PTY. Plain labels are one burst of keys; `chatRow`
+ * marks keys that aim at "Chat about this", which not every Claude Code version
+ * paints, so the handler must see the row on screen before sending them. Free
  * text cannot be: the field only takes text once the cursor is on it and the
  * closing Enter must be its own write, so the handler runs the sequence
  * (`row` is the 0-based row to put the cursor on; `text` is already encoded for
  * the field, newlines as Option+Enter).
  */
-export type AnswerPlan = { keys: string } | { freeText: { row: number; text: string } };
+export type AnswerPlan =
+  | { keys: string; chatRow?: true }
+  | { freeText: { row: number; text: string } };
 
 // Verified on Claude Code 2.1.328: Option+Enter (ESC CR) is a newline inside the
 // field; a bare CR submits. Every other control character is refused rather than
@@ -140,7 +144,7 @@ export function planAnswer(
   }
   const target = withTerminalRows(q).indexOf(label);
   if (target < 0) throw new UnknownOptionError(q.question, label);
-  return { keys: DOWN.repeat(target) + ENTER };
+  return { keys: DOWN.repeat(target) + ENTER, ...(isChatRow(label) && { chatRow: true as const }) };
 }
 
 const isFreeText = (v: AnswerValue): v is FreeTextAnswer =>

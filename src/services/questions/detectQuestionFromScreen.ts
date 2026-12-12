@@ -1,5 +1,6 @@
 import type { AskOption, AskQuestion } from "../../types";
-import { terminalRowKind } from "./terminalOnlyRows";
+import { ASK_FOOTER_RE, ASK_FOOTER_ROW_RE } from "./askFooter";
+import { isChatRow, terminalRowKind } from "./terminalOnlyRows";
 
 // Detect a structured AskUserQuestion menu from the RENDERED screen lines
 // (getOutputLines), not JSONL. The JSONL path (detectAskUserQuestion) is
@@ -23,13 +24,6 @@ import { terminalRowKind } from "./terminalOnlyRows";
 // map it to the AskQuestion shape so the existing `question` WS event and
 // QuestionCard render path are reused unchanged.
 
-// The footer that terminates an AskUserQuestion menu — its presence is the
-// positive signal that this block IS a structured picker (vs a permission gate,
-// which uses a different footer and y/n phrasing).
-const ASK_FOOTER_RE = /Enter to select/i;
-// A whole `·`-separated segment of the row, not just its start: Claude Code
-// 2.1.341 paints "↑/↓ to navigate · enter to select · esc to cancel".
-const ASK_FOOTER_ROW_RE = /(?:^|·)\s*Enter to select\s*(?:·|$)/i;
 // Generous bound on rows between a menu's first option and its footer
 // (options + wrapped descriptions + borders).
 const MENU_WINDOW_ROWS = 30;
@@ -93,6 +87,9 @@ function stripStateMarker(label: string): { label: string; marked: boolean; know
 // auto-confirmed by the PTY layer and must never render as its own card.
 const SUBMIT_QUESTION_RE = /ready to submit your answers\?/i;
 const SUBMIT_OPTION_RE = /^submit answers?$/i;
+const REVIEW_QUESTION = "Ready to submit your answers?";
+const isReviewMenu = (options: AskOption[]): boolean =>
+  options.length === 2 && SUBMIT_OPTION_RE.test(options[0].label) && options[1].label === "Cancel";
 
 // Strip leading AND trailing box-drawing gutters ("│ … │") so a menu drawn
 // inside a box parses the same as an unboxed one (the trailing gutter matters
@@ -104,8 +101,9 @@ function stripBoxGutter(line: string): string {
 // The "☐ Header" chip AskUserQuestion paints beside a question, and the
 // "← ☒ Scope ☐ Transcript ✔ Submit →" tab bar a multi-question form paints
 // directly above it with no blank line between. Neither is question text, so
-// either ends the upward walk in joinWrappedQuestion.
-const HEADER_CHIP_RE = /^[☐☑☒←→]/;
+// either ends the upward walk in joinWrappedQuestion. Claude Code 2.1.345 paints
+// them as "Ask · Scope" and "Ask  Scope ✔   Transcript   Submit".
+const HEADER_CHIP_RE = /^(?:[☐☑☒←→]|Ask(?: ·| {2}))/;
 
 // A long question wraps across terminal rows and only the LAST one ends in "?",
 // so taking that row alone drops the beginning of the question (a phone card
@@ -195,7 +193,9 @@ export function detectQuestionFromScreen(lines: string[]): { questions: AskQuest
       const terminalRow = terminalRowKind(label);
       options.unshift({
         label,
-        description: pendingDescription.join(" "),
+        // The rows under a terminal-only row are the menu's own (a multi-select's
+        // unnumbered "Submit" or "Next"), not a description.
+        description: terminalRow ? "" : pendingDescription.join(" "),
         ...(terminalRow && { terminalRow }),
       });
       pendingDescription = [];
@@ -214,9 +214,12 @@ export function detectQuestionFromScreen(lines: string[]): { questions: AskQuest
   // its `header` (e.g. "☐ Commit approval") between the question and the
   // options, so allow skipping a single non-"?" line before requiring "?".
   // A status line with no "?" above it still fails (see tests).
-  let question: string | undefined;
+  // The review screen is settled by its options: since Claude Code 2.1.345 it lists
+  // the answers and asks nothing, and an answer holding a "?" must not be read as
+  // the question.
+  let question = isReviewMenu(options) ? REVIEW_QUESTION : undefined;
   let skippedHeader = false;
-  for (let i = firstOptionIdx - 1; i >= 0; i--) {
+  for (let i = firstOptionIdx - 1; i >= 0 && !question; i--) {
     const raw = stripBoxGutter(lines[i]);
     const trimmed = raw.trim();
     if (trimmed.length === 0) continue;
@@ -328,6 +331,15 @@ export function questionCursorRow(lines: string[]): number | null {
     return null;
   }
   return null;
+}
+
+/**
+ * True when a menu on screen has a "Chat about this" row. Claude Code 2.1.345 dropped
+ * it, and its cursor stops at the last row, so the keys for that answer would
+ * press Enter on the empty free-text row and send nothing. Pure.
+ */
+export function isChatRowOnScreen(lines: string[]): boolean {
+  return lines.some((line) => isChatRow(OPTION_RE.exec(stripBoxGutter(line))?.[2] ?? ""));
 }
 
 /**

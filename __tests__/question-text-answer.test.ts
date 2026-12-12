@@ -44,6 +44,8 @@ interface FakePtyOptions {
   noMenu?: boolean;
   /** The menu is up but no row carries the `❯` cursor (a render the parser cannot read). */
   noCursorMark?: boolean;
+  /** Claude Code 2.1.345: no "Chat about this" row, and the cursor stops at the last one. */
+  noChatRow?: boolean;
   /** The menu closes as soon as the first key arrives (Esc at the host keyboard). */
   closeOnFirstKeys?: boolean;
   /** The field paints half the text at once and the rest 10 ms later. */
@@ -53,7 +55,9 @@ interface FakePtyOptions {
 
 function fakePty(o: FakePtyOptions = {}) {
   const real = ["Red", "Green", "Blue"];
-  const rows = [...real, "Type something.", "Chat about this"];
+  const rows = o.noChatRow
+    ? [...real, "Type something else"]
+    : [...real, "Type something.", "Chat about this"];
   const typeRow = real.length;
   const state = {
     cursor: o.startCursor ?? 0,
@@ -206,6 +210,21 @@ describe("POST /answer — 'Chat about this'", () => {
     const r = await answer(h, { [Q]: "Chat about this" });
     expect(r.status).toBe(200);
     expect(h.fake.calls).toEqual([`${DOWN.repeat(4)}\r`]);
+  });
+
+  it("a CLI without the row refuses it: no key, no success, and the card stays", async () => {
+    const h = harness({ noChatRow: true });
+    const r = await answer(h, { [Q]: "Chat about this" });
+    expect(r).toMatchObject({
+      status: 400,
+      body: { ok: false, reason: "unsupported_prompt_shape" },
+    });
+    expect(h.fake.calls).toEqual([]);
+    expect(h.pendingQuestions.has(SESSION)).toBe(true);
+    // The other answers still work there.
+    const real = await answer(h, { [Q]: "Blue" });
+    expect(real.status).toBe(200);
+    expect(h.fake.calls).toEqual([`${DOWN.repeat(2)}\r`]);
   });
 });
 
