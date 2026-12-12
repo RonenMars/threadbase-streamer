@@ -1907,6 +1907,9 @@ export class SessionHandlers {
           terminal: { state: "cancelled", reason: "provider_closed" },
         };
       }
+      if (await this.chatRowMissing(sessionId, resolution)) {
+        return { ok: false, code: "unsupported_prompt_shape" };
+      }
       if (this.pendingQuestions.get(sessionId)?.promptId !== prompt.promptId) {
         return { ok: false, code: "prompt_cancelled" };
       }

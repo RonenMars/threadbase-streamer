@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "http";
 import { Readable } from "stream";
 import { describe, expect, it } from "vitest";
 import { SessionHandlers, type SessionHandlersDeps } from "../src/api/handlers/sessions.handlers";
+import type { PromptRegistry } from "../src/services/prompts/promptRegistry";
 import type { AskQuestion, WSMessage } from "../src/types";
 
 // POST /answer for the two terminal-only rows of Claude Code's AskUserQuestion
@@ -151,6 +152,7 @@ function harness(
     },
     ptyManager: fake.pty,
     textFieldTimeoutMs: options.timeoutMs ?? 400,
+    log: () => ({ info: () => {}, warn: () => {}, debug: () => {} }),
   };
   return {
     handlers: new SessionHandlers(deps as unknown as SessionHandlersDeps),
@@ -225,6 +227,40 @@ describe("POST /answer — 'Chat about this'", () => {
     const real = await answer(h, { [Q]: "Blue" });
     expect(real.status).toBe(200);
     expect(h.fake.calls).toEqual([`${DOWN.repeat(2)}\r`]);
+  });
+
+  // Same refusal on the other route: the card offered the row, the screen has none.
+  it.each([
+    { noChatRow: true, status: 400, keys: [], state: "open" },
+    { noChatRow: false, status: 200, keys: [`${DOWN.repeat(4)}\r`], state: "resolved" },
+  ])("POST /prompt/answer with noChatRow $noChatRow answers $status", async (c) => {
+    const h = harness({ noChatRow: c.noChatRow });
+    h.pendingQuestions.delete(SESSION);
+    h.handlers.handleLiveQuestion(SESSION, [
+      {
+        ...colour,
+        options: [...colour.options, option("Type something."), option("Chat about this")],
+      },
+    ]);
+    const { promptRegistry } = h.handlers as unknown as { promptRegistry: PromptRegistry };
+    const prompt = promptRegistry.openPrompts(SESSION)[0];
+    const { questionId, options } = prompt.questions[0];
+    const chat = options.find((o) => o.label === "Chat about this");
+    const body = {
+      promptId: prompt.promptId,
+      revision: prompt.revision,
+      responses: [{ questionId, optionIds: [chat?.optionId] }],
+      idempotencyKey: "k1",
+    };
+    const r = response();
+    await h.handlers.handlePromptAnswer(
+      SESSION,
+      Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage,
+      r.res,
+    );
+    expect(r.status(), JSON.stringify(r.body())).toBe(c.status);
+    expect(h.fake.calls).toEqual(c.keys);
+    expect(promptRegistry.get(prompt.promptId)?.state).toBe(c.state);
   });
 });
 
