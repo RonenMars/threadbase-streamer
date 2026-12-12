@@ -428,3 +428,57 @@ describe("POST /answer — free text for 'Type something.'", () => {
     expect(h.fake.calls).toEqual([`${DOWN.repeat(2)}\r`]);
   });
 });
+
+// The same two rows through POST /prompt/answer, the route the app uses once it
+// has seen a prompt frame: allowOther opens them, and the keys are the legacy
+// route's, row for row.
+describe("POST /prompt/answer — the terminal's own rows", () => {
+  async function promptAnswer(h: Harness, response: Record<string, unknown>) {
+    // The harness seeds a prompt-less pending question; open it as the JSONL path does.
+    h.pendingQuestions.delete(SESSION);
+    h.handlers.handleJsonlQuestion(SESSION, TOOL_USE, [colour], "jsonl");
+    const registry = (h.handlers as unknown as { promptRegistry: PromptRegistry }).promptRegistry;
+    const prompt = registry.openPrompts(SESSION)[0];
+    const questionId = prompt.questions[0].questionId;
+    const body = {
+      promptId: prompt.promptId,
+      revision: prompt.revision,
+      responses: [{ questionId, ...response }],
+      idempotencyKey: "k1",
+    };
+    const r = response_();
+    await h.handlers.handlePromptAnswer(
+      SESSION,
+      Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage,
+      r.res,
+    );
+    return { status: r.status(), body: r.body(), registry, promptId: prompt.promptId };
+  }
+  const response_ = response;
+
+  it("text types into the field and settles the prompt", async () => {
+    const h = harness({ paintDelayMs: 50 });
+    const r = await promptAnswer(h, { text: "purple please" });
+    expect(r.status).toBe(200);
+    expect(h.fake.calls).toEqual([DOWN.repeat(3), "purple please", "\r"]);
+    expect(h.fake.state.cursorAtTextWrite).toBe(3);
+    expect(r.registry.get(r.promptId)?.state).toBe("resolved");
+    expect(h.pendingQuestions.has(SESSION)).toBe(false);
+  });
+
+  it("chatAbout presses the 'Chat about this' row", async () => {
+    const h = harness();
+    const r = await promptAnswer(h, { chatAbout: true });
+    expect(r.status).toBe(200);
+    expect(h.fake.calls).toEqual([`${DOWN.repeat(4)}\r`]);
+    expect(r.registry.get(r.promptId)?.state).toBe("resolved");
+  });
+
+  it("a field that never paints the text leaves the prompt open and presses no Enter", async () => {
+    const h = harness({ dropText: true, timeoutMs: 120 });
+    const r = await promptAnswer(h, { text: "lost" });
+    expect(r.status).not.toBe(200);
+    expect(h.fake.calls).not.toContain("\r");
+    expect(r.registry.get(r.promptId)?.state).toBe("open");
+  });
+});

@@ -51,7 +51,11 @@ export function questionPromptDraft(
         ...(option.description ? { description: option.description } : {}),
         ...(option.preview ? { preview: option.preview } : {}),
       })),
-      allowOther: false,
+      // A transcript question lists only the model's options, so Claude Code's
+      // own "Type something." and "Chat about this" rows exist but are not in
+      // the list; the answer route can reach them for a lone single-select.
+      // A screen scrape already lists them as options, so it offers neither.
+      allowOther: source === "transcript" && !question.multiSelect && questions.length === 1,
       secret: "unknown",
     })),
     answerRequirement: "unknown",

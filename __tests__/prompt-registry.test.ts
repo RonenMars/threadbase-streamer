@@ -450,4 +450,63 @@ describe("PromptRegistry atomic answers", () => {
     expect(unknown).toEqual({ ok: false, code: "unknown_option" });
     expect(writes).toBe(0);
   });
+  describe("the terminal's own free-text and chat rows", () => {
+    const withOther = (allowOther: boolean): PromptDraft => {
+      const base = draft();
+      return { ...base, questions: [{ ...base.questions[0], allowOther }] };
+    };
+    const text = (promptId: string): PromptAnswer => ({
+      promptId,
+      revision: 1,
+      responses: [{ questionId: "question-1", text: "something else" }],
+      idempotencyKey: "text",
+    });
+    const chat = (promptId: string): PromptAnswer => ({
+      promptId,
+      revision: 1,
+      responses: [{ questionId: "question-1", chatAbout: true }],
+      idempotencyKey: "chat",
+    });
+
+    it("passes text and chat answers to the adapter when the question allows other", async () => {
+      const seen: unknown[] = [];
+      const registry = new PromptRegistry({ createId: ids() });
+      const opened = registry.open(withOther(true), async ({ answer: given }) => {
+        seen.push(given.responses[0]);
+        return { ok: true };
+      });
+
+      await registry.answer("session-1", text(opened.promptId));
+      const second = new PromptRegistry({ createId: ids() });
+      const other = second.open(withOther(true), async ({ answer: given }) => {
+        seen.push(given.responses[0]);
+        return { ok: true };
+      });
+      await second.answer("session-1", chat(other.promptId));
+
+      expect(seen).toEqual([
+        { questionId: "question-1", text: "something else" },
+        { questionId: "question-1", chatAbout: true },
+      ]);
+    });
+
+    it("refuses both before the adapter when the question does not allow other", async () => {
+      let writes = 0;
+      const registry = new PromptRegistry({ createId: ids() });
+      const opened = registry.open(withOther(false), async () => {
+        writes += 1;
+        return { ok: true };
+      });
+
+      expect(await registry.answer("session-1", text(opened.promptId))).toEqual({
+        ok: false,
+        code: "incomplete_answer",
+      });
+      expect(await registry.answer("session-1", chat(opened.promptId))).toEqual({
+        ok: false,
+        code: "incomplete_answer",
+      });
+      expect(writes).toBe(0);
+    });
+  });
 });
