@@ -439,6 +439,7 @@ program
         apiKey,
         publicUrl,
         includeQr: opts.pairQr !== false,
+        requireTty: true,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

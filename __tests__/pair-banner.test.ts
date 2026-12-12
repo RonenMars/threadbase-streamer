@@ -409,3 +409,47 @@ describe("the capability probe against a real running server", () => {
     );
   });
 });
+
+describe("pair link only on a terminal (serve)", () => {
+  async function serveBanner(opts: { includeQr: boolean; isTty: boolean; requireTty?: boolean }) {
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const fetch = makeFetch({});
+    await printServerBanner(
+      {
+        port: 8766,
+        apiKey: "tb_0123456789abcdef0123456789abcdef",
+        publicUrl: PUBLIC_URL,
+        includeQr: opts.includeQr,
+        requireTty: opts.requireTty ?? true,
+      },
+      { log, fetch, identityKey: () => IDENTITY_KEY, isTty: () => opts.isTty },
+    );
+    return { text: log.info.mock.calls.map(([m]) => String(m)).join("\n"), fetch };
+  }
+
+  it("prints the pair link on a terminal", async () => {
+    const { text } = await serveBanner({ includeQr: true, isTty: true });
+    expect(text).toContain("Pair URL: threadbase://pair?");
+    expect(text).toMatch(/pt_[a-f0-9]{32}/);
+  });
+
+  it("prints no pair link, token or QR when stdout is not a terminal, and never mints a token", async () => {
+    const { text, fetch } = await serveBanner({ includeQr: true, isTty: false });
+    expect(text).not.toContain("Pair URL:");
+    expect(text).not.toMatch(/pt_[a-f0-9]{32}/);
+    expect(text).not.toContain("Scan to pair");
+    expect(text).toContain(PUBLIC_URL);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("still honors --no-pair-qr on a terminal", async () => {
+    const { text } = await serveBanner({ includeQr: false, isTty: true });
+    expect(text).not.toContain("Pair URL:");
+    expect(text).not.toMatch(/pt_[a-f0-9]{32}/);
+  });
+
+  it("does not gate the pair command, which does not ask for it", async () => {
+    const { text } = await serveBanner({ includeQr: true, isTty: false, requireTty: false });
+    expect(text).toContain("Pair URL: threadbase://pair?");
+  });
+});
