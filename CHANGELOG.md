@@ -1,3 +1,9 @@
+## [1.165.8](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.7...v1.165.8) (2026-12-12)
+
+### Bug Fixes
+
+* **search:** rebuild stored search text with scanner 0.28.6 ([#1432](https://github.com/RonenMars/threadbase-streamer/issues/1432)) ([6453381](https://github.com/RonenMars/threadbase-streamer/commit/6453381bc53f507c538650ad2e1be73b29efaf19)), closes [#1311](https://github.com/RonenMars/threadbase-streamer/issues/1311)
+
 ## [1.165.7](https://github.com/RonenMars/threadbase-streamer/compare/v1.165.6...v1.165.7) (2026-12-12)
 
 ### Bug Fixes
