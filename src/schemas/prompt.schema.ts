@@ -114,15 +114,30 @@ const OptionResponseSchema = z.object({
     .min(1)
     .refine((ids) => new Set(ids).size === ids.length, "optionIds must be unique"),
   text: z.never().optional(),
+  chatAbout: z.never().optional(),
 });
 
 const TextResponseSchema = z.object({
   questionId: OpaqueIdSchema,
   text: z.string(),
   optionIds: z.never().optional(),
+  chatAbout: z.never().optional(),
 });
 
-export const PromptResponseSchema = z.union([OptionResponseSchema, TextResponseSchema]);
+// Claude Code's own "Chat about this" row: declines the question so the user
+// can talk it through in the composer. Only a question with allowOther offers it.
+const ChatAboutResponseSchema = z.object({
+  questionId: OpaqueIdSchema,
+  chatAbout: z.literal(true),
+  optionIds: z.never().optional(),
+  text: z.never().optional(),
+});
+
+export const PromptResponseSchema = z.union([
+  OptionResponseSchema,
+  TextResponseSchema,
+  ChatAboutResponseSchema,
+]);
 
 export const PromptAnswerSchema = z
   .object({
