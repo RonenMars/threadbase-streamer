@@ -2620,14 +2620,25 @@ export class StreamerServer {
   // ─── Request Router ────────────────────────────────────────────
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const host = own(req.headers, "host") ?? "localhost";
-    const webReq = new Request(`http://${host}${req.url ?? "/"}`, {
-      method: req.method ?? "GET",
-      headers: req.headers as Record<string, string>,
-    });
-    const honoRes = await this.honoApp.fetch(webReq, { incoming: req, outgoing: res });
-    if (honoRes.status !== ALREADY_HANDLED) {
-      await writeHonoResponse(honoRes, res);
+    // This starts before authentication and nothing awaits it, so anything that
+    // escapes is an unhandled rejection, which ends the process.
+    let webReq: Request | undefined;
+    try {
+      const host = own(req.headers, "host") ?? "localhost";
+      webReq = new Request(`http://${host}${req.url ?? "/"}`, {
+        method: req.method ?? "GET",
+        headers: req.headers as Record<string, string>,
+      });
+      const honoRes = await this.honoApp.fetch(webReq, { incoming: req, outgoing: res });
+      if (honoRes.status !== ALREADY_HANDLED) {
+        await writeHonoResponse(honoRes, res);
+      }
+    } catch (err) {
+      // Only the error's class: its message can quote a header or a ?key= query.
+      const event = webReq ? "http.request_failed" : "http.request_rejected";
+      this.log.warn(event, { event, method: req.method, error: (err as Error).name });
+      if (res.headersSent) res.destroy();
+      else res.writeHead(webReq ? 500 : 400).end();
     }
   }
 
