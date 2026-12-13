@@ -42,6 +42,15 @@ describe("questionsFromLines", () => {
   it("produces nothing for non-question lines", () => {
     expect(questionsFromLines("s1", ["{}", "not json"]).messages).toHaveLength(0);
   });
+  it("skips a question the same lines already answer", () => {
+    const result = (id: string) =>
+      JSON.stringify({ message: { content: [{ type: "tool_result", tool_use_id: id }] } });
+    expect(questionsFromLines("s1", [line, result("toolu_5")])).toEqual({
+      messages: [],
+      pending: [],
+    });
+    expect(questionsFromLines("s1", [line, result("toolu_4")]).pending).toHaveLength(1);
+  });
 });
 
 describe("shouldBroadcastQuestion", () => {

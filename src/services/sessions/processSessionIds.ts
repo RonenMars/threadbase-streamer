@@ -238,7 +238,7 @@ export interface FindTeammateOptions {
 }
 
 /** Claude names a project's folder by replacing every non-alphanumeric character. */
-function projectFolderName(cwd: string): string {
+export function projectFolderName(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, "-");
 }
 
