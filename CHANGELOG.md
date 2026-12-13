@@ -1,3 +1,9 @@
+## [1.169.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.168.2...v1.169.0) (2026-12-13)
+
+### Features
+
+* **questions:** answer a multi-question AskUserQuestion form ([#1332](https://github.com/RonenMars/threadbase-streamer/issues/1332)) ([0f525d1](https://github.com/RonenMars/threadbase-streamer/commit/0f525d189858f134efc4e974bc46247924f5a8ff)), closes [#1044](https://github.com/RonenMars/threadbase-streamer/issues/1044) [RonenMars/threadbase-mobile#1669](https://github.com/RonenMars/threadbase-mobile/issues/1669)
+
 ## [1.168.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.168.1...v1.168.2) (2026-12-13)
 
 ### Bug Fixes
