@@ -1,3 +1,9 @@
+## [1.168.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.168.1...v1.168.2) (2026-12-13)
+
+### Bug Fixes
+
+* **cors:** keep the encryption headers exposed on conversation detail ([#1448](https://github.com/RonenMars/threadbase-streamer/issues/1448)) ([46606d3](https://github.com/RonenMars/threadbase-streamer/commit/46606d39bcda86e26f8fb67b8f2acaea100f906c)), closes [#1447](https://github.com/RonenMars/threadbase-streamer/issues/1447)
+
 ## [1.168.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.168.0...v1.168.1) (2026-12-13)
 
 ### Bug Fixes
