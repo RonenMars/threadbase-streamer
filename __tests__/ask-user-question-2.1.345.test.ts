@@ -9,6 +9,7 @@ import {
   detectQuestionFromScreen,
   isChatRowOnScreen,
   isQuestionMenuOnScreen,
+  isUnreadableQuestionForm,
   questionCursorRow,
 } from "../src/services/questions/detectQuestionFromScreen";
 import { detectStartupChoiceGate } from "../src/services/questions/detectStartupChoiceGate";
@@ -21,12 +22,14 @@ import { renderRaw } from "./helpers/render-raw";
 // - renamed "Type something." to "Type something else" and dropped "Chat about this";
 // - replaced the "☐ Header" chip with "Ask · Header", and the review screen's
 //   "Ready to submit your answers?" with the list of answers.
-const screen = (name: string, version = "2.1.345") =>
+const screen = (name: string, version = "2.1.345", cols = 120, rows = 40) =>
   renderRaw(
     readFileSync(
       join(__dirname, "fixtures", "ask-user-question", `claude-${version}-${name}.raw`),
       "utf8",
     ),
+    cols,
+    rows,
   );
 
 describe("AskUserQuestion on Claude Code 2.1.345", () => {
@@ -134,5 +137,26 @@ describe("AskUserQuestion on Claude Code 2.1.345", () => {
     expect(lines.some((l) => l.includes("enter to confirm · esc to cancel"))).toBe(true);
     expect(isQuestionMenuOnScreen(lines)).toBe(false);
     expect(detectPickerScreen(lines) ?? detectGateScreen(lines)).not.toBeNull();
+  });
+
+  // At 50 columns the footer drops "↑/↓ to navigate", which every other row has.
+  it.each([
+    ["50x40-odd-tab2", "space to toggle · esc to cancel"],
+    ["50x40-odd-tab4-type-row", "enter to confirm · ctrl+g to edit"],
+  ])("%s (%s) is an open question menu on a narrow terminal", async (name, footer) => {
+    const lines = await screen(name, "2.1.345", 50);
+    expect(lines.some((l) => l.trim().startsWith(footer))).toBe(true);
+    expect(isQuestionMenuOnScreen(lines)).toBe(true);
+    expect(detectQuestionFromScreen(lines)?.questions[0].multiSelect).toBe(true);
+    expect(detectGateScreen(lines)).toBeNull();
+    expect(detectPickerScreen(lines)).toBeNull();
+    expect(detectStartupChoiceGate(lines)).toBeNull();
+  });
+
+  it.each(["120x14-tab1", "120x14-tab2"])("%s hides options, so it opens no card", async (name) => {
+    const lines = await screen(name, "2.1.345", 120, 14);
+    expect(lines.some((l) => /more lines? · \+\d+ more options/.test(l))).toBe(true);
+    expect(isUnreadableQuestionForm(lines)).toBe(true);
+    expect(detectQuestionFromScreen(lines)).toBeNull();
   });
 });

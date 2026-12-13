@@ -36,6 +36,7 @@ function inputHandlers(ids: ClientMessageIds, inputs: string[]) {
     sessionStore: { get: () => null, updateManaged: () => {} },
     ptyManager: {
       hasSession: () => true,
+      isInputLocked: () => false,
       getOutputLines: async () => [],
       sendInput: (_id: string, input: string) => {
         inputs.push(input);

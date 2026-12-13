@@ -11,7 +11,9 @@ export async function renderRaw(raw: string, cols = 120, rows = 40): Promise<str
   await new Promise<void>((resolve) => term.write(raw, resolve));
   const lines: string[] = [];
   for (let y = 0; y < rows; y++) {
-    lines.push(term.buffer.active.getLine(y)?.translateToString(true) ?? "");
+    lines.push(
+      term.buffer.active.getLine(term.buffer.active.baseY + y)?.translateToString(true) ?? "",
+    );
   }
   term.dispose();
   return lines;
