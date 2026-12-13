@@ -58,3 +58,13 @@ it("ignores untracked files and reports only tracked changes as dirty", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("copies the scripts the build command runs into the Docker builder", () => {
+  const root = resolve(import.meta.dirname, "..");
+  const { scripts } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const docker = readFileSync(join(root, "docker/Dockerfile"), "utf8");
+  const copies = docker.split("\n").filter((line) => line.startsWith("COPY "));
+  for (const [script] of scripts.build.matchAll(/scripts\/[\w.-]+/g)) {
+    expect(copies.some((line) => line.includes(script))).toBe(true);
+  }
+});
