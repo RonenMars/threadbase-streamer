@@ -1498,10 +1498,9 @@ export class ConversationHandlers {
       !url.searchParams.has("anchor_index") &&
       !url.searchParams.has("after_index");
     if (isFirstPage && ifNoneMatch && ifNoneMatch === etag) {
-      // This is a direct-`ServerResponse` write, so the Hono CORS middleware's
-      // headers don't reach it — set the expose header here so a cross-origin
-      // client can read the validator off the 304 too.
-      res.writeHead(304, { ETag: etag, "Access-Control-Expose-Headers": "ETag" });
+      // No CORS headers here: `corsMiddleware` already set them on this response,
+      // and writing `Access-Control-Expose-Headers` again would replace its list.
+      res.writeHead(304, { ETag: etag });
       res.end();
       return;
     }
@@ -1940,15 +1939,12 @@ export class ConversationHandlers {
         uuid: d.uuid,
       }));
     }
-    // Always expose the ETag on the 200 so the client can store it and send it
-    // back as If-None-Match next time. Old clients ignore the header. This is a
-    // direct-`ServerResponse` write that bypasses the Hono CORS middleware, so
-    // the expose header is set here too — without it a cross-origin client
-    // can't read ETag.
+    // Always send the ETag on the 200 so the client can store it and send it
+    // back as If-None-Match next time. Old clients ignore the header. As on the
+    // 304 above, exposing it to browsers is `corsMiddleware`'s job.
     res.writeHead(200, {
       "Content-Type": "application/json",
       ETag: etag,
-      "Access-Control-Expose-Headers": "ETag",
     });
     res.end(JSON.stringify(body));
   }
