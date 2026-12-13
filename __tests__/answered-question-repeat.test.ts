@@ -147,6 +147,17 @@ describe("an answered question does not come back", () => {
     expect(sent).toEqual(["question"]);
   });
 
+  it("forgets the answers when the session exits", async () => {
+    await askAndAnswer("exited");
+    expect(s.sessionHandlers.answeredQuestions.has("exited")).toBe(true);
+
+    s.ptyManager.options.onStatusChange({ id: "exited", status: "waiting_input" });
+    expect(s.sessionHandlers.answeredQuestions.has("exited")).toBe(true);
+
+    s.ptyManager.options.onStatusChange({ id: "exited", status: "idle" });
+    expect(s.sessionHandlers.answeredQuestions.has("exited")).toBe(false);
+  });
+
   it("shows the same wording again from the screen once the menu has left it", async () => {
     await askAndAnswer("again");
     menuGone("again");

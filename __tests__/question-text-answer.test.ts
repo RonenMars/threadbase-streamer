@@ -8,7 +8,8 @@ import type { AskQuestion, WSMessage } from "../src/types";
 // POST /answer for the two terminal-only rows of Claude Code's AskUserQuestion
 // menu (captured on 2.1.328, fixtures in __tests__/fixtures/ask-user-question):
 //
-//  - "Chat about this" is a plain row: DOWN×index then Enter.
+//  - "Chat about this" is a plain row: DOWN×index then Enter. Claude Code 2.1.345
+//    has no such row, and declines the question on Esc.
 //  - "Type something." is a live text field the moment the cursor lands on it.
 //    The text must not go in before the cursor is there, and the closing Enter
 //    must not share a write with the text (a raw CR inside a burst is read as
@@ -24,6 +25,7 @@ const SESSION = "s1";
 const TOOL_USE = "toolu_1";
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
+const ESC = "\x1b";
 
 const option = (label: string) => ({ label, description: "" });
 const colour: AskQuestion = {
@@ -49,6 +51,8 @@ interface FakePtyOptions {
   noChatRow?: boolean;
   /** The menu closes as soon as the first key arrives (Esc at the host keyboard). */
   closeOnFirstKeys?: boolean;
+  /** The menu closes on its own after this many screen reads. */
+  closeAfterReads?: number;
   /** The field paints half the text at once and the rest 10 ms later. */
   slowText?: boolean;
   onKeys?: (keys: string) => void;
@@ -68,6 +72,7 @@ function fakePty(o: FakePtyOptions = {}) {
     textAtEnter: "",
   };
   let menuClosed = false;
+  let reads = 0;
   const calls: string[] = [];
   const painted = { cursor: state.cursor };
 
@@ -95,7 +100,10 @@ function fakePty(o: FakePtyOptions = {}) {
   const pty = {
     hasSession: () => true,
     isInputLocked: () => false,
-    getOutputLines: async () => lines(),
+    getOutputLines: async () => {
+      if (o.closeAfterReads !== undefined && ++reads > o.closeAfterReads) menuClosed = true;
+      return lines();
+    },
     sendKeys: (_id: string, keys: string) => {
       calls.push(keys);
       o.onKeys?.(keys);
@@ -215,26 +223,34 @@ describe("POST /answer — 'Chat about this'", () => {
     expect(h.fake.calls).toEqual([`${DOWN.repeat(4)}\r`]);
   });
 
-  it("a CLI without the row refuses it: no key, no success, and the card stays", async () => {
+  it("a CLI without the row declines the question with Esc", async () => {
     const h = harness({ noChatRow: true });
     const r = await answer(h, { [Q]: "Chat about this" });
-    expect(r).toMatchObject({
-      status: 400,
-      body: { ok: false, reason: "unsupported_prompt_shape" },
-    });
-    expect(h.fake.calls).toEqual([]);
-    expect(h.pendingQuestions.has(SESSION)).toBe(true);
-    // The other answers still work there.
-    const real = await answer(h, { [Q]: "Blue" });
-    expect(real.status).toBe(200);
+    expect(r).toEqual({ status: 200, body: { ok: true } });
+    expect(h.fake.calls).toEqual([ESC]);
+    expect(h.pendingQuestions.has(SESSION)).toBe(false);
+  });
+
+  it("a CLI without the row still takes a real option", async () => {
+    const h = harness({ noChatRow: true });
+    const r = await answer(h, { [Q]: "Blue" });
+    expect(r.status).toBe(200);
     expect(h.fake.calls).toEqual([`${DOWN.repeat(2)}\r`]);
   });
 
-  // Same refusal on the other route: the card offered the row, the screen has none.
+  // With no menu up, Esc would interrupt the turn.
+  it("never sends Esc when the menu closes between the two screen reads", async () => {
+    const h = harness({ noChatRow: true, closeAfterReads: 1 });
+    const r = await answer(h, { [Q]: "Chat about this" });
+    expect(r).toMatchObject({ status: 409, body: { reason: "question_gone" } });
+    expect(h.fake.calls).toEqual([]);
+  });
+
+  // The other route: the card offered the row, the screen may not have it.
   it.each([
-    { noChatRow: true, status: 400, keys: [], state: "open" },
-    { noChatRow: false, status: 200, keys: [`${DOWN.repeat(4)}\r`], state: "resolved" },
-  ])("POST /prompt/answer with noChatRow $noChatRow answers $status", async (c) => {
+    { noChatRow: true, keys: [ESC] },
+    { noChatRow: false, keys: [`${DOWN.repeat(4)}\r`] },
+  ])("POST /prompt/answer with noChatRow $noChatRow settles the prompt", async (c) => {
     const h = harness({ noChatRow: c.noChatRow });
     h.pendingQuestions.delete(SESSION);
     h.handlers.handleLiveQuestion(SESSION, [
@@ -259,9 +275,9 @@ describe("POST /answer — 'Chat about this'", () => {
       Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage,
       r.res,
     );
-    expect(r.status(), JSON.stringify(r.body())).toBe(c.status);
+    expect(r.status(), JSON.stringify(r.body())).toBe(200);
     expect(h.fake.calls).toEqual(c.keys);
-    expect(promptRegistry.get(prompt.promptId)?.state).toBe(c.state);
+    expect(promptRegistry.get(prompt.promptId)?.state).toBe("resolved");
   });
 });
 
