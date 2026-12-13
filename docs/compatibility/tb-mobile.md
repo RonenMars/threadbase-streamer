@@ -180,6 +180,7 @@ Claude Code paints two rows of its own under the model's options, and both are n
 Captured on Claude Code 2.1.328 (single-select, three options); re-check on a newer build before trusting the row positions.
 
 - **"Chat about this"** — `answers: { "<question>": "Chat about this" }`. Declines the question and the turn continues.
+  Claude Code 2.1.345 has no such row, so there the server sends Esc: the question is declined and the turn stops until the user sends a message.
   A structured (JSONL) card omits the row, so the server treats it as a virtual row at index `options.length + 1`; a screen card already lists it in `options`, and nothing is duplicated.
 - **"Type something."** — free text, the additive shape `answers: { "<question>": { other: "<text>" } }`. String and string-array answers are unchanged.
   The bare label `"Type something."` is refused `400 unsupported_prompt_shape` and nothing is written: it used to move onto the field and press Enter on it empty, which silently declined the whole question with a `200`.

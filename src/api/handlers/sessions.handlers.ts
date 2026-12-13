@@ -566,6 +566,11 @@ export class SessionHandlers {
     this.answeredQuestions.set(sessionId, list);
   }
 
+  /** The PTY is gone: resume tails from the end of the transcript, so no old copy comes back. */
+  forgetAnswered(sessionId: string): void {
+    this.answeredQuestions.delete(sessionId);
+  }
+
   /**
    * True for the transcript copy of an answered question. Claude can flush it
    * after the answer, but the line is stamped when the question was asked, so
@@ -1947,6 +1952,7 @@ export class SessionHandlers {
             : "prompt_unavailable";
         return { ok: false, code };
       }
+      const keys = await this.keysOnScreen(sessionId, resolution);
       if (!(await this.questionMenuStillOpen(sessionId))) {
         this.pendingQuestions.delete(sessionId);
         this.pendingQuestionKey.delete(sessionId);
@@ -1961,9 +1967,6 @@ export class SessionHandlers {
           terminal: { state: "cancelled", reason: "provider_closed" },
         };
       }
-      if (await this.chatRowMissing(sessionId, resolution)) {
-        return { ok: false, code: "unsupported_prompt_shape" };
-      }
       if (this.pendingQuestions.get(sessionId)?.promptId !== prompt.promptId) {
         return { ok: false, code: "prompt_cancelled" };
       }
@@ -1977,7 +1980,7 @@ export class SessionHandlers {
           if (outcome === "gone") return { ok: false, code: "prompt_cancelled" };
           if (outcome === "timeout") return { ok: false, code: "provider_error" };
         } else {
-          this.ptyManager.sendKeys(sessionId, resolution.keys);
+          this.ptyManager.sendKeys(sessionId, keys);
         }
       } catch {
         return { ok: false, code: "provider_error" };
@@ -2526,8 +2529,6 @@ export class SessionHandlers {
     const body = await readBody(req);
     const pending = this.pendingQuestions.get(sessionId);
     const resolution = resolveAnswer(pending, body);
-    const unanswerableError =
-      "This prompt needs an answer the app cannot give yet; answer it in the terminal";
     if (!resolution.ok) {
       // Shapes this PTY path cannot answer (multi-question, an unreadable
       // multi-select picker, or an answer for a question that was never given)
@@ -2539,7 +2540,12 @@ export class SessionHandlers {
       json(res, 400, {
         ok: false,
         reason: resolution.reason,
-        ...(unanswerable ? { error: unanswerableError } : {}),
+        ...(unanswerable
+          ? {
+              error:
+                "This prompt needs an answer the app cannot give yet; answer it in the terminal",
+            }
+          : {}),
       });
       return;
     }
@@ -2551,13 +2557,10 @@ export class SessionHandlers {
     // so the client keeps a live-looking card and these keystrokes would be typed
     // into the prompt box instead of the picker. The rendered screen is the only
     // authority on whether the picker is still up.
+    const keys = await this.keysOnScreen(sessionId, resolution);
     if (!(await this.questionMenuStillOpen(sessionId))) {
       this.closeGoneQuestion(sessionId, pending?.promptId, toolUseId);
       json(res, 409, { ok: false, reason: "question_gone" });
-      return;
-    }
-    if (await this.chatRowMissing(sessionId, resolution)) {
-      json(res, 400, { ok: false, reason: "unsupported_prompt_shape", error: unanswerableError });
       return;
     }
     try {
@@ -2576,7 +2579,7 @@ export class SessionHandlers {
           return;
         }
       } else {
-        this.ptyManager.sendKeys(sessionId, resolution.keys);
+        this.ptyManager.sendKeys(sessionId, keys);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to send answer";
@@ -2689,9 +2692,19 @@ export class SessionHandlers {
     return this.screenShows(sessionId, isQuestionMenuOnScreen);
   }
 
-  /** The answer is "Chat about this" and the CLI painted no such row to pick. */
-  private async chatRowMissing(sessionId: string, resolution: AnswerResolution): Promise<boolean> {
-    return "chatRow" in resolution && !(await this.screenShows(sessionId, isChatRowOnScreen));
+  /**
+   * The keys for a keystroke answer. "Chat about this" on a CLI that paints no
+   * such row (Claude Code 2.1.345) is Esc, which declines the question and waits
+   * for the user's message. Call it BEFORE questionMenuStillOpen: with no menu
+   * up, Esc would interrupt the turn.
+   */
+  private async keysOnScreen(
+    sessionId: string,
+    resolution: Extract<AnswerResolution, { ok: true }>,
+  ): Promise<string> {
+    if (!("keys" in resolution)) return "";
+    if (!("chatRow" in resolution)) return resolution.keys;
+    return (await this.screenShows(sessionId, isChatRowOnScreen)) ? resolution.keys : "\x1b";
   }
 
   // Best-effort: a session we don't own a PTY for, or one that raced away

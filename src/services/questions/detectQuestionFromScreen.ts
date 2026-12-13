@@ -384,7 +384,7 @@ export function questionCursorRow(lines: string[]): number | null {
 /**
  * True when a menu on screen has a "Chat about this" row. Claude Code 2.1.345 dropped
  * it, and its cursor stops at the last row, so the keys for that answer would
- * press Enter on the empty free-text row and send nothing. Pure.
+ * press Enter on the empty free-text row and send nothing; Esc is sent there. Pure.
  */
 export function isChatRowOnScreen(lines: string[]): boolean {
   return lines.some((line) => isChatRow(OPTION_RE.exec(stripBoxGutter(line))?.[2] ?? ""));

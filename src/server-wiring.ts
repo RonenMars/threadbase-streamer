@@ -665,6 +665,7 @@ export function createLiveSessionOptions(deps: LiveSessionWiringDeps): PTYManage
         // pending, but an ANSWERED menu keeps its key with no pending entry
         // (#724) — and that key would suppress the same menu on resume.
         deps.pendingQuestionKey.delete(session.id);
+        deps.sessionHandlers().forgetAnswered(session.id);
         // A gone PTY can never have an open gate; clear silently.
         deps.pendingPermission.delete(session.id);
         deps.pendingPermissionKey.delete(session.id);
