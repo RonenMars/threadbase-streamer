@@ -150,6 +150,7 @@ describe("resolveSessionIds for an external Codex process", () => {
     codexTurn: (p) => new CodexTurnTracker().read(p),
     codexScreen,
     teammate: async () => null,
+    copilot: async () => null,
   });
 
   it("reads the turn from the rollout the pid holds open", async () => {

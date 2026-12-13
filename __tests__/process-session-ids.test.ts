@@ -283,6 +283,7 @@ describe("resolveSessionIds", () => {
       },
       codexScreen: async () => null,
       teammate: async () => null,
+      copilot: async () => null,
       ...overrides,
     };
   }
@@ -561,6 +562,7 @@ describe("resolveSessionIds for a teammate", () => {
     codexTurn: async () => ({ state: "unknown", updatedAt: new Date(0), observedAt: new Date(0) }),
     codexScreen: async () => null,
     teammate: async () => null,
+    copilot: async () => null,
   };
 
   it("gives a teammate with no registry entry the id of its own transcript", async () => {

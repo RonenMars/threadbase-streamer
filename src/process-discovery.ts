@@ -16,6 +16,7 @@ import {
   CodexTurnTracker,
   combineCodexTurn,
 } from "./services/sessions/codexTurnState";
+import { copilotSessionForPid } from "./services/sessions/copilotSessionLock";
 import {
   type ClaudeRegistryEntry,
   codexRolloutForPid,
@@ -51,6 +52,8 @@ export interface SessionIdResolvers {
   codexScreen: (pid: number) => Promise<string[] | null>;
   /** A Claude teammate has no registry entry; its own transcript names it. */
   teammate: (proc: DiscoveredProcess, processStartedAt?: Date) => Promise<string | null>;
+  /** The one session a Copilot pid holds a lock in. */
+  copilot: (pid: number, processStartedAt?: Date) => Promise<string | null>;
 }
 
 const codexTurns = new CodexTurnTracker();
@@ -66,6 +69,7 @@ const defaultResolvers: SessionIdResolvers = {
           processStartedAt,
         })
       : Promise.resolve(null),
+  copilot: (pid, processStartedAt) => copilotSessionForPid(pid, processStartedAt),
 };
 
 /**
@@ -135,6 +139,10 @@ export async function resolveSessionIds(
               : { state: "unknown", updatedAt: now, observedAt: now };
           const turnState = combineCodexTurn(fromRollout, await resolvers.codexScreen(proc.pid));
           return { ...proc, conversationId, turnState };
+        }
+        if (proc.provider === COPILOT_PROVIDER && !proc.conversationId) {
+          const id = await resolvers.copilot(proc.pid, knownStarts.get(proc.pid));
+          return id ? { ...proc, conversationId: id } : proc;
         }
       } catch {
         // A lookup is an enrichment; it can never cost the process its row.

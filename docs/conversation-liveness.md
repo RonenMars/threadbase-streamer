@@ -19,5 +19,25 @@ With no client connected the timer does no work.
 
 ## What it does not cover
 
-A process found only by command line (Cursor and Copilot without an id in argv) has no conversation id, so it never produces a frame.
-Provider session records for those agents are tracked in issue 1052.
+A process with no conversation id (Cursor without an id in argv, or Copilot where the lock below names none) never produces a frame.
+Provider session records are tracked in issue 1052.
+
+## Copilot session lock
+
+A Copilot CLI process started without `--resume` or `--session-id` gets its id from `<COPILOT_HOME or ~/.copilot>/session-state/<sessionId>/inuse.<pid>.lock`, whose content is the pid.
+The record is undocumented and was verified on Copilot CLI 1.0.124 on macOS.
+The directory name is the `sessionId` the scanner indexes.
+An id stated in argv wins, and the lock is then not read.
+The lock exists from startup, before the first prompt writes `events.jsonl`, so the external session can appear before its conversation row does.
+A clean exit removes it.
+A killed process leaves it behind, so a lock older than the process now holding that pid is ignored.
+
+Not covered:
+
+- A pid that holds two sessions (after `/new` or `/fork`, including after switching back with `/resume`) gets no id, because no file says which one is on screen.
+- An argv id stays in force after the user switches sessions inside the TUI.
+- A `COPILOT_HOME` set only in the external process's environment is not seen.
+- Windows discovery does not enumerate `copilot.exe`.
+- A Copilot launched as `node <script>` is not enumerated.
+- `-p` runs are not listed.
+- Busy or waiting state is not read.
