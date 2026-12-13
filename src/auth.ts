@@ -40,20 +40,11 @@ export function loadOrCreateApiKey(): string {
     const match = content.match(/api_key:\s*(.+)/);
     if (match?.[1]) return match[1].trim();
   } catch {
-    // File doesn't exist, create one
+    // File doesn't exist; setConfigValue creates it
   }
 
   const key = generateApiKey();
-  mkdirSync(configDir(), { recursive: true });
-  // 0600 + chmod, matching setConfigValue and setApiKey below. Without the mode
-  // this line created the file at the process umask — typically 0644 — so the
-  // FIRST server.yaml on a machine held the API key world-readable until some
-  // later write happened to rewrite it at 0600. A server that never rotates its
-  // key never gets that write.
-  writeFileSync(configFile(), `api_key: ${key}\n`, { encoding: "utf-8", mode: 0o600 });
-  // writeFileSync's mode only applies when it CREATES the file, and it is
-  // masked by the umask; chmod is what makes the permission unconditional.
-  chmodSync(configFile(), 0o600);
+  setConfigValue("api_key", key);
   return key;
 }
 
