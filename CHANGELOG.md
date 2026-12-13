@@ -1,3 +1,9 @@
+## [1.168.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.168.0...v1.168.1) (2026-12-13)
+
+### Bug Fixes
+
+* **config:** keep existing settings when creating the first api key ([#1455](https://github.com/RonenMars/threadbase-streamer/issues/1455)) ([30e25e9](https://github.com/RonenMars/threadbase-streamer/commit/30e25e980c8651830370763690d1d88783bf3af4))
+
 ## [1.168.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.167.4...v1.168.0) (2026-12-12)
 
 ### Features
