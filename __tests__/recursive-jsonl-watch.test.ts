@@ -17,6 +17,25 @@ describe("watchJsonlRecursively", () => {
   let fired: string[];
   let watch: ReturnType<typeof watchJsonlRecursively>;
 
+  /**
+   * The FSEvents stream starts asynchronously and drops writes made before it
+   * is up, so write probes until one is reported, then start from a clean slate.
+   * Opening another directory watch rebuilds the process-wide stream: arm again after it.
+   */
+  async function arm(reports: string[]) {
+    const probe = join(dir, "arm.jsonl");
+    // Probes are spaced past the settle window, or each one resets the debounce.
+    for (let i = 0; reports.length === 0 && i < 20; i++) {
+      writeFileSync(probe, String(i));
+      await wait(SETTLE * 2);
+    }
+    expect(reports, "the watch never reported a probe").not.toEqual([]);
+    await wait(SETTLE * 2);
+    rmSync(probe);
+    await wait(SETTLE * 3);
+    fired.length = 0;
+  }
+
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), "tb-recursive-watch-"));
     fired = [];
@@ -26,18 +45,7 @@ describe("watchJsonlRecursively", () => {
       () => {},
       SETTLE,
     );
-    // The FSEvents stream starts asynchronously and drops writes made before it
-    // is up, so write probes until one is reported, then start from a clean slate.
-    const probe = join(dir, "arm.jsonl");
-    // Probes are spaced past the settle window, or each one resets the debounce.
-    for (let i = 0; fired.length === 0 && i < 20; i++) {
-      writeFileSync(probe, String(i));
-      await wait(SETTLE * 2);
-    }
-    await wait(SETTLE * 2);
-    rmSync(probe);
-    await wait(SETTLE * 3);
-    fired.length = 0;
+    await arm(fired);
   });
   afterEach(() => {
     watch.close();
@@ -93,6 +101,8 @@ describe("watchJsonlRecursively", () => {
   it("detach() silences events and a late error without closing", async () => {
     const mine: string[] = [];
     const w = watchJsonlRecursively(dir, (f) => mine.push(f), vi.fn(), SETTLE);
+    await arm(mine);
+    mine.length = 0;
     w.detach();
     writeFileSync(join(dir, "after.jsonl"), "{}\n");
     await until(() => fired.length > 0); // the attached watch still fires
