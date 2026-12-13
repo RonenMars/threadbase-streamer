@@ -20,7 +20,7 @@ import { SessionWatchers, type SessionWatchersDeps } from "../src/session-watche
 const SESSION_ID = "b1b1b1b1-0000-4000-8000-000000000001";
 
 function claudeProjectsDir(projectPath: string): string {
-  return join(homedir(), ".claude", "projects", projectPath.replace(/[/\\:.]/g, "-"));
+  return join(homedir(), ".claude", "projects", projectPath.replace(/[^a-zA-Z0-9]/g, "-"));
 }
 
 describe("transcript watch deadline", () => {

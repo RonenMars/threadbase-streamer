@@ -17,6 +17,7 @@ describe("claude transcript replay: seqs", () => {
   let origConfigDir: string | undefined;
   let hasSession: boolean;
   let broadcasts: { lines: string[]; seqs?: (number | null)[] | null }[];
+  let questionLines: string[][];
   let watchers: SessionWatchers;
 
   beforeEach(() => {
@@ -26,6 +27,7 @@ describe("claude transcript replay: seqs", () => {
     process.env.CLAUDE_CONFIG_DIR = configDir;
     hasSession = true;
     broadcasts = [];
+    questionLines = [];
     watchers = new SessionWatchers({
       ptyManager: { hasSession: () => hasSession },
       sessionStore: {
@@ -49,6 +51,7 @@ describe("claude transcript replay: seqs", () => {
       findConversationByUuid: async () => null,
       broadcastConversationLines: (_id: string, lines: string[], seqs?: (number | null)[] | null) =>
         broadcasts.push({ lines, seqs }),
+      processJsonlQuestions: (_id: string, lines: string[]) => questionLines.push(lines),
       ptyAttachedIds: () => new Set<string>(),
     } as unknown as SessionWatchersDeps);
   });
@@ -78,7 +81,7 @@ describe("claude transcript replay: seqs", () => {
       msg("assistant", "second", 2),
       msg("user", "third", 3),
     ];
-    const encoded = projectPath.replace(/[/\\:.]/g, "-");
+    const encoded = projectPath.replace(/[^a-zA-Z0-9]/g, "-");
     const dir = join(configDir, "projects", encoded);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${SESSION_ID}.jsonl`), `${lines.join("\n")}\n`);
@@ -92,5 +95,26 @@ describe("claude transcript replay: seqs", () => {
     const expected = lines.map((l) => (parseJsonlLine(l, state) ? next++ : null));
     expect(expected.filter((s) => s !== null).length).toBeGreaterThanOrEqual(3);
     expect(broadcasts[0].seqs).toEqual(expected);
+  });
+
+  it("hands the replayed lines to the question handler", () => {
+    const lines = [msg("user", "ask me", 1), msg("assistant", "a question", 2)];
+    const dir = join(configDir, "projects", projectPath.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${SESSION_ID}.jsonl`), `${lines.join("\n")}\n`);
+
+    watchers.watchForJsonl(SESSION_ID, projectPath);
+
+    expect(questionLines).toEqual([lines]);
+  });
+
+  it("finds the transcript of a project whose path has an underscore and a space", () => {
+    const dir = join(configDir, "projects", "-work-my-app-v2-0");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${SESSION_ID}.jsonl`), `${msg("user", "hi", 1)}\n`);
+
+    watchers.watchForJsonl(SESSION_ID, "/work/my_app v2.0");
+
+    expect(broadcasts).toHaveLength(1);
   });
 });

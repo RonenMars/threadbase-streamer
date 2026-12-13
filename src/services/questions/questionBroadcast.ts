@@ -19,7 +19,8 @@ export function questionsFromLines(
   const pending: PendingQuestion[] = [];
   for (const line of lines) {
     const detected = detectAskUserQuestion(line);
-    if (detected) {
+    // A replayed transcript can hold the answer too; that question is closed.
+    if (detected && !lines.some((l) => l.includes(`"tool_use_id":"${detected.toolUseId}"`))) {
       messages.push({
         type: "question",
         sessionId,

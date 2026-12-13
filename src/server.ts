@@ -929,6 +929,7 @@ export class StreamerServer {
       findConversationByUuid: (uuid) => this.conversationHandlers.findConversationByUuid(uuid),
       broadcastConversationLines: (sessionId, lines, seqs) =>
         this.broadcastConversationLines(sessionId, lines, seqs),
+      processJsonlQuestions: (sessionId, lines) => this.processJsonlQuestions(sessionId, lines),
       ptyAttachedIds: () => this.ptyAttachedIds(),
     });
 

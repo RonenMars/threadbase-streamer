@@ -66,7 +66,7 @@ describe("sessions with additional directories", () => {
     cacheDir = mkdtempSync(join(tmpdir(), "tb-multidir-cache-"));
 
     const projectDir = join(browseRoot, "app");
-    const jsonlDir = join(configDir, "projects", projectDir.replace(/[/\\:.]/g, "-"));
+    const jsonlDir = join(configDir, "projects", projectDir.replace(/[^a-zA-Z0-9]/g, "-"));
     mkdirSync(jsonlDir, { recursive: true });
     writeFileSync(
       join(jsonlDir, `${UUID}.jsonl`),

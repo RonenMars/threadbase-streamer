@@ -19,6 +19,7 @@ import { getLogger } from "./logger";
 import { CLAUDE_CODE_PROVIDER, CODEX_CLI_PROVIDER, CURSOR_PROVIDER } from "./providers";
 import type { ScannerManager } from "./scanner-manager";
 import type { ConversationWatcher } from "./services/conversations/conversationWatcher";
+import { projectFolderName } from "./services/sessions/processSessionIds";
 import type { SessionStore } from "./session-store";
 import { codexReplaySeqs } from "./utils/codexConversationLine";
 import type { WSHub } from "./ws-hub";
@@ -72,6 +73,7 @@ export type SessionWatchersDeps = {
     lines: string[],
     seqs?: (number | null)[] | null,
   ) => void;
+  processJsonlQuestions: (sessionId: string, lines: string[]) => void;
   ptyAttachedIds: () => Set<string>;
 };
 
@@ -178,8 +180,7 @@ export class SessionWatchers {
   // Once found, wire up structured event streaming. No rekeying needed — the UUID
   // was passed to Claude via --session-id so the filename matches from the start.
   watchForJsonl(sessionId: string, projectPath: string): void {
-    const encoded = projectPath.replace(/[/\\:.]/g, "-");
-    const projectsDir = join(defaultClaudeProjectsDir(), encoded);
+    const projectsDir = join(defaultClaudeProjectsDir(), projectFolderName(projectPath));
     const expectedFile = `${sessionId}.jsonl`;
     const filePath = join(projectsDir, expectedFile);
     const armedAt = Date.now();
@@ -305,6 +306,9 @@ export class SessionWatchers {
           let next = 0;
           const seqs = existing.map((l) => (parseJsonlLine(l, state) ? next++ : null));
           this.deps.broadcastConversationLines(sessionId, existing, seqs);
+          // The tail starts after these lines, so a question among them is seen
+          // only here.
+          this.deps.processJsonlQuestions(sessionId, existing);
         }
       } catch {
         /* ignore — file may not be readable yet; watcher will catch future writes */
