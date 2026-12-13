@@ -1,3 +1,9 @@
+## [1.169.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.1...v1.169.2) (2026-12-13)
+
+### Bug Fixes
+
+* **questions:** bind transcripts and catch questions missed at session start ([#1460](https://github.com/RonenMars/threadbase-streamer/issues/1460)) ([69ca1f9](https://github.com/RonenMars/threadbase-streamer/commit/69ca1f98d5778fbdeb15338ef21552e3110ec1c7))
+
 ## [1.169.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.0...v1.169.1) (2026-12-13)
 
 ### Bug Fixes
