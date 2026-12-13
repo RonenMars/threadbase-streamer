@@ -243,7 +243,10 @@ All **[code]**.
 - Writing an exact permission answer closes the gate immediately, without waiting for the screen to change (`isPermissionAnswer`, `pty-manager.ts:549`). **[code]**
 
 **Multi-question forms** (`/prompt/answer`, advertised as `promptContract.multiQuestion`). Keys and screens captured on Claude Code 2.1.332 at 120x40. **[capture 2026-11-26]**
+Captured again on 2.1.345 at 120x40, 50x40 and 120x14: the keys are the same and the screens are not. **[capture 2026-12-13]**
 
+- On 2.1.345 the tab bar is `Ask  Fruit ✔   Size   Submit`, a tab has no `Chat about this` row, and the review lists `Fruit:  Pear` for every question, with `Not answered` where there is none. A multi-select label that holds a comma or a quote is JSON-quoted there. `readFormScreen` reads both layouts.
+- On 2.1.345 at about 50 columns the footer drops `↑/↓ to navigate`. The unnumbered `Next` row then shows the same footer as unrelated dialogs, so a form with the cursor on that row is not recognised there.
 - Every response is validated before the first byte, and a preview form or an unverified multi-select is refused.
 - The drive starts only with the first question on screen. A form that scrolled gets a terminal 100 rows tall, announced as `terminal_resize`, and the previous size is restored on every exit.
 - It visits every tab and the review before choosing anything, then plans each key from the cursor and ticks it reads (`readFormScreen`), and writes the next key only after the screen shows the effect of the last one. No key is resent.

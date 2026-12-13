@@ -8,8 +8,13 @@
 // navigate segment is required because other dialogs say "enter to confirm" too.
 // ponytail: a future numbered picker with that exact pair would read as a question
 // menu; tell it apart by its header if one shows up.
+//
+// A terminal of about 50 columns drops the navigate segment, so there the two rows
+// with wording of their own are matched by it. The Next row reads just "enter to
+// confirm · esc to cancel", the same as those other dialogs, and stays unmatched.
 const PER_ROW_KEY =
-  "^\\s*↑/↓ to navigate\\s*·(?:[^·]*·)*\\s*(?:enter to (?:submit|confirm)|space to toggle)\\s*·";
+  "^\\s*↑/↓ to navigate\\s*·(?:[^·]*·)*\\s*(?:enter to (?:submit|confirm)|space to toggle)\\s*·" +
+  "|(?:^|·)\\s*(?:space to toggle\\s*·\\s*esc to cancel|enter to (?:submit|confirm)\\s*·\\s*ctrl\\+g to edit)";
 
 /** The footer anywhere in the line. Loose: also true for prose that quotes "Enter to select". */
 export const ASK_FOOTER_RE = new RegExp(`Enter to select|${PER_ROW_KEY}`, "i");

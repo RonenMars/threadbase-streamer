@@ -1,6 +1,6 @@
 // The multi-question driver sends a key only when this parser can say exactly
 // which tab is up, where the cursor is and what is ticked. Replays real Claude
-// Code 2.1.332 recordings, read the way getOutputLines reads them.
+// Code 2.1.332 and 2.1.345 recordings, read the way getOutputLines reads them.
 
 import { Terminal } from "@xterm/headless";
 import { readFileSync } from "fs";
@@ -8,9 +8,9 @@ import { join } from "path";
 import { readFormScreen } from "../src/services/questions/readFormScreen";
 import type { AskQuestion } from "../src/types";
 
-async function screen(name: string, cols = 120, rows = 40): Promise<string[]> {
+async function screen(name: string, cols = 120, rows = 40, version = "2.1.332"): Promise<string[]> {
   const raw = readFileSync(
-    join(__dirname, "fixtures", "ask-user-question", `claude-2.1.332-${name}.raw`),
+    join(__dirname, "fixtures", "ask-user-question", `claude-${version}-${name}.raw`),
     "utf8",
   );
   const term = new Terminal({ cols, rows, allowProposedApi: true });
@@ -284,5 +284,148 @@ describe("readFormScreen fails closed on each part it checks", () => {
       ),
     );
     expect(read).toMatchObject({ kind: "review", answers: ["Pear", "Water"] });
+  });
+});
+
+// 2.1.345 repaints the form: a bar that names each question, no "Chat about
+// this" row, and a review that lists every question by its header.
+describe("readFormScreen on Claude Code 2.1.345", () => {
+  const at345 = (name: string) => {
+    const [, cols, rows] = /^(\d+)x(\d+)-/.exec(name) ?? [];
+    return screen(name, Number(cols ?? 120), Number(rows ?? 40), "2.1.345");
+  };
+  const h = (header: string, question: string, labels: string[], multiSelect = false) => ({
+    ...q(question, labels, multiSelect),
+    header,
+  });
+  const THREE = [
+    h("Fruit", "Pick a fruit?", ["Apple", "Pear"]),
+    h("Toppings", "Pick toppings?", ["Salt", "Pepper", "Honey, raw"], true),
+    h("Size", "Pick a size?", ["Small", "Large"]),
+  ];
+  const ODD = [
+    h("Very long hea", "Pick a title?", ['Say "hi", twice', "Plain"]),
+    h("Words used", "Pick words?", ['The "best" one', "One, two", 'Both "a", b'], true),
+    h("Drink, hot?", "Pick a drink?", ["Tea, green", "Not answered"]),
+    h("Sides", "Pick sides?", ["Rice", "Beans"], true),
+  ];
+  const DEPLOY = [
+    h(
+      "Deploy",
+      "Which of the two deployment strategies that we discussed earlier should the release pipeline use for the production cluster next week?",
+      ["Blue green deployment with a manual approval step before traffic moves over", "Canary"],
+    ),
+    h(
+      "Deploy",
+      "Which extra checks should run before each of the production releases goes out to all of the users?",
+      ["Run the complete end to end test suite on staging", "Lint"],
+      true,
+    ),
+  ];
+  const TALL = [
+    h("Fruit", "Pick a fruit?", ["Apple", "Pear", "Plum", "Fig"]),
+    h("Toppings", "Pick toppings?", ["Salt", "Pepper", "Honey", "Mint"], true),
+  ];
+  const review = (answers: (string | null)[], cursor = "submit") => ({
+    kind: "review",
+    answers,
+    unanswered: answers.includes(null),
+    cursor,
+  });
+  const ODD_ANSWERS = [
+    'Say"hi",twice',
+    '"The\\"best\\"one","One,two","Both\\"a\\",b"',
+    "Tea,green",
+    "Rice",
+  ];
+
+  it.each([
+    ["three-tab1", THREE, tab(0, 0, none(2))],
+    ["three-tab1-revisit", THREE, tab(0, 1, none(2))],
+    ["three-tab2-toggled", THREE, tab(1, 2, [true, false, true])],
+    // The unnumbered Next row sits one past "Type something else" (index 2).
+    ["odd-tab4-next-row", ODD, tab(3, 3, [true, false])],
+    ["50x40-odd-tab2", ODD, tab(1, 2, [true, true, true])],
+    ["50x40-odd-tab4-type-row", ODD, tab(3, 2, [true, false])],
+    ["50x40-same-header-tab1", DEPLOY, tab(0, 0, none(2))],
+    ["50x40-same-header-tab2", DEPLOY, tab(1, 1, [true, true])],
+    ["three-review-partial", THREE, review(["Pear", 'Salt,"Honey,raw"', null])],
+    ["three-review", THREE, review(["Pear", 'Salt,"Honey,raw"', "Small"])],
+    ["odd-review", ODD, review(ODD_ANSWERS)],
+    ["odd-review-cancel", ODD, review(ODD_ANSWERS, "cancel")],
+    ["50x40-odd-review", ODD, review(ODD_ANSWERS)],
+    ["50x40-same-header-review-unanswered", DEPLOY, review([null, null])],
+    [
+      "50x40-same-header-review",
+      DEPLOY,
+      review([
+        "Bluegreendeploymentwithamanualapprovalstepbeforetrafficmovesover",
+        "Runthecompleteendtoendtestsuiteonstaging,Lint",
+      ]),
+    ],
+    ["120x14-tab1", TALL, { kind: "scrolled" }],
+    ["120x14-tab2", TALL, { kind: "scrolled" }],
+    ["120x14-review", TALL, { kind: "scrolled" }],
+    ["three-submitted", THREE, null],
+    // Free text in the answer row: an arrow would move its text cursor.
+    ["typed-tab1", THREE, null],
+  ])("reads %s", async (name, questions, expected) => {
+    expect(readFormScreen(await at345(name), questions)).toEqual(expected);
+  });
+
+  const edited = async (name: string, edit: (l: string) => string | string[], questions = THREE) =>
+    readFormScreen((await at345(name)).flatMap(edit), questions);
+  const swap = (from: string, to: string) => (l: string) => l.replace(from, to);
+
+  it.each([
+    ["a question the prompt lacks", THREE.slice(0, 2)],
+    ["one question fewer", [...THREE, h("More", "More?", ["A", "B"])]],
+    ["another header", [THREE[0], THREE[1], { ...THREE[2], header: "Sizes" }]],
+    ["the questions in another order", [THREE[1], THREE[0], THREE[2]]],
+  ])("refuses a bar with %s", async (_what, questions) => {
+    expect(readFormScreen(await at345("three-tab1"), questions)).toBeNull();
+    expect(readFormScreen(await at345("three-review"), questions)).toBeNull();
+  });
+
+  it.each([
+    ["no Next row", (l: string) => (l.trim() === "Next" ? [] : [l])],
+    ["two Next rows", (l: string) => (l.trim() === "Next" ? [l, l] : [l])],
+    ["no free-text row", swap("Type something else", "Something else")],
+    ["two cursors", swap("  1. [✔] Salt", "❯ 1. [✔] Salt")],
+    ["a changed label", swap("Pepper", "Paprika")],
+  ])("refuses a tab with %s", async (_what, edit) => {
+    expect(await edited("three-tab2-toggled", edit)).toBeNull();
+  });
+
+  it.each([
+    ["no cursor", swap("❯ 1.", "  1.")],
+    ["two cursors", swap("  2. Cancel", "❯ 2. Cancel")],
+    ["an answer under another header", swap("Size:  ", "Sides: ")],
+    ["a missing answer row", (l: string) => (l.includes("Size:") ? [] : [l])],
+    ["a row it does not know", (l: string) => (l.includes("Size:") ? [l, "Note"] : [l])],
+    ["a row before the first answer", (l: string) => (l.includes("Fruit:") ? ["   x", l] : [l])],
+    ["an answer the bar does not tick", swap("Size ✔", "Size")],
+  ])("refuses a review with %s", async (_what, edit) => {
+    expect(await edited("three-review", edit)).toBeNull();
+  });
+
+  it("takes an option called Not answered as an answer when the bar ticks it", async () => {
+    const read = await edited("odd-review", swap("Tea, green", "Not answered"), ODD);
+    expect(read).toMatchObject({ unanswered: false, answers: { 2: "Notanswered" } });
+  });
+
+  it("refuses a review without its bar", async () => {
+    const lines = await at345("three-review");
+    const bar = lines.findIndex((l) => l.startsWith("  Ask  "));
+    expect(readFormScreen(lines.slice(bar), THREE)?.kind).toBe("review");
+    expect(readFormScreen(lines.slice(bar + 1), THREE)).toBeNull();
+  });
+
+  it("refuses a form with later output under it", async () => {
+    for (const name of ["three-tab1", "three-review"]) {
+      const lines = await at345(name);
+      while (lines.at(-1)?.trim() === "") lines.pop();
+      expect(readFormScreen([...lines, "one", "two", "three"], THREE), name).toBeNull();
+    }
   });
 });

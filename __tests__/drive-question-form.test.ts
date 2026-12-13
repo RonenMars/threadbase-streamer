@@ -336,3 +336,81 @@ describe("driveQuestionForm stops at the first screen it did not expect", () => 
     await expect(drive(form, [[0], [0]])).rejects.toThrow("PTY gone");
   });
 });
+
+describe("driveQuestionForm on the form as 2.1.345 paints it", () => {
+  const named = (questions: AskQuestion[]) => questions.map((x, i) => ({ ...x, header: `H ${i}` }));
+  const paint = (questions: AskQuestion[], padding: number[] = []) =>
+    new FakeQuestionForm(named(questions), padding, "2.1.345");
+  const partial = { outcome: "partial" };
+
+  it.each([
+    ["single, single", [FRUIT, DRINK]],
+    ["single, multi", [FRUIT, TOPPINGS]],
+    ["multi, single", [TOPPINGS, DRINK]],
+    ["multi, multi", [TOPPINGS, SIDES]],
+  ])("submits every combination of %s", async (_name, questions) => {
+    for (const first of choices(questions[0])) {
+      for (const second of choices(questions[1])) {
+        const form = paint(questions);
+        expect(await drive(form, [first, second])).toEqual({ outcome: "answered" });
+        expect(form.submitted).toEqual([first, second]);
+      }
+    }
+  });
+
+  it("submits labels that hold commas and quotes", async () => {
+    const odd = ["Salt, sea", "Salt", 'The "best" one'];
+    for (const second of choices(q("", odd, true))) {
+      const form = paint([q("Pick one?", odd), q("Pick some?", odd, true)]);
+      expect(await drive(form, [[2], second])).toEqual({ outcome: "answered" });
+      expect(form.submitted).toEqual([[2], second]);
+    }
+  });
+
+  it.each([
+    ["tab 1", [60]],
+    ["a later tab", [0, 60]],
+  ])("grows once when %s is too tall", async (_name, padding) => {
+    const form = paint([FRUIT, TOPPINGS], padding);
+    expect(await drive(form, [[1], [2]])).toEqual({ outcome: "answered" });
+    expect(form.grown).toBe(1);
+  });
+
+  it("grows when only the review is too tall", async () => {
+    const form = paint([q("Pick?", ["A"]), q("Sure?", ["B"])]);
+    // A tab takes 10 rows and the review 11.
+    form.rows = 10;
+    expect(readFormScreen(form.paint(), form.questions)?.kind).toBe("tab");
+    expect(await drive(form, [[0], [0]])).toEqual({ outcome: "answered" });
+    expect(form.grown).toBe(1);
+  });
+
+  it("stops after any key that leads to another screen, and submits nothing", async () => {
+    const selections = [[1], [0, 2]];
+    const clean = paint([FRUIT, TOPPINGS]);
+    await drive(clean, selections);
+    for (let n = 1; n < clean.writes.length; n++) {
+      const form = paint([FRUIT, TOPPINGS]);
+      form.onWrite = (_key, count) => {
+        if (count === n) form.override = () => ["Do you want to proceed?", "❯ 1. Yes", "  2. No"];
+        return undefined;
+      };
+      expect(await drive(form, selections), `broken after key ${n}`).toMatchObject(partial);
+      expect(form.writes.length).toBe(n);
+      expect(form.submitted).toBeNull();
+    }
+  });
+
+  it.each([
+    ["shows another answer", (l: string) => l.replace(":  Pear", ":  Plum")],
+    ["drops a ticked option", (l: string) => l.replace("Salt, Honey", "Salt")],
+    ["adds an option", (l: string) => l.replace("Salt, Honey", "Salt, Honey, Pepper")],
+    ["lists an option twice", (l: string) => l.replace("Salt, Honey", "Salt, Salt")],
+    ["puts the cursor on Cancel", (l: string) => l.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")],
+  ])("never submits a review that %s", async (_name, edit) => {
+    const form = paint([FRUIT, TOPPINGS]);
+    form.override = (lines) => (form.tab === 2 ? lines.map(edit) : lines);
+    expect(await drive(form, [[1], [0, 2]])).toMatchObject(partial);
+    expect(form.submitted).toBeNull();
+  });
+});

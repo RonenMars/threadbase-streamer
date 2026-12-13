@@ -1,0 +1,131 @@
+[?25l[39D[4B[23A[48;5;237m[38;5;246m❯ [38;5;231mCall the AskUserQuestion tool once with exactly[39m [1B  [38;5;231mthis input, then stop: [39m                         [1B  [38;5;231m{"questions":[{"question":"Pick a [39m              [1B  [38;5;231mtitle?","header":"Very long hea","multiSelect":[39m [1B  [38;5;231mfalse,"options":[{"label":"Say \"hi\", [39m         [1B  [38;5;231mtwice","description":"A"},{"label":"Plain","des[39m [1B  [38;5;231mcription":"B"}]},{"question":"Pick [39m             [1B  [38;5;231mwords?","header":"Words used","multiSelect":tru[39m [1B  [38;5;231me,"options":[{"label":"The \"best\" [39m            [1B  [38;5;231mone","description":"A"},{"label":"One, [39m         [1B  [38;5;231mtwo","description":"B"},{"label":"Both \"a\", [39m  [1B  [38;5;231mb","description":"C"}]},{"question":"Pick a [39m    [1B  [38;5;231mdrink?","header":"Drink, hot?","multiSelect":fa[39m [1B  [38;5;231mlse,"options":[{"label":"Tea, [39m                  [1B  [38;5;231mgreen","description":"A"},{"label":"Not answere[39m [1B  [38;5;231md","description":"B"}]},{"question":"Pick [39m      [1B  [38;5;231msides?","header":"Sides","multiSelect":true,"op[39m [1B  [38;5;231mtions":[{"label":"Rice","description":"A"},{"la[39m [1B  [38;5;231mbel":"Beans","description":"B"}]}]}[39m             [2C[1B[49m[K[1B[38;5;174m✽[39m [38;5;174mTopsy-tur[38;5;216mvyi[38;5;174mng… [39m[K[2C[1B[K[1B[38;5;244m──────────────────────────────────────────────────[39m
+[38;5;246m❯ [39m
+[38;5;244m──────────────────────────────────────────────────[39m
+[3G[38;5;220m⏵⏵[6Gauto[11Gmode[16Gon[38;5;246m ·[21Gesc[25Gto[28Ginterrupt[38G·[40G←[42G1[44Gagent[39m
+[31G[38;5;246m◐[33Gmedium[40G·[42G/effort[39m
+[2C[4A[?25h]0;◐ Claude Code[?25l[2D[4B[7A[38;5;174m✻[11G[38;5;216mr[14G[38;5;174mi[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[7A[38;5;174m✶[10G[38;5;216mu[13G[38;5;174my[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[7A[38;5;174m✳[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[7A[38;5;174m✢[9G[38;5;216mt[12G[38;5;174mv[39m
+
+
+
+
+
+
+[2C[4A[?25h]0;◐ AskUserQuestion tool input test[?25l[2D[4B[7A[38;5;174m·[8G[38;5;216m-[11G[38;5;174mr[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[6C[7A[38;5;216my[10G[38;5;174mu[39m
+
+
+
+
+
+
+[2C[4A[?25h]0;◑ AskUserQuestion tool input test[?25l[2D[4B[7A[38;5;174m✢[6G[38;5;216ms[9G[38;5;174mt[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[7A[38;5;174m✳[5G[38;5;216mp[8G[38;5;174m-[19G[38;5;246m(1s · ↓[27G25 tokens)[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[7A[38;5;174m✶[27G[38;5;246m63[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[7A[38;5;174m✻[4G[38;5;216mo[7G[38;5;174my[27G[38;5;246m74[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[7A[38;5;174m✽[3G[38;5;216mT[6G[38;5;174ms[27G[38;5;246m82[39m
+
+
+
+
+
+
+[2C[4A[?25h[?25l[2D[4B[7A──────────────────────────────────────────────────[2C[1B[1mAsk[7G[7m Very long hea [24G[27m[22mWords[30Gused[37GDrink,[44Ghot?[1B   Sides   Submit[K[1B[K[1B  Pick a title?[K[2C[1B[38;5;153m❯[39m [38;5;246m1.[39m [38;5;153mSay "hi", twice[39m[K[7C[1B[38;5;246mA[31G[39m[K
+[5G[38;5;246m2.[8G[39mPlain
+[8G[38;5;246mB[39m
+[5G[38;5;246m3.[8GType[13Gsomething[23Gelse[39m
+
+[3G[38;5;246menter[9Gto[12Gselect[19G·[21Gesc[25Gto[28Gcancel[39m
+[2C[7A]0;✳ AskUserQuestion tool input test[2D[7B[6C[11A Very long hea ✔[24G [1m[7m Words used [27m[22m[K[3C[1BDrink,[11Ghot?   Sides[26GSubmit[7C[2Bwords?[K[7C[1B[ ] [38;5;153mT[14Ge "best" one[7C[1B[39m [12G[38;5;246mA[7C[1B[39m[ ] One,[17Gtwo[7C[1B [12G[38;5;246mB[6C[1B[39m [ ] Both "a", b[K[11C[1B[38;5;246mC[2C[1B[39m  [38;5;246m4. [39m[ ] [38;5;246mTyp[16G something else[39m[K
+[8G[1mNext[22m
+
+[3G[38;5;246mspace[9Gto[12Gtoggle[19G·[21Gesc[25Gto[28Gcancel[39m
+[2C[10A[2D[10B[36C[14A[1m[7m✔ [7C[4B[27m[22m[38;5;114m[✔][39m
+
+
+
+
+
+
+
+
+
+[2C[10A[2D[10B[2C[10A [12GThe "best" one[2C[2B[38;5;153m❯[12GOne, two[39m
+
+
+
+
+
+
+
+[2C[8A[2D[8B[7C[8A[38;5;114m[✔][39m
+
+
+
+
+
+
+
+[2C[8A[2D[8B[2C[8A [12GOne, two[2C[2B[38;5;153m❯[12GBoth "a", b[39m
+
+
+
+
+
+[2C[6A[2D[6B[7C[6A[38;5;114m[✔][39m
+
+
+
+
+
+[2C[6A

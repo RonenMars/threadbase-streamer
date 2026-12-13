@@ -1,7 +1,8 @@
 import type { AskQuestion } from "../../src/types";
 
-// A stand-in for Claude Code 2.1.332's multi-question form. It paints the rows
-// the recordings in fixtures/ask-user-question show and copies only the key
+// A stand-in for Claude Code's multi-question form, painted as 2.1.332 or 2.1.345
+// paints it. It shows the rows the recordings in fixtures/ask-user-question show and
+// copies only the key
 // behaviour verified against the real CLI: a single-select Enter answers and
 // advances; a multi-select Space or Enter toggles and never advances; Left and
 // Right change tab and toggle nothing; a revisited single-select puts the cursor
@@ -15,6 +16,7 @@ export const ENTER = "\r";
 
 const RULE = "─".repeat(60);
 const FOOTER = "Enter to select · Tab/Arrow keys to navigate · Esc to cancel";
+const footer345 = (key: string) => `  ↑/↓ to navigate · ←/→ to switch · ${key} · esc to cancel`;
 
 export class FakeQuestionForm {
   tab = 0;
@@ -38,6 +40,7 @@ export class FakeQuestionForm {
     public questions: AskQuestion[],
     // Extra description rows per tab, to make a tab taller than the terminal.
     private padding: number[] = [],
+    private version: "2.1.332" | "2.1.345" = "2.1.332",
   ) {
     this.cursor = questions.map(() => 0);
     this.single = questions.map(() => null);
@@ -85,6 +88,7 @@ export class FakeQuestionForm {
 
   private frame(): string[] {
     if (this.submitted) return ["● User answered Claude's questions:", "", "❯ "];
+    if (this.version === "2.1.345") return this.frame345();
     const chips = this.questions
       .map((_, i) => `${this.held()[i].length ? "☒" : "☐"} H${i}`)
       .join("  ");
@@ -116,6 +120,47 @@ export class FakeQuestionForm {
     if (form <= this.rows) return full;
     // Scrolled: the top of the form is gone.
     return [...body.slice(-(this.rows - 2)), ` ↑ ${form - this.rows} more lines`, FOOTER];
+  }
+
+  private frame345(): string[] {
+    const held = this.held();
+    const bar = this.questions.map((q, i) => `${q.header}${held[i].length ? " ✔" : ""}   `);
+    const head = ["Earlier output", RULE, `  Ask  ${bar.join("")}Submit`, ""];
+    const at = (row: number, cursor: number) => (cursor === row ? "  ❯ " : "    ");
+    if (this.tab === this.questions.length) {
+      const quote = (label: string) => (/[,"]/.test(label) ? JSON.stringify(label) : label);
+      const answers = this.questions.map((q, i) => {
+        const labels = held[i].map((a) => q.options[a].label);
+        const shown = q.multiSelect ? labels.map(quote).join(", ") : labels[0];
+        return `  ${q.header}:  ${shown || "Not answered"}`;
+      });
+      const form = [
+        ...[...head, ...answers, " "],
+        ...[`${at(0, this.reviewCursor)}1. Submit answers`, `${at(1, this.reviewCursor)}2. Cancel`],
+        ...["", footer345("enter to select")],
+      ];
+      if (form.length <= this.rows) return form;
+      return [...form.slice(-(this.rows - 1)), ` ↑ ${form.length - this.rows + 1} more lines`];
+    }
+    const q = this.questions[this.tab];
+    const count = q.options.length;
+    const cursor = this.cursor[this.tab];
+    const body = [`  ${q.question}`];
+    q.options.forEach((o, i) => {
+      const box = q.multiSelect ? `[${this.ticks[this.tab].has(i) ? "✔" : " "}] ` : "";
+      const mark = !q.multiSelect && this.single[this.tab] === i ? " ✔" : "";
+      body.push(`${at(i, cursor)}${i + 1}. ${box}${o.label}${mark}`, `       About ${i}`);
+    });
+    for (let i = 0; i < (this.padding[this.tab] ?? 0); i++) body.push(`       more ${i}`);
+    body.push(
+      `${at(count, cursor)}${count + 1}. ${q.multiSelect ? "[ ] " : ""}Type something else`,
+    );
+    if (q.multiSelect) body.push(`${at(count + 1, cursor)}   Next`);
+    const key = footer345(q.multiSelect ? "space to toggle" : "enter to select");
+    const form = [...head, ...body, "", key];
+    if (form.length <= this.rows) return form;
+    // Too tall: the top stays and the options that do not fit are counted.
+    return [...form.slice(0, this.rows - 2), " ↑ 2 more lines · +2 more options", key];
   }
 
   private review(): string[] {
@@ -150,7 +195,8 @@ export class FakeQuestionForm {
       return;
     }
     const q = this.questions[this.tab];
-    const rows = q.options.length + (q.multiSelect ? 3 : 2);
+    const chat = this.version === "2.1.332" ? 1 : 0;
+    const rows = q.options.length + (q.multiSelect ? 2 : 1) + chat;
     const cursor = this.cursor[this.tab];
     if (key === DOWN) this.cursor[this.tab] = Math.min(rows - 1, cursor + 1);
     else if (key === UP) this.cursor[this.tab] = Math.max(0, cursor - 1);

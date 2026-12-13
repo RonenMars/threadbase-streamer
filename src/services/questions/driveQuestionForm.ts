@@ -41,16 +41,16 @@ function answerable(q: AskQuestion, picked: number[]): boolean {
 
 // The review lists a multi-select's labels comma-joined, and a label may itself
 // hold a comma, so match the text against the labels instead of splitting it.
+// 2.1.345 JSON-quotes a listed label that holds a comma or a quote.
 function isJoinOf(text: string, labels: string[]): boolean {
-  if (labels.length === 1) return text === labels[0];
-  return labels.some(
-    (label, i) =>
-      text.startsWith(`${label},`) &&
-      isJoinOf(
-        text.slice(label.length + 1),
-        labels.filter((_, other) => other !== i),
-      ),
-  );
+  return labels.some((label, i) => {
+    const shown = /[,"]/.test(label) ? [label, JSON.stringify(label)] : [label];
+    const others = labels.filter((_, other) => other !== i);
+    return shown.map(squash).some((s) => {
+      if (others.length === 0) return text === s;
+      return text.startsWith(`${s},`) && isJoinOf(text.slice(s.length + 1), others);
+    });
+  });
 }
 
 /** `selections[i]` holds the option indexes chosen for `questions[i]`. */
@@ -169,7 +169,7 @@ export async function driveQuestionForm(
             return null;
           }
           const same = screen.answers.every((answer, q) => {
-            const labels = selections[q].map((o) => squash(questions[q].options[o].label));
+            const labels = selections[q].map((o) => questions[q].options[o].label);
             return answer !== null && isJoinOf(answer, labels);
           });
           return same ? screen : null;

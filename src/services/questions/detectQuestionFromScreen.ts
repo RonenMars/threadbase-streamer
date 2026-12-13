@@ -147,8 +147,8 @@ function questionUnderHeaderChip(lines: string[], firstOptionIdx: number): strin
 // A form taller than the terminal ends in "↑ N more lines" above its footer: its
 // tab bar and question have scrolled away, and the scrollback above can supply
 // another tab's. A preview form paints a box beside its options. Neither can be
-// shown or answered from the screen.
-const SCROLLED_ROW_RE = /^\s*[↑↓] \d+ more lines?\s*$/;
+// shown or answered from the screen. 2.1.345 adds "· +N more options" to the row.
+export const SCROLLED_ROW_RE = /^\s*[↑↓] \d+ more lines?\s*(?:·\s*\+\d+ more options?\s*)?$/;
 const PREVIEW_FOOTER_RE = /n to add notes/i;
 // The footer wraps on a narrow terminal.
 const FOOTER_MAX_ROWS = 3;

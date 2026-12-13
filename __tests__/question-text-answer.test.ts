@@ -94,6 +94,7 @@ function fakePty(o: FakePtyOptions = {}) {
 
   const pty = {
     hasSession: () => true,
+    isInputLocked: () => false,
     getOutputLines: async () => lines(),
     sendKeys: (_id: string, keys: string) => {
       calls.push(keys);
