@@ -1,3 +1,9 @@
+## [1.169.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.0...v1.169.1) (2026-12-13)
+
+### Bug Fixes
+
+* **questions:** decline the question when the chat row is missing ([#1457](https://github.com/RonenMars/threadbase-streamer/issues/1457)) ([2350b7d](https://github.com/RonenMars/threadbase-streamer/commit/2350b7ddf26e8e7998447dce6bdbb356750e5cd7))
+
 ## [1.169.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.168.2...v1.169.0) (2026-12-13)
 
 ### Features
