@@ -1,3 +1,9 @@
+## [1.169.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.2...v1.169.3) (2026-12-14)
+
+### Bug Fixes
+
+* **docker:** copy fix-dts-extensions into the builder stage ([#1461](https://github.com/RonenMars/threadbase-streamer/issues/1461)) ([9d5d7c4](https://github.com/RonenMars/threadbase-streamer/commit/9d5d7c4178dd3e1a796425d7252ce5d06beb2bdb)), closes [#1412](https://github.com/RonenMars/threadbase-streamer/issues/1412)
+
 ## [1.169.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.1...v1.169.2) (2026-12-13)
 
 ### Bug Fixes
