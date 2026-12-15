@@ -986,9 +986,15 @@ describe("CodexPtyRunner — Enter absorbed as a compose newline", () => {
       expect(enters(proc)).toBe(2);
       expect(runner.getSession(session.id)?.status).toBe("running");
 
-      // Retried once only: if that Enter is absorbed too, recover as before.
+      // A stalled Codex can absorb the first retry too (T1, 2026-12-15): keep
+      // trying, three retries at most, and only then recover as stale.
       await vi.advanceTimersByTimeAsync(2_200);
-      expect(enters(proc)).toBe(2);
+      expect(enters(proc)).toBe(3);
+      await vi.advanceTimersByTimeAsync(2_200);
+      expect(enters(proc)).toBe(4);
+      expect(runner.getSession(session.id)?.status).toBe("running");
+      await vi.advanceTimersByTimeAsync(2_200);
+      expect(enters(proc)).toBe(4);
       expect(runner.getSession(session.id)?.status).toBe("waiting_input");
     } finally {
       vi.useRealTimers();

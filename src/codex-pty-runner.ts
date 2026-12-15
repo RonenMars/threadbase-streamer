@@ -107,6 +107,9 @@ const CODEX_SUBMIT_MAX_WAIT_MS = 500;
 // newline, truncated Ready boot, etc.). Recover so grace/hold and mobile
 // are not stuck on `running`. Same 2s used by the Ready-stale path.
 const CODEX_SUBMIT_STALE_MS = 2_000;
+// A Codex that stalls on a very tall prompt can absorb the retry as well, so
+// the Enter is retried a few times, one stale window apart, before recovering.
+const CODEX_SUBMIT_MAX_RETRIES = 3;
 
 // Under load the turn can start after submit-stale has already settled it (seen
 // at 2.1s, with Codex then running the whole turn). A busy signal this soon
@@ -167,6 +170,8 @@ export class CodexPtyRunner implements SessionRunner {
   // The text a typed submit sent, kept until its stale watch has looked at the
   // compose box once (retrySwallowedEnter). Never set for sendKeys.
   private submitText = new Map<string, string>();
+  // Enters retried for the current submit, capped at CODEX_SUBMIT_MAX_RETRIES.
+  private submitRetries = new Map<string, number>();
   // Wall-clock of the last PTY chunk per session — writeSubmit waits until
   // this hasn't advanced for CODEX_SUBMIT_DELAY_MS before writing \r.
   private lastChunkAt = new Map<string, number>();
@@ -451,6 +456,7 @@ export class CodexPtyRunner implements SessionRunner {
       this.turnBusy.delete(sessionId);
       this.awaitingStart.set(sessionId, Date.now());
       this.submitText.delete(sessionId);
+      this.submitRetries.delete(sessionId);
       this.armSubmitWatch(sessionId);
     }
     const gate = this.openGate.get(sessionId);
@@ -622,6 +628,7 @@ export class CodexPtyRunner implements SessionRunner {
       );
       current.process.write(SUBMIT_BYTES);
       this.submitText.set(sessionId, input);
+      this.submitRetries.delete(sessionId);
       this.armSubmitWatch(sessionId);
     };
     setTimeout(trySubmit, CODEX_SUBMIT_DELAY_MS);
@@ -642,8 +649,8 @@ export class CodexPtyRunner implements SessionRunner {
   }
 
   // Codex took the \r as a compose newline, so the prompt sits in the compose
-  // box and no turn started. One more Enter submits it. Once per submit: an
-  // Enter that is absorbed twice still ends in submit-stale. The stale clock
+  // box and no turn started. One more Enter submits it, up to
+  // CODEX_SUBMIT_MAX_RETRIES per submit; after that it ends in submit-stale. The stale clock
   // restarts so the repaint the Enter causes cannot settle the turn first.
   private retrySwallowedEnter(
     sessionId: string,
@@ -651,13 +658,23 @@ export class CodexPtyRunner implements SessionRunner {
     lines: string[],
   ): boolean {
     const sent = this.submitText.get(sessionId);
-    this.submitText.delete(sessionId);
-    if (sent === undefined || !codexComposeHoldsText(lines, sent)) return false;
+    const retries = this.submitRetries.get(sessionId) ?? 0;
+    if (
+      sent === undefined ||
+      retries >= CODEX_SUBMIT_MAX_RETRIES ||
+      !codexComposeHoldsText(lines, sent)
+    ) {
+      this.submitText.delete(sessionId);
+      this.submitRetries.delete(sessionId);
+      return false;
+    }
+    this.submitRetries.set(sessionId, retries + 1);
     this.log.warn(
       `[codex.submit_retry] ${sessionId.slice(0, 8)} Enter left the prompt in compose`,
       {
         event: "codex.submit_retry",
         sessionId,
+        attempt: retries + 1,
       },
     );
     session.statusUpdatedAt = new Date();
@@ -816,6 +833,7 @@ export class CodexPtyRunner implements SessionRunner {
     if (submitWatch) clearTimeout(submitWatch);
     this.submitWatchTimers.delete(sessionId);
     this.submitText.delete(sessionId);
+    this.submitRetries.delete(sessionId);
     this.lastChunkAt.delete(sessionId);
     if (this.openGate.delete(sessionId)) {
       this.onPermissionChange?.(sessionId, null);
@@ -931,6 +949,7 @@ export class CodexPtyRunner implements SessionRunner {
     this.submitWatchTimers.clear();
     this.submitText.clear();
     this.lastChunkAt.clear();
+    this.submitRetries.clear();
     this.turnBusy.clear();
     this.titleBusy.clear();
     this.awaitingStart.clear();
