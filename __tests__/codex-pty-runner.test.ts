@@ -179,6 +179,35 @@ describe("CodexPtyRunner — screen helpers", () => {
     ).toBe(true);
   });
 
+  it("codexComposeHoldsText: a prompt taller than the screen is matched by the line its `›` row shows", () => {
+    // Captured on a live 14 KB prompt: the compose box overflowed the 40-row
+    // screen, so its `›` landed on a row from the middle of the prompt and the
+    // first line had scrolled off. The swallowed-Enter retry never fired.
+    const sent = [
+      "Phase 02 of the MAW bootstrap.",
+      "",
+      "Do not:",
+      "",
+      "* Release or deploy software.",
+      "* Publish or schedule content.",
+      "",
+      "Begin Phase 02.",
+    ].join("\n");
+    const tall = [
+      "  * Access employer systems.",
+      "› * Release or deploy software.",
+      "",
+      "  Begin Phase 02.",
+    ];
+    expect(codexComposeHoldsText(tall, sent)).toBe(true);
+    // Mutant guard: the same row from a prompt that does not contain it is not a hit.
+    expect(codexComposeHoldsText(tall, "Phase 02 of something else.\n\nUnrelated text here.")).toBe(
+      false,
+    );
+    // A short line of the prompt is too weak a probe on its own.
+    expect(codexComposeHoldsText(["› Do not: and then some"], sent)).toBe(false);
+  });
+
   it("blocks the composer while the header shows a bare `loading` line (captured 0.168.0)", async () => {
     const loading = await renderLines(bootFixture("silent-boot-loading.json"));
     // Positive control: this paint has a compose box and no busy word anywhere,
@@ -957,9 +986,15 @@ describe("CodexPtyRunner — Enter absorbed as a compose newline", () => {
       expect(enters(proc)).toBe(2);
       expect(runner.getSession(session.id)?.status).toBe("running");
 
-      // Retried once only: if that Enter is absorbed too, recover as before.
+      // A stalled Codex can absorb the first retry too (T1, 2026-12-15): keep
+      // trying, three retries at most, and only then recover as stale.
       await vi.advanceTimersByTimeAsync(2_200);
-      expect(enters(proc)).toBe(2);
+      expect(enters(proc)).toBe(3);
+      await vi.advanceTimersByTimeAsync(2_200);
+      expect(enters(proc)).toBe(4);
+      expect(runner.getSession(session.id)?.status).toBe("running");
+      await vi.advanceTimersByTimeAsync(2_200);
+      expect(enters(proc)).toBe(4);
       expect(runner.getSession(session.id)?.status).toBe("waiting_input");
     } finally {
       vi.useRealTimers();
