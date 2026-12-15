@@ -1,3 +1,9 @@
+## [1.169.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.3...v1.169.4) (2026-12-15)
+
+### Bug Fixes
+
+* **codex:** retry a swallowed Enter when the prompt is taller than the screen ([#1374](https://github.com/RonenMars/threadbase-streamer/issues/1374)) ([b5c19ce](https://github.com/RonenMars/threadbase-streamer/commit/b5c19ce5072f8152afd8e35a4fbe4a32ad184b76))
+
 ## [1.169.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.2...v1.169.3) (2026-12-14)
 
 ### Bug Fixes
