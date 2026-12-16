@@ -1656,6 +1656,9 @@ export class ConversationHandlers {
           : null;
       // A bounded read never consults the index window, so its "miss" is the
       // index lagging the scanner's total — the backfill still has to run.
+      // An empty window (a client that is already up to date) reads nothing, so
+      // it says nothing about the index: a backfill there rebuilt a healthy one
+      // from byte 0 on every poll.
       if (
         !servesInheritedPrefix &&
         indexFilePath &&
@@ -1665,7 +1668,7 @@ export class ConversationHandlers {
           ? this.cache.getIndexedMessageCount(
               ConversationCache.conversationIdForFile(indexFilePath),
             ) < total
-          : !indexWindow)
+          : scanLimit > 0 && !indexWindow)
       ) {
         // The one line that separates a fast fetch from a slow one. A miss
         // means this request falls through to the scanner and re-parses the
