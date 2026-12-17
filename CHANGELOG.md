@@ -1,3 +1,9 @@
+## [1.169.6](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.5...v1.169.6) (2026-12-17)
+
+### Bug Fixes
+
+* **conversations:** stop the watcher from rebuilding the offset index on every append ([#1465](https://github.com/RonenMars/threadbase-streamer/issues/1465)) ([4945dfa](https://github.com/RonenMars/threadbase-streamer/commit/4945dfa24c3e3c424473ff67a82fb28f49315e0b)), closes [#368](https://github.com/RonenMars/threadbase-streamer/issues/368) [#1464](https://github.com/RonenMars/threadbase-streamer/issues/1464)
+
 ## [1.169.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.4...v1.169.5) (2026-12-17)
 
 ### Bug Fixes
