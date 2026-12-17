@@ -198,14 +198,15 @@ export function createConversationWatcherEvents(
           endOffset,
         );
         if (seqs === null) {
-          // Non-contiguous read (watcher attached at EOF after downtime, or an
-          // append raced a backfill): drop the file's index and rebuild from
-          // scratch. Single-flighted, tracked so close() awaits it. No seqs
-          // are stamped for this read — the client refetches on reconcile.
+          // A read extendMessageIndex could not reconcile (a skipped stretch
+          // over INLINE_GAP_MAX_BYTES, or offsets off a line boundary): drop the
+          // file's index and rebuild from scratch. Single-flighted, tracked so
+          // close() awaits it. No seqs are stamped for this read — the client
+          // refetches on reconcile.
           cache.deleteFileIndex(filePath, ConversationCache.conversationIdForFile(filePath));
           cache.clearIndexParseState(filePath);
           deps.trackCacheWrite(
-            cache.backfillIndex(filePath).catch((err) => {
+            cache.backfillIndex(filePath, "noncontiguous-append").catch((err) => {
               deps.log().warn("offset-index.backfill_failed", {
                 event: "offset_index.backfill_failed",
                 filePath,
