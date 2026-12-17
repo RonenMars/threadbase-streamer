@@ -1689,7 +1689,7 @@ export class ConversationHandlers {
         // background (tracked so close() awaits it) for next time. The current
         // request is served by the scanner path below.
         this.deps.trackCacheWrite(
-          this.cache.backfillIndex(indexFilePath).catch((err) => {
+          this.cache.backfillIndex(indexFilePath, "request-miss").catch((err) => {
             this.log.warn("offset-index.backfill_failed", {
               event: "offset_index.backfill_failed",
               conversationId: id,

@@ -69,11 +69,15 @@ describe("offset-index backfill logging", () => {
   // fetch and a multi-second one — left no trace at all.
   it("reports duration, rows and bytes when a backfill succeeds", async () => {
     writeConversation(5);
-    await cache.backfillIndex(jsonlPath);
+    await cache.backfillIndex(jsonlPath, "request-miss");
 
     const [line] = eventsOf("offset_index.backfill_ok");
     expect(line.level).toBe("info");
-    expect(line.fields).toMatchObject({ conversationId: "cold-conv", rows: 5 });
+    expect(line.fields).toMatchObject({
+      conversationId: "cold-conv",
+      rows: 5,
+      trigger: "request-miss",
+    });
     expect(line.fields.bytes).toBe(statSync(jsonlPath).size);
     expect(line.fields.ms).toBeGreaterThanOrEqual(0);
   });
