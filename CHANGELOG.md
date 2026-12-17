@@ -1,3 +1,9 @@
+## [1.169.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.4...v1.169.5) (2026-12-17)
+
+### Bug Fixes
+
+* **conversations:** don't rebuild the offset index for an empty window ([#1463](https://github.com/RonenMars/threadbase-streamer/issues/1463)) ([95bcd71](https://github.com/RonenMars/threadbase-streamer/commit/95bcd715fb0d74d6e739a2fa4548da4e78a36beb))
+
 ## [1.169.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.3...v1.169.4) (2026-12-15)
 
 ### Bug Fixes
