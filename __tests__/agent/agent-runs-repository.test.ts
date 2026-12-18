@@ -51,6 +51,14 @@ describe("AgentRunsRepository", () => {
     expect(repo.findByRetryKey("other")).toBeNull();
   });
 
+  it("finds a conversation's latest run", () => {
+    repo.insert(run({ flowName: "build-feature", createdAt: 1 }));
+    repo.insert(run({ sessionId: "s2", retryKey: "key-2", flowName: "fix-website", createdAt: 2 }));
+    repo.insert(run({ sessionId: "s3", retryKey: "key-3", conversationId: "other", createdAt: 3 }));
+    expect(repo.latestForConversation(run().conversationId)?.flowName).toBe("fix-website");
+    expect(repo.latestForConversation("none")).toBeNull();
+  });
+
   it("lists the sessions still open and leaves out an ended one", () => {
     repo.insert(run());
     repo.insert(run({ sessionId: "s2", retryKey: "key-2" }));

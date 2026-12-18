@@ -148,6 +148,7 @@ import type {
   WSMessage,
 } from "../../types";
 import { saveUploadFile } from "../../uploads";
+import { canonicalizeProjectPath } from "../../utils/canonicalizeProjectPath";
 import type { WSHub } from "../../ws-hub";
 import { MAX_OUTPUT_LINES } from "../output-lines";
 
@@ -680,6 +681,31 @@ export class SessionHandlers {
     const warming = this.deps.warmupState?.() ?? null;
 
     await this.refreshDiscovery();
+
+    // "Resume" on a folder: its multi-agent sessions whose latest run did not
+    // finish (stopped, failed, or still running or waiting). A plain array.
+    const unfinishedIn = url.searchParams.get("unfinishedIn");
+    if (unfinishedIn !== null) {
+      const folder = canonicalizeProjectPath(unfinishedIn);
+      const ids = new Set(
+        (this.deps.agentRuns()?.listOpen() ?? [])
+          .filter(
+            (r) =>
+              r.latestEnding !== "finished" && canonicalizeProjectPath(r.projectPath) === folder,
+          )
+          .map((r) => r.sessionId),
+      );
+      json(
+        res,
+        200,
+        this.withPendingPrompts(
+          this.deps.withReconciledLifecycle(
+            this.sessionStore.list(this.deps.ptyAttachedIds()).filter((s) => ids.has(s.id)),
+          ),
+        ),
+      );
+      return;
+    }
 
     // Backwards compat: a bare GET /api/sessions returns the legacy plain
     // array. Any pagination param switches to the new envelope.

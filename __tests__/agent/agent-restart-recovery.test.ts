@@ -1,7 +1,7 @@
 // A streamer restart with multi-agent sessions open: each comes back from
 // agent_runs before the progress route takes posts, and its run is read again.
 import crypto from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +30,7 @@ vi.mock("../../src/process-discovery", () => ({
 }));
 
 import { refreshOpenRuns, registerOpenRuns } from "../../src/agent/handle-run-state";
+import { agentRunsFor } from "../../src/db/repositories/agent-runs.repository";
 import { StreamerServer } from "../../src/server";
 
 const API_KEY = "tb_test_key_agent_restart";
@@ -63,6 +64,7 @@ describe("multi-agent sessions across a streamer restart", () => {
       verbose: false,
       cacheDir: join(tmpBase, "cache"),
       runtimeDbPath: join(tmpBase, "runtime.db"),
+      browseRoot: tmpBase,
       scanProfiles: [{ id: "test", label: "Test", configDir: tmpBase, enabled: true, emoji: "🧪" }],
     });
     await server.listen(0);
@@ -84,8 +86,9 @@ describe("multi-agent sessions across a streamer restart", () => {
     return { status: res.status, body: (await res.json()) as any };
   };
 
-  const startTurn = async () => {
-    const started = await api("/api/sessions/start", { flow: "default" });
+  const startTurn = async (path?: string) => {
+    const started = await api("/api/sessions/start", { flow: "default", ...(path && { path }) });
+    expect(started.status).toBe(200);
     const id: string = started.body.sessionId;
     const input = await api(`/api/sessions/${id}/input`, { text: "question" });
     expect(input.status).toBe(202);
@@ -104,7 +107,7 @@ describe("multi-agent sessions across a streamer restart", () => {
   afterAll(() => vi.unstubAllEnvs());
 
   beforeEach(async () => {
-    tmpBase = mkdtempSync(join(tmpdir(), "threadbase-agent-restart-"));
+    tmpBase = realpathSync.native(mkdtempSync(join(tmpdir(), "threadbase-agent-restart-")));
     mkdirSync(join(tmpBase, "projects"), { recursive: true });
     vi.stubEnv("THREADBASE_CONVERSATIONS_DIR", join(tmpBase, "conversations"));
     getRunState.mockReset();
@@ -174,6 +177,37 @@ describe("multi-agent sessions across a streamer restart", () => {
       body: raw,
     });
     expect(res.status).toBe(200);
+  });
+
+  it("AE26: a folder's unfinished list names the run that stopped and leaves out the one that finished", async () => {
+    mkdirSync(join(tmpBase, "app"));
+    mkdirSync(join(tmpBase, "other"));
+    const stopped = await startTurn("app");
+    const finished = await startTurn("app");
+    const running = await startTurn("app");
+    await startTurn("other");
+    const repo = agentRunsFor((server as any).runtimeStore)!;
+    repo.recordEnding(stopped.id, stopped.turnId, "stopped");
+    repo.recordEnding(finished.id, finished.turnId, "finished");
+
+    const folder = join(tmpBase, "app");
+    for (const q of [folder, `${folder}/`]) {
+      const res = await api(`/api/sessions?unfinishedIn=${encodeURIComponent(q)}`);
+      expect(res.status).toBe(200);
+      expect(res.body.map((s: any) => s.id).sort()).toEqual([stopped.id, running.id].sort());
+    }
+  });
+
+  it("AE26: the conversation read names the flow its latest run used, and none with no run", async () => {
+    const { id } = await startTurn();
+    const read = await api(`/api/conversations/${id}`);
+    expect(read.status).toBe(200);
+    expect(read.body.meta.flow).toMatchObject({ name: "default" });
+
+    agentRunsFor((server as any).runtimeStore)!.remove(id);
+    const bare = await api(`/api/conversations/${id}`);
+    expect(bare.status).toBe(200);
+    expect(bare.body.meta).not.toHaveProperty("flow");
   });
 
   it("a session ended before the restart stays ended", async () => {

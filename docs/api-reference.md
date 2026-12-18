@@ -7,7 +7,7 @@ The read-only MCP server that wraps part of this API is documented in [docs/agen
 | GET | `/healthz` | Health check |
 | GET | `/api/info` | Server info |
 | GET | `/api/flows` | The worker's flow catalogue, asked of a worker on each call: `{flows: [{name, version?, description?, steps}], roles: [{name, description?, mayAsk}]}`. 503 `FLOWS_UNAVAILABLE` when no worker that runs flows answers within 5 s; 400 `MULTI_AGENT_DISABLED` when `MULTI_AGENT_FLOW` is off. A success is what `/api/info` reports as `flows: true`; the field is present only while `MULTI_AGENT_FLOW` is on, false until a read succeeds in this process and false again after one fails. See [multi-agent-mode.md](multi-agent-mode.md) |
-| GET | `/api/sessions` | List active sessions |
+| GET | `/api/sessions` | List active sessions; `?unfinishedIn=<folder>` lists that folder's multi-agent sessions whose latest run did not finish |
 | GET | `/api/sessions/:id` | Get a session |
 | POST | `/api/sessions/start` | Start a session |
 | POST | `/api/sessions/resume` | Resume a conversation |

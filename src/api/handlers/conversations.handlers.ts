@@ -180,6 +180,8 @@ export type ConversationHandlersDeps = {
   attachSubagentTail?: (filePath: string) => void;
   /** A multi-agent session's turns; empty for every other id. */
   readAgentTurns?: (id: string) => Promise<AgentTurn[]>;
+  /** The flow the conversation's latest multi-agent run used, if it had one. */
+  latestFlow?: (conversationId: string) => { name: string; version: string | null } | null;
   /** Refreshes the discovered-process list (TTL-cached, single-flight). */
   refreshDiscovery?: () => Promise<unknown>;
 };
@@ -1889,6 +1891,7 @@ export class ConversationHandlers {
       indexTotal != null && indexTotal > conv.messageCount
         ? (slice.at(-1)?.timestamp ?? conv.timestamp)
         : conv.timestamp;
+    const flow = this.deps.latestFlow?.(id) ?? null;
     const body: Record<string, unknown> = {
       meta: withCamelMetaAliases({
         id,
@@ -1910,6 +1913,7 @@ export class ConversationHandlers {
         }),
         // Additive: an older client ignores it and simply sees a longer
         // conversation, which is still the fix. A newer one draws the seam.
+        ...(flow && { flow }),
         ...(inherited && {
           inherited_history: {
             source_id: inherited.sourceId,

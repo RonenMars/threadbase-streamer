@@ -71,6 +71,10 @@ The start body decides the kind of session, and input and stop follow the sessio
   Each read brings the session in line with the answer: a run whose final event was lost ends (its ending is stored and the turn lock released), a card the worker still waits on is registered again, and a card it no longer waits on closes.
   When the worker cannot answer (it is unreachable, or Temporal no longer keeps the run), the route returns `{run: {turnId, stale: true, ending?}}` with the ending runtime.db last stored, and no step list.
 - `GET /api/sessions/:id/run/attempts/:step/:attempt` returns one attempt's output as `{turnId, step, attempt, output}`; 404 `ATTEMPT_NOT_FOUND` when that attempt left none or the session has no run, 400 `INVALID_BODY` for an attempt that is not a whole number from 1, and 503 `TEMPORAL_UNAVAILABLE` when the worker cannot answer.
+- `GET /api/sessions?unfinishedIn=<folder>` answers a plain array of the folder's multi-agent sessions whose latest run did not finish: it stopped, failed, or is still running or waiting. Pagination parameters do not apply to it.
+- `GET /api/conversations/:id` carries `meta.flow` (`{name, version}`) when the conversation's latest `agent_runs` row names a flow, which "Resume" preselects; with no row the field is absent.
+- **After a restart** every session whose `agent_runs` row is still open (the session was not ended with `/stop` or `/kill`) is registered again before the listener binds, because the worker treats a progress 404 for an unknown session as final.
+  A run with no stored ending keeps its turn lock (`running`) until its state is read; the read runs in the background, as the run route's read does, and is retried after 5 s, 30 s, 2 min, 10 min and 30 min while the worker cannot answer.
 - Both endpoints emit structured error responses `{error, code}` where `code` is one of the values defined in `src/agent/errors.ts`: `SESSION_NOT_FOUND`, `SESSION_HISTORY_FULL`, `SESSION_BUSY`, `INVALID_SESSION_STATE`, `CONVERSATION_NOT_FOUND`, `INPUT_REQUIRED`, `INVALID_BODY`, `TEMPORAL_UNAVAILABLE`, `NOT_APPLICABLE_IN_MULTI_AGENT_MODE`, `INTERNAL_ERROR`, `MULTI_AGENT_DISABLED`, `IDEMPOTENCY_KEY_CONFLICT`, `FLOWS_UNAVAILABLE`, `UNKNOWN_FLOW`, `RUN_STOP_UNSUPPORTED`, `ATTEMPT_NOT_FOUND`. Existing PTY endpoints continue to return unstructured `{error}` only (retrofit deferred — see `tb-multi-agent/docs/plans/structured-error-codes-retrofit.md`).
 - **429 `SESSION_BUSY`** is returned when a turn is already in flight for that session; the response body carries `retryAfterMs` (default 1000). Mobile clients should retry after the hint.
 - **413 `SESSION_HISTORY_FULL`** is returned when the composed `UserInputSignal` exceeds the configured payload limit (default 1.5 MB, 75% of Temporal's 2 MB ceiling). The mobile app should branch on this code to prompt "start a new conversation."
@@ -162,7 +166,7 @@ The legacy route itself is unchanged: a second legacy answer is still forwarded 
 
 A `gate_open` sent again for the same `gateId` keeps its one prompt.
 A registry error is logged as `agent.signoff_prompt_failed` (ids only, never prompt text or labels) and never blocks the gate, the legacy answer or the turn lock.
-Neither the gate nor the prompt survives a streamer restart: both are in memory, so a gate open at restart is answered by the worker's own timeout.
+Both are in memory, so a restart loses them; the session's run is read again after the restart (see the restart bullet above), and a card the worker still waits on is registered again.
 
 ## Smoke test
 

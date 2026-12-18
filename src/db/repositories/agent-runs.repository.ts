@@ -78,7 +78,10 @@ export class AgentRunsRepository {
       get: db.prepare("SELECT * FROM agent_runs WHERE session_id = ?"),
       byRetryKey: db.prepare("SELECT * FROM agent_runs WHERE retry_key = ?"),
       remove: db.prepare("DELETE FROM agent_runs WHERE session_id = ?"),
-      listOpen: db.prepare("SELECT * FROM agent_runs WHERE status != 'ended' ORDER BY created_at"),
+      listOpen: db.prepare("SELECT * FROM agent_runs WHERE status = 'started' ORDER BY created_at"),
+      latestForConversation: db.prepare(
+        "SELECT * FROM agent_runs WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1",
+      ),
       recordStatus: db.prepare("UPDATE agent_runs SET status = ? WHERE session_id = ?"),
       recordEnding: db.prepare(
         "UPDATE agent_runs SET latest_turn_id = ?, latest_ending = ? WHERE session_id = ?",
@@ -128,6 +131,11 @@ export class AgentRunsRepository {
   /** Sessions not ended, which a restart registers again. */
   listOpen(): AgentRun[] {
     return (this.stmts.listOpen.all() as AgentRunRow[]).map((r) => toRun(r) as AgentRun);
+  }
+
+  /** The flow a conversation last ran, which "Resume" preselects. */
+  latestForConversation(conversationId: string): AgentRun | null {
+    return toRun(this.stmts.latestForConversation.get(conversationId) as AgentRunRow | undefined);
   }
 
   /** `ended` once the session is ended, so a restart leaves it out. */

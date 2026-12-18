@@ -989,6 +989,10 @@ export class StreamerServer {
       attachSubagentTail: (filePath) => this.externalTailManager.attachSubagentTail(filePath),
       refreshDiscovery: () => this.sessionHandlers.refreshDiscovery(),
       readAgentTurns: async (id) => (await conversationWriter?.readTurns(id)) ?? [],
+      latestFlow: (id) => {
+        const row = agentRunsFor(this.runtimeStore)?.latestForConversation(id);
+        return row?.flowName ? { name: row.flowName, version: row.flowVersion } : null;
+      },
     });
 
     this.sessionHandlers = new SessionHandlers({
