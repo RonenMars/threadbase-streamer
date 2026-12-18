@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -36,11 +36,16 @@ function commit(rel: string, body: string): void {
 // A stand-in for `npx biome ...` that always fails, like biome does when every
 // path it was handed is ignored. A run that reaches it exits 1.
 function runScript(): { status: number | null; out: string } {
-  const r = spawnSync("bash", [SCRIPT], {
-    cwd: repo,
-    encoding: "utf8",
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
-  });
+  // A Git shell alias uses Git's bundled shell on Windows, where PATH can point to WSL Bash.
+  const r = spawnSync(
+    "git",
+    ["-c", 'alias.run-lint=!PATH="$PWD/../bin:$PATH" bash -s', "run-lint"],
+    {
+      cwd: repo,
+      encoding: "utf8",
+      input: readFileSync(SCRIPT, "utf8"),
+    },
+  );
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
