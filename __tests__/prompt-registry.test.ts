@@ -450,6 +450,65 @@ describe("PromptRegistry atomic answers", () => {
     expect(unknown).toEqual({ ok: false, code: "unknown_option" });
     expect(writes).toBe(0);
   });
+  describe("a note beside an option", () => {
+    const noted = (promptId: string, optionId: string): PromptAnswer => ({
+      promptId,
+      revision: 1,
+      responses: [{ questionId: "question-1", optionIds: [optionId], text: "shorter" }],
+      idempotencyKey: `note-${optionId}`,
+    });
+
+    it("passes the note to the adapter only for an option that accepts one", async () => {
+      const seen: unknown[] = [];
+      const registry = new PromptRegistry({ createId: ids() });
+      const base = draft();
+      const opened = registry.open(
+        {
+          ...base,
+          questions: [
+            { ...base.questions[0], options: [{ label: "A", acceptsNote: true }, { label: "B" }] },
+          ],
+        },
+        async ({ answer: given }) => {
+          seen.push(given.responses[0]);
+          return { ok: true };
+        },
+      );
+
+      expect(await registry.answer("session-1", noted(opened.promptId, "option-b"))).toEqual({
+        ok: false,
+        code: "note_not_accepted",
+      });
+      expect(seen).toEqual([]);
+      expect((await registry.answer("session-1", noted(opened.promptId, "option-a"))).ok).toBe(
+        true,
+      );
+      expect(seen).toEqual([
+        { questionId: "question-1", optionIds: ["option-a"], text: "shorter" },
+      ]);
+    });
+
+    it("refuses a note on a terminal question, even one that allows other", async () => {
+      for (const allowOther of [false, true]) {
+        let writes = 0;
+        const registry = new PromptRegistry({ createId: ids() });
+        const base = draft();
+        const opened = registry.open(
+          { ...base, questions: [{ ...base.questions[0], allowOther }] },
+          async () => {
+            writes += 1;
+            return { ok: true };
+          },
+        );
+        expect(await registry.answer("session-1", noted(opened.promptId, "option-a"))).toEqual({
+          ok: false,
+          code: "note_not_accepted",
+        });
+        expect(writes).toBe(0);
+      }
+    });
+  });
+
   describe("the terminal's own free-text and chat rows", () => {
     const withOther = (allowOther: boolean): PromptDraft => {
       const base = draft();

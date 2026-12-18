@@ -154,6 +154,12 @@ A failed signal answers 502 `provider_error` and leaves the prompt open, while t
 A successful legacy answer resolves the prompt with reason `answered_legacy`, so a later contract answer gets 409 `already_resolved`.
 The legacy route itself is unchanged: a second legacy answer is still forwarded to the worker.
 
+**A note beside an option.**
+The options a `gate_open` lists in `noteOptions` (those that send the work back, `retry` or `retry-stronger`) carry `acceptsNote: true`, on the `permission` card's option and on the prompt's option.
+Both answer routes accept an optional `text` beside the chosen option and forward it in the `gateAnswer` signal (`{ gateId, optionIndex, text }`), where it becomes the notes the step that runs again receives.
+Text beside an option without `acceptsNote`, which includes every option of a terminal session's gate, answers 400 `note_not_accepted` (`reason` on the legacy route, `code` on the contract route) and sends nothing; text with no option is refused as before.
+A card read back from the run route after a restart does not carry `noteOptions` (the worker's `runState` card has none), so its options take no note.
+
 | Event | Prompt state | Reason |
 |---|---|---|
 | `gate_closed` | `resolved` | `gate_closed` |

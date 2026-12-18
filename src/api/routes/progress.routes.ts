@@ -266,7 +266,11 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       const gate: PendingPermission = {
         prompt: payload.prompt,
         ...(payload.detail ? { detail: payload.detail } : {}),
-        options: payload.options.map((label, i) => ({ index: i + 1, label })),
+        options: payload.options.map((label, i) => ({
+          index: i + 1,
+          label,
+          ...(payload.noteOptions?.includes(i) && { acceptsNote: true }),
+        })),
         gateId: payload.gateId,
         agentTurnId: event.turnId,
         ...relay,

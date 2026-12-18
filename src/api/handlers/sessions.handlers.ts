@@ -365,6 +365,7 @@ function promptAnswerStatus(code: PromptAnswerErrorCode): number {
     case "unknown_option":
     case "incomplete_answer":
     case "unsupported_prompt_shape":
+    case "note_not_accepted":
       return 400;
     default:
       return 409;
@@ -2195,6 +2196,7 @@ export class SessionHandlers {
     const optionIndex = body?.optionIndex;
     const gateId = body?.gateId;
     const optionLabel = body?.optionLabel;
+    const text = body?.text;
     // contentKey may be left out when gateId is sent: a notification's Allow /
     // Deny buttons answer with gateId alone, because contentKey embeds the
     // gate's detail (the command) and must not travel through a push relay.
@@ -2225,6 +2227,10 @@ export class SessionHandlers {
     }
     if (optionLabel !== undefined && typeof optionLabel !== "string") {
       json(res, 400, { ok: false, reason: "Expected optionLabel to be a string" });
+      return;
+    }
+    if (text !== undefined && typeof text !== "string") {
+      json(res, 400, { ok: false, reason: "Expected text to be a string" });
       return;
     }
 
@@ -2281,12 +2287,21 @@ export class SessionHandlers {
       json(res, 409, { ok: false, reason: "unknown_option" });
       return;
     }
+    // Only an option that tries again takes a note (KTD17); a terminal gate's never does.
+    if (text !== undefined && !option.acceptsNote) {
+      json(res, 400, { ok: false, reason: "note_not_accepted" });
+      return;
+    }
     // A multi-agent sign-off gate has no screen: the worker's turn workflow
     // takes the answer as a signal, and its gate_closed event retires the card.
     if (gate.agentTurnId) {
       try {
         if (!this.agentClient) throw new Error("multi-agent mode not enabled");
-        await this.agentClient.sendGateAnswer(gate.agentTurnId, { gateId, optionIndex });
+        await this.agentClient.sendGateAnswer(gate.agentTurnId, {
+          gateId,
+          optionIndex,
+          ...(text && { text }),
+        });
       } catch (err) {
         json(res, 503, {
           ok: false,

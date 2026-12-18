@@ -318,6 +318,8 @@ export interface PermissionOption {
   // The line(s) the provider prints under the option, e.g. Codex's picker rows
   // (#1042). Display only. Additive — old clients ignore it and show the label.
   description?: string;
+  // A multi-agent option whose answer may carry a note (it sends the work back).
+  acceptsNote?: boolean;
 }
 
 // A user message the streamer submitted to the PTY. `ts` is epoch ms recorded

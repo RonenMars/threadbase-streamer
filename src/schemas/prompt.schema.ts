@@ -10,6 +10,8 @@ export const PromptOptionSchema = z.object({
   label: MeaningfulStringSchema,
   description: z.string().optional(),
   preview: z.string().optional(),
+  /** The answer may carry a note beside this option (a multi-agent "try again"). */
+  acceptsNote: z.boolean().optional(),
 });
 
 export const PromptQuestionSchema = z
@@ -113,7 +115,8 @@ const OptionResponseSchema = z.object({
     .array(OpaqueIdSchema)
     .min(1)
     .refine((ids) => new Set(ids).size === ids.length, "optionIds must be unique"),
-  text: z.never().optional(),
+  // A note beside the option; the registry accepts it only where the option does.
+  text: z.string().optional(),
   chatAbout: z.never().optional(),
 });
 

@@ -36,8 +36,15 @@ export function bestEffort<T>(sessionId: string, action: string, fn: () => T): T
 
 /** The PTY permission draft, but the worker's gate is reported, not scraped. */
 export function signoffPromptDraft(sessionId: string, gate: PendingPermission): PromptDraft {
+  const draft = permissionPromptDraft(sessionId, gate);
   return {
-    ...permissionPromptDraft(sessionId, gate),
+    ...draft,
+    questions: draft.questions.map((question) => ({
+      ...question,
+      options: question.options.map((option, i) =>
+        gate.options[i]?.acceptsNote ? { ...option, acceptsNote: true } : option,
+      ),
+    })),
     provenance: { source: "provider", confidence: "authoritative" },
   };
 }
@@ -62,13 +69,19 @@ export function signoffAnswerAdapter(
         terminal: { state: "unavailable", reason: "provider_prompt_missing" },
       };
     }
-    const selectedId = answer.responses[0]?.optionIds?.[0];
+    const response = answer.responses[0];
+    const selectedId = response?.optionIds?.[0];
     const optionIndex =
       prompt.questions[0]?.options.findIndex((option) => option.optionId === selectedId) ?? -1;
     if (optionIndex < 0 || !gate.options[optionIndex]) return { ok: false, code: "unknown_option" };
     if (!agentClient) return { ok: false, code: "provider_error" };
     // A throw here is the registry's provider_error, with the prompt left open.
-    await agentClient.sendGateAnswer(gate.agentTurnId, { gateId: gate.gateId, optionIndex });
+    // The registry let a note through only beside an option that accepts one.
+    await agentClient.sendGateAnswer(gate.agentTurnId, {
+      gateId: gate.gateId,
+      optionIndex,
+      ...(response?.text && { text: response.text }),
+    });
     return { ok: true };
   };
 }

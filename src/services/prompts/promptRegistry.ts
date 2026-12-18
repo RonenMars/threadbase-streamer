@@ -39,6 +39,8 @@ export type PromptAnswerErrorCode =
   | "unknown_option"
   | "incomplete_answer"
   | "unsupported_prompt_shape"
+  // Text beside an option that takes no note.
+  | "note_not_accepted"
   // Nothing was written and the prompt is still open: the screen is not on it.
   | "form_not_ready"
   // Some keys reached the form and the rest did not: finish it in the terminal.
@@ -492,6 +494,10 @@ export class PromptRegistry {
       if (question.inputMode === "text") {
         if (typeof response.text !== "string") return "incomplete_answer";
         continue;
+      }
+      if (response.optionIds && typeof response.text === "string") {
+        const noted = new Set(question.options.filter((o) => o.acceptsNote).map((o) => o.optionId));
+        if (!response.optionIds.every((id) => noted.has(id))) return "note_not_accepted";
       }
       // The terminal's own free-text and chat rows are never listed as options;
       // a question offers them only by saying allowOther.
