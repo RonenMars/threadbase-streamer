@@ -78,7 +78,7 @@ describe("multi-agent session read-back", () => {
       cacheDir: join(tmpBase, "cache"),
       scanProfiles: [{ id: "test", label: "Test", configDir: tmpBase, enabled: true, emoji: "🧪" }],
     });
-    await server.listen(0);
+    await server.listen(0, { awaitReady: true });
     baseUrl = `http://localhost:${server.port}`;
   });
 
