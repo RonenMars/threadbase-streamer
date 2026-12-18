@@ -28,10 +28,12 @@ import {
   signoffAnswerAdapter,
   signoffPromptDraft,
 } from "../../agent/signoff-prompt";
+import { agentRunsFor } from "../../db/repositories/agent-runs.repository";
 import { getLogger } from "../../logger";
 import type { PendingPermission } from "../../server-wiring";
+import type { WaitingInputNotifier } from "../../services/push/waitingInputNotifier";
 import { permissionGateKey } from "../../services/questions/detectPermissionGate";
-import type { SessionStatus, WSMessage } from "../../types";
+import type { RunRelay, SessionStatus, WSMessage } from "../../types";
 import type { AppEnv } from "../app";
 import { readRawBody } from "../handlers/http-helpers";
 import type { ApiDeps } from "../types/api-deps";
@@ -43,7 +45,7 @@ interface AgentDeps {
       progressDedupeIds?: { hasSeen: (id: string) => boolean };
       currentTurnId?: string | null;
     } | null;
-    updateManaged: (sessionId: string, updates: { status: SessionStatus }) => unknown;
+    updateManaged: (sessionId: string, updates: { status: SessionStatus } | RunRelay) => unknown;
     get: (sessionId: string, ptyAttachedIds: Set<string>) => unknown;
   };
   wsHub: { broadcast: (m: WSMessage) => void };
@@ -92,6 +94,7 @@ function isWithinSkew(timestampHeader: string | undefined, skewSeconds: number):
   return Math.abs(now - Number(timestampHeader)) <= skewSeconds;
 }
 
+/** The role an event without a step implies, as a pre-1.2.0 worker sends it. */
 function stageToRole(stage: Stage | string | undefined): "worker" | "reviewer" | "signoff" {
   if (stage === "review") return "reviewer";
   if (stage === "sign-off") return "signoff";
@@ -151,6 +154,26 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       return c.json({ ok: true, deduped: true }, 200);
     }
 
+    // Relayed field for field (KTD16): the streamer names no step id or kind,
+    // so a step the worker invents later reaches the app unchanged.
+    const relay: RunRelay = {
+      ...(event.flow && { flow: event.flow }),
+      ...(event.step && { step: event.step }),
+      ...(event.ending && { ending: event.ending }),
+    };
+    if (Object.keys(relay).length > 0) deps.sessionStore.updateManaged(sessionId, relay);
+    if (event.ending) {
+      try {
+        agentRunsFor(deps.runtimeStore?.() ?? null)?.recordEnding(
+          sessionId,
+          event.turnId,
+          event.ending,
+        );
+      } catch (err) {
+        log.warn("could not record the run's ending", { sessionId, turnId: event.turnId, err });
+      }
+    }
+
     const setStatus = (status: SessionStatus): void => {
       deps.sessionStore.updateManaged(sessionId, { status });
       const updated = deps.sessionStore.get(sessionId, deps.ptyAttachedIds());
@@ -187,6 +210,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         stage: event.stage,
         reworkAttempt: event.reworkAttempt,
         stalledSinceMs: 0,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
     } else if (event.type === "agent_output") {
@@ -195,12 +219,13 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         type: "agent_output",
         sessionId: event.sessionId,
         turnId: event.turnId,
-        role: stageToRole(event.stage),
+        role: event.step?.role ?? stageToRole(event.stage),
         content: payload.content ?? "",
         partial: payload.partial,
         reviewerOverruled: payload.reviewerOverruled,
         stage: event.stage,
         reworkAttempt: event.reworkAttempt,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
 
@@ -240,6 +265,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         options: payload.options.map((label, i) => ({ index: i + 1, label })),
         gateId: payload.gateId,
         agentTurnId: event.turnId,
+        ...relay,
       };
       const prior = deps.pendingPermission.get(sessionId);
       if (prior?.agentTurnId && prior.gateId === gate.gateId) {
@@ -259,6 +285,23 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
               signoffAnswerAdapter(sessionId, deps.pendingPermission, deps.agentClient),
             ).promptId,
         );
+        // A card that needs the person sends the needs-you push, in the
+        // notifier's fixed copy: never the question, its options, or the
+        // flow's words. Closing first lets a new gate push again.
+        const notifier = deps.waitingInputNotifier?.();
+        const pushSession = notifier && deps.sessionStore.get(sessionId, deps.ptyAttachedIds());
+        if (pushSession) {
+          const session = pushSession as Parameters<WaitingInputNotifier["onPrompt"]>[0];
+          const question = payload.intent === "question";
+          const kind = question ? "question" : "permission";
+          void notifier.onPrompt(session, kind, false);
+          void notifier.onPrompt(
+            session,
+            kind,
+            true,
+            question ? { optionCount: payload.options.length } : {},
+          );
+        }
       }
       const contentKey = permissionGateKey(gate);
       deps.pendingPermission.set(sessionId, gate);
@@ -300,6 +343,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         sessionId: event.sessionId,
         turnId: event.turnId,
         reason,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
 

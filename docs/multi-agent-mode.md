@@ -111,6 +111,19 @@ Why no fallback: multi-agent mode is off by default, so the sender and receiver 
 Closes the replay gap recorded as M4 in [docs/security/2026-11-02-reverted-hardening-decisions.md](security/2026-11-02-reverted-hardening-decisions.md).
 - Existing WebSocket protocol — augmented with `session_update.stage`, `session_update.stalledSinceMs`, plus two new event types: `agent_output` and `turn_failure`. All additive — old clients ignore unknown fields.
 
+### Flow, step and ending
+
+A worker on `@threadbase-sh/agent-types` 1.3.0 tags its events with the run's `flow` (`{ name, version? }`), the `step` it is on (`{ id, label, kind, position, attempt, role? }`) and, on the event that ends a run, `ending` (`finished`, `stopped` or `failed`).
+The streamer relays them field for field on `session_update`, `agent_output`, `permission` and `turn_failure`, and holds no step vocabulary of its own: a step id or kind the worker adds later reaches the app unchanged.
+An event without them is relayed exactly as before, with none of the three fields.
+`agent_output.role` is the step's `role` when the step names one, and otherwise the role its stage implies, as before.
+The session keeps the latest `flow`, `step` and `ending`, which `GET /api/sessions/:id` returns and a card replayed to a late subscriber carries.
+An `ending` is also written to the run's `agent_runs` row (`latest_turn_id`, `latest_ending`), so it survives a restart.
+
+A new `gate_open` sends the needs-you push: a `question` intent as "asked a question" with its option count, anything else as "needs your approval".
+The push uses the notifier's fixed, localized copy and never carries the prompt, its options, the flow's name or a step's label.
+A `gate_open` sent again for the same gate sends nothing more; a new `gateId` sends a new push.
+
 ### Sign-off gates
 
 A worker that asks for a human answer sends `gate_open` (`{ gateId, prompt, detail?, options }`, from `@threadbase-sh/agent-types` 1.1.0).

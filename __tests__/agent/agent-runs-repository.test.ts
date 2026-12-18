@@ -77,6 +77,14 @@ describe("AgentRunsRepository", () => {
     expect(repo.insert(run({ sessionId: "s2" }))).toBe(true);
   });
 
+  it("records the latest run's turn and ending on its session only", () => {
+    repo.insert(run());
+    repo.insert(run({ sessionId: "s2", retryKey: "key-2" }));
+    repo.recordEnding("s1", "turn_9", "stopped");
+    expect(repo.get("s1")).toMatchObject({ latestTurnId: "turn_9", latestEnding: "stopped" });
+    expect(repo.get("s2")).toMatchObject({ latestTurnId: null, latestEnding: null });
+  });
+
   it("gives one repository per open runtime.db and none without one", () => {
     expect(agentRunsFor(null)).toBeNull();
     expect(agentRunsFor(store)).toBe(agentRunsFor(store));

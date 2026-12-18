@@ -1100,6 +1100,7 @@ export class StreamerServer {
       liveActivityPushEnabled: () => this.liveActivityNotifier !== null,
       expoPushEnabled: () => this.waitingInputNotifier !== null,
       expoPushSender: () => this.expoPushSender,
+      waitingInputNotifier: () => this.waitingInputNotifier,
       devicesRepo: () => this.devicesRepo,
       projectsRepo: () => this.projectsRepo,
       conversationsRepo: () => this.conversationsRepo,

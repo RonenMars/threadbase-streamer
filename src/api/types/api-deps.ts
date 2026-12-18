@@ -28,6 +28,7 @@ import type { CacheIntegrityMonitor } from "../../services/cache-integrity/cache
 import type { HostPressureMonitor } from "../../services/host-pressure/hostPressure";
 import type { PromptRegistry } from "../../services/prompts/promptRegistry";
 import type { ExpoPushSender } from "../../services/push/expoPushSender";
+import type { WaitingInputNotifier } from "../../services/push/waitingInputNotifier";
 import type { Principal } from "../../services/security/capabilities";
 import type { ReconcileVerdict } from "../../services/sessions/reconcileSessions";
 import type { SessionStore } from "../../session-store";
@@ -91,6 +92,8 @@ export type ApiDeps = {
   expoPushEnabled: () => boolean;
   /** The Expo sender, for the test-push endpoint. Null while notifications are unwired. */
   expoPushSender: () => ExpoPushSender | null;
+  /** Sends the needs-you push for a multi-agent card. Null while notifications are unwired. */
+  waitingInputNotifier: () => WaitingInputNotifier | null;
 
   /** Paired-device registry (C5). Null when the cache DB is unavailable. */
   devicesRepo: () => DevicesRepository | null;

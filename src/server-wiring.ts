@@ -50,6 +50,7 @@ import type {
   AskQuestion,
   PermissionOption,
   PTYManagerOptions,
+  RunRelay,
   ServerWarmupState,
   SessionResponse,
 } from "./types";
@@ -90,7 +91,7 @@ export type PendingPermission = {
   occurrenceId?: string;
   /** Set on a multi-agent sign-off gate: the turn whose workflow takes the answer. */
   agentTurnId?: string;
-};
+} & RunRelay;
 
 /** The AskUserQuestion card currently broadcast for a session. */
 export type PendingQuestion = {
@@ -745,6 +746,7 @@ export type ApiDepsWiring = {
   liveActivityPushEnabled: () => boolean;
   expoPushEnabled: () => boolean;
   expoPushSender: ApiDeps["expoPushSender"];
+  waitingInputNotifier: ApiDeps["waitingInputNotifier"];
   devicesRepo: () => DevicesRepository | null;
   projectsRepo: () => ProjectsRepository | null;
   conversationsRepo: () => ConversationsRepository | null;
@@ -823,6 +825,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     liveActivityPushEnabled: () => deps.liveActivityPushEnabled(),
     expoPushEnabled: () => deps.expoPushEnabled(),
     expoPushSender: () => deps.expoPushSender(),
+    waitingInputNotifier: () => deps.waitingInputNotifier(),
 
     devicesRepo: () => deps.devicesRepo(),
     projectsRepo: () => deps.projectsRepo(),
@@ -1054,6 +1057,8 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
               ...(pendingGate.cursor !== undefined ? { cursor: pendingGate.cursor } : {}),
               contentKey: permissionGateKey(pendingGate),
               gateId: pendingGate.gateId,
+              ...(pendingGate.flow && { flow: pendingGate.flow }),
+              ...(pendingGate.step && { step: pendingGate.step }),
             });
           }
           const pendingQuestion = deps.pendingQuestions.get(msg.sessionId);

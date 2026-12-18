@@ -2,11 +2,13 @@
 // session; one with neither makes a terminal session, whatever
 // MULTI_AGENT_FLOW says. Input and stop follow the session, not the flag.
 // Only Temporal and node-pty are faked.
+import crypto from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn as mockSpawn } from "node-pty";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
 
 const agent = vi.hoisted(() => ({
   startSession: vi.fn(async (sessionId: string, _opts?: unknown) => `session-${sessionId}`),
@@ -60,6 +62,32 @@ describe("multi-flow start routing", () => {
       ...(body && { body: JSON.stringify(body) }),
     });
     return { status: res.status, body: (await res.json()) as any };
+  };
+
+  let seq = 0;
+  const progress = async (sessionId: string, turnId: string, fields: object) => {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const raw = JSON.stringify({
+      sessionId,
+      turnId,
+      eventId: `evt_${++seq}`,
+      seq,
+      timestamp,
+      ...fields,
+    });
+    const res = await fetch(`${baseUrl}/internal/sessions/${sessionId}/progress`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-timestamp": String(timestamp),
+        "x-progress-signature": crypto
+          .createHmac("sha256", "multi-flow-secret")
+          .update(`${timestamp}.${raw}`)
+          .digest("hex"),
+      },
+      body: raw,
+    });
+    expect(res.status).toBe(200);
   };
 
   async function boot(multiAgent: boolean) {
@@ -139,6 +167,44 @@ describe("multi-flow start routing", () => {
       headers: { Authorization: `Bearer ${API_KEY}` },
     }).then((r) => r.text());
     expect(agent.endSession).toHaveBeenCalledOnce();
+  });
+
+  it("relays a run's flow, step and ending to the session, its row and a late subscriber", async () => {
+    await boot(true);
+    const id: string = (await api("/api/sessions/start", { path: "app", flow: "build-feature" }))
+      .body.sessionId;
+    const turnId: string = (await api(`/api/sessions/${id}/input`, { text: "hello" })).body.turnId;
+    const flow = { name: "build-feature" };
+    const step = { id: "ship", label: "Ship it?", kind: "decision", position: 2, attempt: 1 };
+
+    await progress(id, turnId, {
+      type: "gate_open",
+      flow,
+      step,
+      payload: { gateId: "g1", prompt: "Ship?", options: ["Yes", "No"], intent: "decision" },
+    });
+    const ws = new WebSocket(`ws://localhost:${server.port}/ws?key=${API_KEY}`);
+    const frames: any[] = [];
+    ws.on("message", (data) => frames.push(JSON.parse(data.toString())));
+    await new Promise<void>((r) => ws.on("open", () => r()));
+    ws.send(JSON.stringify({ type: "subscribe_session", sessionId: id }));
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "permission")).toBe(true));
+    ws.close();
+    expect(frames.find((f) => f.type === "permission")).toMatchObject({ gateId: "g1", flow, step });
+
+    await progress(id, turnId, {
+      type: "agent_output",
+      stage: "done",
+      ending: "stopped",
+      flow,
+      payload: { content: "Stopped before it started." },
+    });
+    expect(agentRunsFor((server as any).runtimeStore)?.get(id)).toMatchObject({
+      latestTurnId: turnId,
+      latestEnding: "stopped",
+    });
+    const read = (await api(`/api/sessions/${id}`)).body;
+    expect(read).toMatchObject({ currentTurnId: null, flow, step, ending: "stopped" });
   });
 
   it("refuses a flow with MULTI_AGENT_DISABLED when multi-agent runs are off", async () => {
