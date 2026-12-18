@@ -1967,476 +1967,480 @@ export class StreamerServer {
     );
 
     const warmUp = new Promise<void>((resolveWarm) => {
-      {
-        this.log.info(`Streamer server listening on port ${port}`, {
-          port,
-          event: "server.listening",
-          ...(this.host !== undefined && { host: this.host }),
+      this.log.info(`Streamer server listening on port ${port}`, {
+        port,
+        event: "server.listening",
+        ...(this.host !== undefined && { host: this.host }),
+      });
+      this.logProviderAvailability();
+      // Opened BEFORE and INDEPENDENTLY of the conversation cache. These two
+      // used to share a handle, so the documented better-sqlite3 ABI mismatch
+      // — which the cache catch below tolerates by design — silently took the
+      // session registry with it: recordSpawn/recordStatus/recordShutdownState
+      // all became no-ops with no separate signal. Each store now fails, and
+      // logs, on its own.
+      try {
+        this.runtimeStore = RuntimeStore.open(this.runtimeDbPath);
+        this.managedSessionsRepo = new ManagedSessionsRepository(this.runtimeStore.getDatabase());
+        // Devices live here, not in the cache. Two consequences beyond
+        // surviving `cache clear`: the registry no longer depends on the
+        // conversation cache opening at all — a cache failure used to null
+        // devicesRepo and silently drop every device to the shared-key path —
+        // and it is now durable enough for a client to present the device
+        // token as its only credential.
+        this.devicesRepo = new DevicesRepository(this.runtimeStore.getDatabase());
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const abiMismatch =
+          message.includes("NODE_MODULE_VERSION") ||
+          message.includes("was compiled against a different Node.js version");
+        this.log.error(
+          `Runtime store failed to open — session persistence DISABLED; ` +
+            `sessions will not survive a restart.` +
+            (abiMismatch ? ` Fix: npm rebuild better-sqlite3` : "") +
+            ` (${message})`,
+          { error: message, abiMismatch, path: this.runtimeDbPath, event: "runtime.open_failed" },
+        );
+      }
+      this.warnIfE2eeDisabled();
+      void this.probeAccessGate();
+      if (this.ptyManager.isRemote()) {
+        this.ptyManager.startRemoteHeartbeat(() => {
+          if (!this.managedSessionsRepo) {
+            return { registryState: "unknown", referencedSessionIds: [] };
+          }
+          const referencedSessionIds = this.ptyManager
+            .listSessions()
+            .filter((session) => this.managedSessionsRepo?.get(session.id)?.completed_at == null)
+            .map((session) => session.id);
+          return { registryState: "known", referencedSessionIds };
         });
-        this.logProviderAvailability();
-        // Opened BEFORE and INDEPENDENTLY of the conversation cache. These two
-        // used to share a handle, so the documented better-sqlite3 ABI mismatch
-        // — which the cache catch below tolerates by design — silently took the
-        // session registry with it: recordSpawn/recordStatus/recordShutdownState
-        // all became no-ops with no separate signal. Each store now fails, and
-        // logs, on its own.
-        try {
-          this.runtimeStore = RuntimeStore.open(this.runtimeDbPath);
-          this.managedSessionsRepo = new ManagedSessionsRepository(this.runtimeStore.getDatabase());
-          // Devices live here, not in the cache. Two consequences beyond
-          // surviving `cache clear`: the registry no longer depends on the
-          // conversation cache opening at all — a cache failure used to null
-          // devicesRepo and silently drop every device to the shared-key path —
-          // and it is now durable enough for a client to present the device
-          // token as its only credential.
-          this.devicesRepo = new DevicesRepository(this.runtimeStore.getDatabase());
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          const abiMismatch =
-            message.includes("NODE_MODULE_VERSION") ||
-            message.includes("was compiled against a different Node.js version");
-          this.log.error(
-            `Runtime store failed to open — session persistence DISABLED; ` +
-              `sessions will not survive a restart.` +
-              (abiMismatch ? ` Fix: npm rebuild better-sqlite3` : "") +
-              ` (${message})`,
-            { error: message, abiMismatch, path: this.runtimeDbPath, event: "runtime.open_failed" },
-          );
+      }
+      try {
+        this.cache = ConversationCache.open(
+          join(this.cacheDir, "cache.db"),
+          this.tailSize,
+          undefined,
+          {
+            filterAgentConversations: !this.includeAgents,
+            includeSubagentSessions: this.featureFlags.subagentSessions,
+            agentEntrypoints: this.agentEntrypoints,
+            onSubagentRow: (parentId) => this.subagentCounts.poke(parentId),
+            onAgentFileDetected: (fp) => {
+              this.fileWatcher.unwatch(fp);
+              // Release the external-tail slot too, otherwise an agent JSONL
+              // holds a capped slot forever with a watcher that's already closed.
+              this.externalTails.delete(canonicalizeFilePath(fp));
+            },
+          },
+        );
+        if (!this.includeAgents) {
+          const result = pruneAgentConversations(this.cache);
+          if (result.pruned > 0 || result.missing > 0) {
+            this.log.info(
+              `Agent conversation prune: scanned=${result.scanned} pruned=${result.pruned} missing=${result.missing}`,
+              { ...result, event: "cache.prune_agents" },
+            );
+          }
         }
-        this.warnIfE2eeDisabled();
-        void this.probeAccessGate();
-        if (this.ptyManager.isRemote()) {
-          this.ptyManager.startRemoteHeartbeat(() => {
-            if (!this.managedSessionsRepo) {
-              return { registryState: "unknown", referencedSessionIds: [] };
-            }
-            const referencedSessionIds = this.ptyManager
-              .listSessions()
-              .filter((session) => this.managedSessionsRepo?.get(session.id)?.completed_at == null)
-              .map((session) => session.id);
-            return { registryState: "known", referencedSessionIds };
+        this.startupHadCachedRows = this.cache.listConversations({ limit: 0, offset: 0 }).total > 0;
+        const db = this.cache.getDatabase();
+        this.projectsRepo = new ProjectsRepository(db);
+        this.conversationsRepo = new ConversationsRepository(this.cache);
+        this.sessionsRepo = new SessionsRepository(this.sessionStore);
+        // One-time lift of pre-split tables out of cache.db. Never fatal: a
+        // failed copy costs one boot of post-restart visibility, not the
+        // cache. The two are no longer symmetric — managed_sessions is copied
+        // and left behind, devices are MOVED (see importLegacyDevices) — so
+        // they are handled separately rather than through one loop.
+        try {
+          const copied = this.runtimeStore?.importLegacyManagedSessions(db) ?? 0;
+          if (copied > 0) {
+            this.log.info(`Copied ${copied} managed session row(s) from cache.db to runtime.db`, {
+              copied,
+              table: "managed_sessions",
+              event: "runtime.legacy_import",
+            });
+          }
+        } catch (err) {
+          this.log.warn("[registry] legacy managed_sessions copy failed", {
+            event: "runtime.legacy_import_failed",
+            table: "managed_sessions",
+            err,
           });
         }
         try {
-          this.cache = ConversationCache.open(
-            join(this.cacheDir, "cache.db"),
-            this.tailSize,
-            undefined,
-            {
-              filterAgentConversations: !this.includeAgents,
-              includeSubagentSessions: this.featureFlags.subagentSessions,
-              agentEntrypoints: this.agentEntrypoints,
-              onSubagentRow: (parentId) => this.subagentCounts.poke(parentId),
-              onAgentFileDetected: (fp) => {
-                this.fileWatcher.unwatch(fp);
-                // Release the external-tail slot too, otherwise an agent JSONL
-                // holds a capped slot forever with a watcher that's already closed.
-                this.externalTails.delete(canonicalizeFilePath(fp));
-              },
-            },
-          );
-          if (!this.includeAgents) {
-            const result = pruneAgentConversations(this.cache);
-            if (result.pruned > 0 || result.missing > 0) {
-              this.log.info(
-                `Agent conversation prune: scanned=${result.scanned} pruned=${result.pruned} missing=${result.missing}`,
-                { ...result, event: "cache.prune_agents" },
-              );
-            }
-          }
-          this.startupHadCachedRows =
-            this.cache.listConversations({ limit: 0, offset: 0 }).total > 0;
-          const db = this.cache.getDatabase();
-          this.projectsRepo = new ProjectsRepository(db);
-          this.conversationsRepo = new ConversationsRepository(this.cache);
-          this.sessionsRepo = new SessionsRepository(this.sessionStore);
-          // One-time lift of pre-split tables out of cache.db. Never fatal: a
-          // failed copy costs one boot of post-restart visibility, not the
-          // cache. The two are no longer symmetric — managed_sessions is copied
-          // and left behind, devices are MOVED (see importLegacyDevices) — so
-          // they are handled separately rather than through one loop.
-          try {
-            const copied = this.runtimeStore?.importLegacyManagedSessions(db) ?? 0;
-            if (copied > 0) {
-              this.log.info(`Copied ${copied} managed session row(s) from cache.db to runtime.db`, {
-                copied,
-                table: "managed_sessions",
+          const result = this.runtimeStore?.importLegacyDevices(db);
+          if (result && result.copied > 0) {
+            // Says whether the source rows were removed, because this is the
+            // one import that deletes user data — a device label is
+            // user-supplied — and an erasure should leave a trace.
+            this.log.info(
+              `Moved ${result.copied} device row(s) from cache.db to runtime.db` +
+                (result.purged
+                  ? "; removed the cache-side copy"
+                  : "; KEPT the cache-side copy (row count did not match after copy)"),
+              {
+                copied: result.copied,
+                purged: result.purged,
+                table: "devices",
                 event: "runtime.legacy_import",
-              });
-            }
-          } catch (err) {
-            this.log.warn("[registry] legacy managed_sessions copy failed", {
-              event: "runtime.legacy_import_failed",
-              table: "managed_sessions",
-              err,
+              },
+            );
+          }
+        } catch (err) {
+          this.log.warn("[registry] legacy devices move failed", {
+            event: "runtime.legacy_import_failed",
+            table: "devices",
+            err,
+          });
+        }
+        // Rows an older streamer left with project_id null. Before rehydrate, so
+        // a recovered session carries it. Resolves only; never creates a project.
+        try {
+          const projects = this.projectsRepo;
+          const filled = this.managedSessionsRepo?.backfillProjectIds(
+            (projectPath) => projects.getProjectByPath(projectPath)?.id,
+          );
+          if (filled) {
+            this.log.info(`Backfilled project_id on ${filled} managed session row(s)`, {
+              filled,
+              event: "runtime.project_id_backfill",
             });
           }
+        } catch (err) {
+          this.log.warn("[registry] project_id backfill failed", {
+            event: "runtime.project_id_backfill_failed",
+            err,
+          });
+        }
+        this.cacheMetadataRepo = new CacheMetadataRepository(db);
+        // Push state lives in runtime.db (runtime migration 009); move what an
+        // older streamer left in cache.db first. No runtime store, no push.
+        if (this.runtimeStore) {
           try {
-            const result = this.runtimeStore?.importLegacyDevices(db);
-            if (result && result.copied > 0) {
-              // Says whether the source rows were removed, because this is the
-              // one import that deletes user data — a device label is
-              // user-supplied — and an erasure should leave a trace.
+            const result = this.runtimeStore.importLegacyPush(db);
+            if (result.copied > 0) {
               this.log.info(
-                `Moved ${result.copied} device row(s) from cache.db to runtime.db` +
+                `Moved ${result.copied} push row(s) from cache.db to runtime.db` +
                   (result.purged
                     ? "; removed the cache-side copy"
                     : "; KEPT the cache-side copy (row count did not match after copy)"),
-                {
-                  copied: result.copied,
-                  purged: result.purged,
-                  table: "devices",
-                  event: "runtime.legacy_import",
-                },
+                { ...result, table: "push", event: "runtime.legacy_import" },
               );
             }
           } catch (err) {
-            this.log.warn("[registry] legacy devices move failed", {
+            this.log.warn("[registry] legacy push move failed", {
               event: "runtime.legacy_import_failed",
-              table: "devices",
+              table: "push",
               err,
             });
           }
-          // Rows an older streamer left with project_id null. Before rehydrate, so
-          // a recovered session carries it. Resolves only; never creates a project.
-          try {
-            const projects = this.projectsRepo;
-            const filled = this.managedSessionsRepo?.backfillProjectIds(
-              (projectPath) => projects.getProjectByPath(projectPath)?.id,
-            );
-            if (filled) {
-              this.log.info(`Backfilled project_id on ${filled} managed session row(s)`, {
-                filled,
-                event: "runtime.project_id_backfill",
-              });
-            }
-          } catch (err) {
-            this.log.warn("[registry] project_id backfill failed", {
-              event: "runtime.project_id_backfill_failed",
-              err,
-            });
-          }
-          this.cacheMetadataRepo = new CacheMetadataRepository(db);
-          // Push state lives in runtime.db (runtime migration 009); move what an
-          // older streamer left in cache.db first. No runtime store, no push.
-          if (this.runtimeStore) {
-            try {
-              const result = this.runtimeStore.importLegacyPush(db);
-              if (result.copied > 0) {
-                this.log.info(
-                  `Moved ${result.copied} push row(s) from cache.db to runtime.db` +
-                    (result.purged
-                      ? "; removed the cache-side copy"
-                      : "; KEPT the cache-side copy (row count did not match after copy)"),
-                  { ...result, table: "push", event: "runtime.legacy_import" },
-                );
-              }
-            } catch (err) {
-              this.log.warn("[registry] legacy push move failed", {
-                event: "runtime.legacy_import_failed",
-                table: "push",
-                err,
-              });
-            }
-            this.pushRepo = new PushRepository(this.runtimeStore.getDatabase());
-            this.stopPushTokenRetention = startPushTokenRetention(this.pushRepo);
+          this.pushRepo = new PushRepository(this.runtimeStore.getDatabase());
+          this.stopPushTokenRetention = startPushTokenRetention(this.pushRepo);
 
-            this.initLiveActivityPush(this.pushRepo);
-            this.initWaitingInputPush(this.pushRepo);
-          }
-          // Cache-integrity drift monitor. reset_rescan rebuilds from a fresh
-          // scan via the same machinery ?refresh=1 uses (rescanForRefresh).
-          this.cacheMonitor = new CacheIntegrityMonitor(
-            this.cache,
-            this.wsHub,
-            this.log,
-            this.cacheDir,
-            async () => {
-              const scanner = await this.scannerManager.rescanForRefresh();
-              return [...scanner.getMetadataCache().values()] as never;
-            },
-            (operation) => {
-              const reset = this.withWarmup("cache_reset", operation);
-              this.trackCacheWrite(reset);
-              return reset;
-            },
-          );
-          // Watch the active profile dirs (or ~/.claude/projects as fallback) so
-          // new JSONL files created after startup are discovered and the scanner
-          // and cache are invalidated without a restart. projectsDirs() is the
-          // shared source of truth with findJsonlPath's degraded-mode discovery.
-          for (const dir of this.scannerManager.projectsDirs()) {
-            this.fileWatcher.watchDirectory(dir);
-          }
-          // Codex rollouts too (P4.a). Previously only the Claude projects dirs
-          // were watched, so an externally-launched Codex session produced NO
-          // event at all — it never even flipped the scanner-stale flag, making
-          // it strictly pull-only. The roots are date-partitioned
-          // (<root>/YYYY/MM/DD), so watch the root and let chokidar recurse.
-          for (const dir of this.codexRoots) {
-            if (!existsSync(dir)) continue;
-            this.fileWatcher.watchDirectory(dir);
-          }
-          // Cursor agent-transcripts (opt-in cursorRoots, default
-          // ~/.cursor/projects/<slug>/agent-transcripts). Watch only those
-          // folders — chokidar on the projects root also sees canvases and
-          // node_modules and will EMFILE a machine with many Cursor worktrees.
-          for (const transcripts of listCursorTranscriptWatchDirs(this.cursorRoots)) {
-            this.fileWatcher.watchDirectory(transcripts);
-          }
-          // Copilot session-state (<root>/<sessionId>/events.jsonl): external
-          // sessions invalidate the scanner the same way Codex rollouts do.
-          for (const dir of this.copilotRoots) {
-            if (!existsSync(dir)) continue;
-            this.fileWatcher.watchDirectory(dir);
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          // Loud, not swallowed: without the cache every /api/conversations*
-          // request falls back to slower disk-only scans. The most common
-          // cause is a better-sqlite3 ABI mismatch (node_modules built against
-          // a different Node) — name the fix so it isn't rediscovered from a
-          // bare failure. The serve preflight (check-sqlite-abi.ts) catches
-          // the ABI case before we ever get here; this covers a cache that
-          // dies for any other reason mid-run.
-          const abiMismatch =
-            message.includes("NODE_MODULE_VERSION") ||
-            message.includes("was compiled against a different Node.js version");
-          this.log.error(
-            `ConversationCache failed to open — running WITHOUT cache; ` +
-              `/api/conversations, /api/conversations/count and /project-chats serve from disk (degraded).` +
-              (abiMismatch ? ` Fix: npm rebuild better-sqlite3` : "") +
-              ` (${message})`,
-            { error: message, abiMismatch, event: "cache.open_failed" },
-          );
-          // The scanner's persistent index uses the same better-sqlite3 module;
-          // fall back to in-memory scans so requests keep working from disk.
-          this.scannerManager.disablePersistence();
+          this.initLiveActivityPush(this.pushRepo);
+          this.initWaitingInputPush(this.pushRepo);
         }
-        if (this.ptyManager.isRemote()) this.registryBoot.refreshHostedSessionsFromRegistry();
-        // Classify whatever previous runs left behind. Fire-and-forget: it only
-        // populates a diagnostic map, and blocking startup on `ps` probes would
-        // delay the listener for no correctness gain. Runs after the cache block
-        // so it sees any rows the legacy copy just brought across, and outside
-        // it so a cache failure no longer skips reconciliation.
-        //
-        // Each step bails once close() has begun: a stop can land mid-chain,
-        // and anything after teardown would read or write a closed registry.
-        this.bootRecoverySettled = false;
-        this.bootRecovery = this.registryBoot.reconcilePreviousSessions().then(async (v) => {
-          if (this.closing) return;
-          const recoverableRows = this.registryBoot.rehydratePreviousSessions(v);
-          // The session list is complete once rehydration is done; auto-resume
-          // can take as long as it needs without holding the list back.
-          this.bootRecoverySettled = true;
-          await this.registryBoot.autoResumePreviousSessions(recoverableRows);
-          // Last, so retention can never delete a row this boot still wanted:
-          // reconciliation has finished probing, rehydration has finished
-          // seeding, and auto-resume has made its attempts before removal.
-          if (this.closing) return;
-          this.registryBoot.pruneTerminalSessions();
-        });
-        // Opt out of the warm-up scan entirely (test hook). The cache and
-        // repositories above are already open, so conversation endpoints serve an
-        // empty cache instead of throwing; only the scan and its dependent cache
-        // writes are skipped. Must still finish the warm-up bookkeeping, or
-        // close() would await a promise that never settles.
-        if (this.skipStartupWarmup) {
-          this.log.debug?.("startup warm-up scan skipped (skipStartupWarmup)", {
-            event: "cache.warmup_skipped",
-          });
-          this.finishWarmup(0);
-          resolveWarm();
-          return;
+        // Cache-integrity drift monitor. reset_rescan rebuilds from a fresh
+        // scan via the same machinery ?refresh=1 uses (rescanForRefresh).
+        this.cacheMonitor = new CacheIntegrityMonitor(
+          this.cache,
+          this.wsHub,
+          this.log,
+          this.cacheDir,
+          async () => {
+            const scanner = await this.scannerManager.rescanForRefresh();
+            return [...scanner.getMetadataCache().values()] as never;
+          },
+          (operation) => {
+            const reset = this.withWarmup("cache_reset", operation);
+            this.trackCacheWrite(reset);
+            return reset;
+          },
+        );
+        // Watch the active profile dirs (or ~/.claude/projects as fallback) so
+        // new JSONL files created after startup are discovered and the scanner
+        // and cache are invalidated without a restart. projectsDirs() is the
+        // shared source of truth with findJsonlPath's degraded-mode discovery.
+        for (const dir of this.scannerManager.projectsDirs()) {
+          this.fileWatcher.watchDirectory(dir);
         }
-        // Use a dedicated scanner for warm-up, independent of this.scannerManager.current, so
-        // that onConversationChanged invalidations during the scan cannot cause
-        // getScanner() to restart indefinitely and leave the warm-up stuck.
-        const warmupStatCache = this.scannerManager.buildStatCache(null);
-        // Scanner 0.9.4 reads statCache only in non-persistent scans, and a
-        // cold start has none — see the note in ScannerManager.get (#876).
-        const warmupScanner = this.scannerManager.newScanner({ persistent: false });
-        this.scannerManager.track(warmupScanner);
-        // Throttle the per-file onProgress firings to ~one frame per whole
-        // percent (plus the final tick) so a large scan doesn't flood every
-        // WebSocket client with thousands of scan_progress messages.
-        const shouldEmitProgress = createScanProgressThrottle();
-        const scanOpts = {
-          ...(this.scanProfiles ? { profiles: this.scanProfiles } : {}),
-          ...this.scannerManager.codexScanOpts(),
-          ...(warmupStatCache ? { statCache: warmupStatCache } : {}),
-        };
-        const warmupScanStartedAt = Date.now();
-        warmupScanner
-          .scan({
-            ...scanOpts,
-            onProgress: (scanned, total) => {
-              if (shouldEmitProgress(scanned, total)) {
-                this.wsHub.broadcast({ type: "scan_progress", scanned, total });
-              }
-            },
-          })
-          .then(async () => {
-            // "stat-cache" = seeded from the persisted rows (unchanged files
-            // skip the parse); "cold" = no persisted rows, every JSONL parsed.
-            const mode = warmupStatCache ? "stat-cache" : "cold";
-            const durationMs = Date.now() - warmupScanStartedAt;
-            this.log.info(`Warm-up scan finished in ${durationMs}ms (${mode})`, {
-              mode,
-              statCacheEntries: warmupStatCache?.size ?? 0,
-              durationMs,
-              metas: warmupScanner.getMetadataCache().size,
-              event: "cache.warmup_scan_done",
-            });
-            // Adopt the warm-up scan as the live scanner so the first real
-            // request reuses it instead of paying for a second full scan.
-            // Success path only — adopting a scanner whose scan rejected would
-            // pair a broken engine with a resolved scannerReady, making every
-            // later request throw instantly. Guard: only adopt if nothing else
-            // already owns the slot.
-            this.scannerManager.adoptIfUnclaimed(warmupScanner);
-            if (!this.cache) return;
-            const metas = [...warmupScanner.getMetadataCache().values()] as any[];
-            // upsertFromScannerMeta returns IDs of rows actually upserted
-            // (excluding agent JSONLs skipped when includeAgents=false).
-            // Warming tails for filtered-out IDs would hit the
-            // conversation_tail.conversation_id → conversation_meta(id) FK
-            // and abort the whole warm-up before pruneGhostFiles can run.
-            //
-            // Chunked with the same BATCH+setImmediate pattern as the
-            // tail-populate loop below, since upsertFromScannerMeta wraps
-            // the whole call in one synchronous db.transaction with a sync
-            // file read per item and otherwise blocks the event loop for
-            // the whole corpus in one shot.
-            //
-            // A batch of 50 is only as short as its slowest file, and the agent
-            // classification reads a file whole when it holds no `"entrypoint":`
-            // field (every Codex rollout), so a batch of Codex rollouts held the
-            // loop for 165 ms. The size therefore starts at 1, doubles while a
-            // batch stays inside the slice budget and halves when it does not.
-            const UPSERT_BATCH = 50;
-            const SLICE_MS = 20;
-            const upsertedIds = new Set<string>();
-            let upsertSize = 1;
-            for (let i = 0; i < metas.length; ) {
-              const batch = metas.slice(i, i + upsertSize);
-              i += batch.length;
-              const started = performance.now();
-              for (const id of this.cache.upsertFromScannerMeta(batch)) upsertedIds.add(id);
-              upsertSize =
-                performance.now() - started > SLICE_MS
-                  ? Math.max(1, upsertSize >> 1)
-                  : Math.min(UPSERT_BATCH, upsertSize * 2);
-              await new Promise<void>((r) => setImmediate(r));
-            }
-            const tailTargets: Array<{ id: string; filePath: string }> = [];
-            for (const m of metas) {
-              if (!m.filePath) continue;
-              const id =
-                m.sessionId ||
-                m.id
-                  ?.split("/")
-                  .pop()
-                  ?.replace(/\.jsonl$/, "") ||
-                m.id;
-              if (upsertedIds.has(id)) tailTargets.push({ id, filePath: m.filePath });
-            }
-            const BATCH = 50;
-            // A batch of 50 is only as short as its slowest call, so also yield once a
-            // slice has used its time budget (a huge rollout once cost 7 s per call).
-            let sliceStart = performance.now();
-            let tailFailures = 0;
-            for (let i = 0; i < tailTargets.length; i += BATCH) {
-              const batch = tailTargets.slice(i, i + BATCH);
-              for (const t of batch) {
-                try {
-                  this.cache.populateTailFromFile(t.id, t.filePath);
-                } catch (err) {
-                  // Benign race: the live ConversationWatcher runs during
-                  // warm-up, so an active session writing/deleting its JSONL
-                  // fires invalidateByFilePath() → invalidate(id), which deletes
-                  // the conversation_meta row we just upserted. The follow-up
-                  // tail insert then trips the conversation_tail → conversation_meta
-                  // FK. Skipping is correct — the row was invalidated and gets
-                  // re-upserted on the next scan, and pruneGhostFiles (below)
-                  // reconciles any file that was genuinely deleted. We must not
-                  // throw here or pruneGhostFiles never runs. Logged at info (not
-                  // debug) so the failing id+reason is visible by default.
-                  tailFailures += 1;
-                  this.log.info(
-                    `populateTailFromFile skipped for ${t.id}: ${
-                      err instanceof Error ? err.message : String(err)
-                    }`,
-                    { id: t.id, event: "cache.warmup_tail_failed" },
-                  );
-                }
-                if (performance.now() - sliceStart >= SLICE_MS) {
-                  await new Promise<void>((r) => setImmediate(r));
-                  sliceStart = performance.now();
-                }
-              }
-              await new Promise<void>((r) => setImmediate(r));
-              sliceStart = performance.now();
-            }
-            if (tailFailures > 0) {
-              this.log.warn(
-                `Warm-up: ${tailFailures}/${tailTargets.length} tail populates skipped (see info logs for ids)`,
-                {
-                  failures: tailFailures,
-                  total: tailTargets.length,
-                  event: "cache.warmup_tail_failures",
-                },
-              );
-            }
-            // Detect cache/disk drift before the routine ghost prune. If a
-            // pending alert is raised, freeze — skip pruneGhostFiles until a
-            // human resolves it; otherwise prune exactly as before. The
-            // on-disk reconcile below is part of the same write path, so it
-            // stays inside the freeze too.
-            await this.cacheMonitor?.runDetection();
-            if (this.cacheMonitor?.pending) {
-              this.log.warn("Startup ghost prune skipped — cache integrity alert pending", {
-                fingerprint: this.cacheMonitor.pending.fingerprint,
-                event: "cache.prune_ghosts_frozen",
-              });
-            } else {
-              const pruned = this.cache.pruneGhostFiles();
-              this.log.info(`Startup ghost prune: removed ${pruned.length} stale cache rows`, {
-                count: pruned.length,
-                event: "cache.prune_ghosts",
-              });
-              if (this.projectsRepo && this.conversationsRepo && this.cacheMetadataRepo) {
-                refreshConversationCache({
-                  cache: this.cache,
-                  projectsRepo: this.projectsRepo,
-                  conversationsRepo: this.conversationsRepo,
-                  cacheMetadataRepo: this.cacheMetadataRepo,
-                });
-              } else if (this.cacheMetadataRepo) {
-                setCacheMetadata(
-                  this.cacheMetadataRepo,
-                  "conversations_last_indexed_at",
-                  new Date().toISOString(),
-                );
-              }
-            }
-          })
-          .catch((err) => {
-            const message = err instanceof Error ? err.message : String(err);
-            this.log.warn(`Startup cache warm-up failed: ${message}`, {
-              error: message,
-              event: "cache.warmup_failed",
-            });
-          })
-          .finally(() => {
-            this.finishWarmup(0);
-            resolveWarm();
-          });
+        // Codex rollouts too (P4.a). Previously only the Claude projects dirs
+        // were watched, so an externally-launched Codex session produced NO
+        // event at all — it never even flipped the scanner-stale flag, making
+        // it strictly pull-only. The roots are date-partitioned
+        // (<root>/YYYY/MM/DD), so watch the root and let chokidar recurse.
+        for (const dir of this.codexRoots) {
+          if (!existsSync(dir)) continue;
+          this.fileWatcher.watchDirectory(dir);
+        }
+        // Cursor agent-transcripts (opt-in cursorRoots, default
+        // ~/.cursor/projects/<slug>/agent-transcripts). Watch only those
+        // folders — chokidar on the projects root also sees canvases and
+        // node_modules and will EMFILE a machine with many Cursor worktrees.
+        for (const transcripts of listCursorTranscriptWatchDirs(this.cursorRoots)) {
+          this.fileWatcher.watchDirectory(transcripts);
+        }
+        // Copilot session-state (<root>/<sessionId>/events.jsonl): external
+        // sessions invalidate the scanner the same way Codex rollouts do.
+        for (const dir of this.copilotRoots) {
+          if (!existsSync(dir)) continue;
+          this.fileWatcher.watchDirectory(dir);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        // Loud, not swallowed: without the cache every /api/conversations*
+        // request falls back to slower disk-only scans. The most common
+        // cause is a better-sqlite3 ABI mismatch (node_modules built against
+        // a different Node) — name the fix so it isn't rediscovered from a
+        // bare failure. The serve preflight (check-sqlite-abi.ts) catches
+        // the ABI case before we ever get here; this covers a cache that
+        // dies for any other reason mid-run.
+        const abiMismatch =
+          message.includes("NODE_MODULE_VERSION") ||
+          message.includes("was compiled against a different Node.js version");
+        this.log.error(
+          `ConversationCache failed to open — running WITHOUT cache; ` +
+            `/api/conversations, /api/conversations/count and /project-chats serve from disk (degraded).` +
+            (abiMismatch ? ` Fix: npm rebuild better-sqlite3` : "") +
+            ` (${message})`,
+          { error: message, abiMismatch, event: "cache.open_failed" },
+        );
+        // The scanner's persistent index uses the same better-sqlite3 module;
+        // fall back to in-memory scans so requests keep working from disk.
+        this.scannerManager.disablePersistence();
       }
+      if (this.ptyManager.isRemote()) this.registryBoot.refreshHostedSessionsFromRegistry();
+      // Classify whatever previous runs left behind. Fire-and-forget: it only
+      // populates a diagnostic map, and blocking startup on `ps` probes would
+      // delay the listener for no correctness gain. Runs after the cache block
+      // so it sees any rows the legacy copy just brought across, and outside
+      // it so a cache failure no longer skips reconciliation.
+      //
+      // Each step bails once close() has begun: a stop can land mid-chain,
+      // and anything after teardown would read or write a closed registry.
+      this.bootRecoverySettled = false;
+      this.bootRecovery = this.registryBoot.reconcilePreviousSessions().then(async (v) => {
+        if (this.closing) return;
+        const recoverableRows = this.registryBoot.rehydratePreviousSessions(v);
+        // The session list is complete once rehydration is done; auto-resume
+        // can take as long as it needs without holding the list back.
+        this.bootRecoverySettled = true;
+        await this.registryBoot.autoResumePreviousSessions(recoverableRows);
+        // Last, so retention can never delete a row this boot still wanted:
+        // reconciliation has finished probing, rehydration has finished
+        // seeding, and auto-resume has made its attempts before removal.
+        if (this.closing) return;
+        this.registryBoot.pruneTerminalSessions();
+      });
+      // Opt out of the warm-up scan entirely (test hook). The cache and
+      // repositories above are already open, so conversation endpoints serve an
+      // empty cache instead of throwing; only the scan and its dependent cache
+      // writes are skipped. Must still finish the warm-up bookkeeping, or
+      // close() would await a promise that never settles.
+      if (this.skipStartupWarmup) {
+        this.log.debug?.("startup warm-up scan skipped (skipStartupWarmup)", {
+          event: "cache.warmup_skipped",
+        });
+        this.finishWarmup(0);
+        resolveWarm();
+        return;
+      }
+      this.runWarmupScan(resolveWarm);
     });
     // Track the warm-up's scan→cache-write chain so close() can await it.
     this.trackCacheWrite(warmUp);
     if (opts?.awaitReady) await warmUp;
+  }
+
+  // Its own method on purpose: V8 shares one context among the closures of a scope,
+  // so inside listen() every long-lived callback there kept the warm-up scanner
+  // and its whole search index reachable until the process died (#1348).
+  private runWarmupScan(resolveWarm: () => void): void {
+    // Use a dedicated scanner for warm-up, independent of this.scannerManager.current, so
+    // that onConversationChanged invalidations during the scan cannot cause
+    // getScanner() to restart indefinitely and leave the warm-up stuck.
+    const warmupStatCache = this.scannerManager.buildStatCache(null);
+    // Scanner 0.9.4 reads statCache only in non-persistent scans, and a
+    // cold start has none — see the note in ScannerManager.get (#876).
+    const warmupScanner = this.scannerManager.newScanner({ persistent: false });
+    this.scannerManager.track(warmupScanner);
+    // Throttle the per-file onProgress firings to ~one frame per whole
+    // percent (plus the final tick) so a large scan doesn't flood every
+    // WebSocket client with thousands of scan_progress messages.
+    const shouldEmitProgress = createScanProgressThrottle();
+    const scanOpts = {
+      ...(this.scanProfiles ? { profiles: this.scanProfiles } : {}),
+      ...this.scannerManager.codexScanOpts(),
+      ...(warmupStatCache ? { statCache: warmupStatCache } : {}),
+    };
+    const warmupScanStartedAt = Date.now();
+    warmupScanner
+      .scan({
+        ...scanOpts,
+        onProgress: (scanned, total) => {
+          if (shouldEmitProgress(scanned, total)) {
+            this.wsHub.broadcast({ type: "scan_progress", scanned, total });
+          }
+        },
+      })
+      .then(async () => {
+        // "stat-cache" = seeded from the persisted rows (unchanged files
+        // skip the parse); "cold" = no persisted rows, every JSONL parsed.
+        const mode = warmupStatCache ? "stat-cache" : "cold";
+        const durationMs = Date.now() - warmupScanStartedAt;
+        this.log.info(`Warm-up scan finished in ${durationMs}ms (${mode})`, {
+          mode,
+          statCacheEntries: warmupStatCache?.size ?? 0,
+          durationMs,
+          metas: warmupScanner.getMetadataCache().size,
+          event: "cache.warmup_scan_done",
+        });
+        // Adopt the warm-up scan as the live scanner so the first real
+        // request reuses it instead of paying for a second full scan.
+        // Success path only — adopting a scanner whose scan rejected would
+        // pair a broken engine with a resolved scannerReady, making every
+        // later request throw instantly. Guard: only adopt if nothing else
+        // already owns the slot.
+        this.scannerManager.adoptIfUnclaimed(warmupScanner);
+        if (!this.cache) return;
+        const metas = [...warmupScanner.getMetadataCache().values()] as any[];
+        // upsertFromScannerMeta returns IDs of rows actually upserted
+        // (excluding agent JSONLs skipped when includeAgents=false).
+        // Warming tails for filtered-out IDs would hit the
+        // conversation_tail.conversation_id → conversation_meta(id) FK
+        // and abort the whole warm-up before pruneGhostFiles can run.
+        //
+        // Chunked with the same BATCH+setImmediate pattern as the
+        // tail-populate loop below, since upsertFromScannerMeta wraps
+        // the whole call in one synchronous db.transaction with a sync
+        // file read per item and otherwise blocks the event loop for
+        // the whole corpus in one shot.
+        //
+        // A batch of 50 is only as short as its slowest file, and the agent
+        // classification reads a file whole when it holds no `"entrypoint":`
+        // field (every Codex rollout), so a batch of Codex rollouts held the
+        // loop for 165 ms. The size therefore starts at 1, doubles while a
+        // batch stays inside the slice budget and halves when it does not.
+        const UPSERT_BATCH = 50;
+        const SLICE_MS = 20;
+        const upsertedIds = new Set<string>();
+        let upsertSize = 1;
+        for (let i = 0; i < metas.length; ) {
+          const batch = metas.slice(i, i + upsertSize);
+          i += batch.length;
+          const started = performance.now();
+          for (const id of this.cache.upsertFromScannerMeta(batch)) upsertedIds.add(id);
+          upsertSize =
+            performance.now() - started > SLICE_MS
+              ? Math.max(1, upsertSize >> 1)
+              : Math.min(UPSERT_BATCH, upsertSize * 2);
+          await new Promise<void>((r) => setImmediate(r));
+        }
+        const tailTargets: Array<{ id: string; filePath: string }> = [];
+        for (const m of metas) {
+          if (!m.filePath) continue;
+          const id =
+            m.sessionId ||
+            m.id
+              ?.split("/")
+              .pop()
+              ?.replace(/\.jsonl$/, "") ||
+            m.id;
+          if (upsertedIds.has(id)) tailTargets.push({ id, filePath: m.filePath });
+        }
+        const BATCH = 50;
+        // A batch of 50 is only as short as its slowest call, so also yield once a
+        // slice has used its time budget (a huge rollout once cost 7 s per call).
+        let sliceStart = performance.now();
+        let tailFailures = 0;
+        for (let i = 0; i < tailTargets.length; i += BATCH) {
+          const batch = tailTargets.slice(i, i + BATCH);
+          for (const t of batch) {
+            try {
+              this.cache.populateTailFromFile(t.id, t.filePath);
+            } catch (err) {
+              // Benign race: the live ConversationWatcher runs during
+              // warm-up, so an active session writing/deleting its JSONL
+              // fires invalidateByFilePath() → invalidate(id), which deletes
+              // the conversation_meta row we just upserted. The follow-up
+              // tail insert then trips the conversation_tail → conversation_meta
+              // FK. Skipping is correct — the row was invalidated and gets
+              // re-upserted on the next scan, and pruneGhostFiles (below)
+              // reconciles any file that was genuinely deleted. We must not
+              // throw here or pruneGhostFiles never runs. Logged at info (not
+              // debug) so the failing id+reason is visible by default.
+              tailFailures += 1;
+              this.log.info(
+                `populateTailFromFile skipped for ${t.id}: ${
+                  err instanceof Error ? err.message : String(err)
+                }`,
+                { id: t.id, event: "cache.warmup_tail_failed" },
+              );
+            }
+            if (performance.now() - sliceStart >= SLICE_MS) {
+              await new Promise<void>((r) => setImmediate(r));
+              sliceStart = performance.now();
+            }
+          }
+          await new Promise<void>((r) => setImmediate(r));
+          sliceStart = performance.now();
+        }
+        if (tailFailures > 0) {
+          this.log.warn(
+            `Warm-up: ${tailFailures}/${tailTargets.length} tail populates skipped (see info logs for ids)`,
+            {
+              failures: tailFailures,
+              total: tailTargets.length,
+              event: "cache.warmup_tail_failures",
+            },
+          );
+        }
+        // Detect cache/disk drift before the routine ghost prune. If a
+        // pending alert is raised, freeze — skip pruneGhostFiles until a
+        // human resolves it; otherwise prune exactly as before. The
+        // on-disk reconcile below is part of the same write path, so it
+        // stays inside the freeze too.
+        await this.cacheMonitor?.runDetection();
+        if (this.cacheMonitor?.pending) {
+          this.log.warn("Startup ghost prune skipped — cache integrity alert pending", {
+            fingerprint: this.cacheMonitor.pending.fingerprint,
+            event: "cache.prune_ghosts_frozen",
+          });
+        } else {
+          const pruned = this.cache.pruneGhostFiles();
+          this.log.info(`Startup ghost prune: removed ${pruned.length} stale cache rows`, {
+            count: pruned.length,
+            event: "cache.prune_ghosts",
+          });
+          if (this.projectsRepo && this.conversationsRepo && this.cacheMetadataRepo) {
+            refreshConversationCache({
+              cache: this.cache,
+              projectsRepo: this.projectsRepo,
+              conversationsRepo: this.conversationsRepo,
+              cacheMetadataRepo: this.cacheMetadataRepo,
+            });
+          } else if (this.cacheMetadataRepo) {
+            setCacheMetadata(
+              this.cacheMetadataRepo,
+              "conversations_last_indexed_at",
+              new Date().toISOString(),
+            );
+          }
+        }
+      })
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.log.warn(`Startup cache warm-up failed: ${message}`, {
+          error: message,
+          event: "cache.warmup_failed",
+        });
+      })
+      .finally(() => {
+        this.finishWarmup(0);
+        resolveWarm();
+      });
   }
 
   // Bind the HTTP listener, retrying on a transient EADDRINUSE. See the call
