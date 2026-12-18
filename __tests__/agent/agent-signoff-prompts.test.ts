@@ -87,7 +87,7 @@ describe("multi-agent sign-off gates as prompts", () => {
 
   /** A started session with one running turn. */
   const startTurn = async (): Promise<{ id: string; turnId: string }> => {
-    const started = await api("/api/sessions/start", {});
+    const started = await api("/api/sessions/start", { flow: "default" });
     expect(started.status).toBeLessThan(300);
     const id: string = started.body.sessionId ?? started.body.id;
     const input = await api(`/api/sessions/${id}/input`, { text: "question" });

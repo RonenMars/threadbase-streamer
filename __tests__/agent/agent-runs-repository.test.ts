@@ -1,0 +1,84 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AgentRun,
+  AgentRunsRepository,
+  agentRunsFor,
+} from "../../src/db/repositories/agent-runs.repository";
+import { RuntimeStore } from "../../src/db/runtime-store";
+
+let dir: string;
+let store: RuntimeStore;
+let repo: AgentRunsRepository;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tb-agent-runs-"));
+  store = RuntimeStore.open(join(dir, "runtime.db"));
+  repo = new AgentRunsRepository(store.getDatabase());
+});
+
+afterEach(() => {
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function run(overrides: Partial<AgentRun> = {}): AgentRun {
+  return {
+    sessionId: "s1",
+    conversationId: "s1",
+    projectPath: "/work/app",
+    flowName: "build-feature",
+    flowVersion: null,
+    workflowId: "session-s1",
+    retryKey: "key-1",
+    requestHash: "hash-1",
+    status: "started",
+    latestTurnId: null,
+    latestEnding: null,
+    firstMessage: null,
+    definition: null,
+    createdAt: 1_000,
+    ...overrides,
+  };
+}
+
+describe("AgentRunsRepository", () => {
+  it("stores a run and reads it back by session and by retry key", () => {
+    expect(repo.insert(run())).toBe(true);
+    expect(repo.get("s1")).toEqual(run());
+    expect(repo.findByRetryKey("key-1")).toEqual(run());
+    expect(repo.findByRetryKey("other")).toBeNull();
+  });
+
+  it("refuses a second run with the same retry key and keeps the first", () => {
+    expect(repo.insert(run())).toBe(true);
+    expect(repo.insert(run({ sessionId: "s2", requestHash: "hash-2" }))).toBe(false);
+    expect(repo.get("s2")).toBeNull();
+    expect(repo.findByRetryKey("key-1")?.sessionId).toBe("s1");
+  });
+
+  it("allows any number of runs without a retry key", () => {
+    expect(repo.insert(run({ retryKey: null }))).toBe(true);
+    expect(repo.insert(run({ sessionId: "s2", retryKey: null }))).toBe(true);
+    expect(repo.get("s2")?.retryKey).toBeNull();
+  });
+
+  it("round-trips a definition and a first message", () => {
+    const definition = { name: "mine", steps: [{ id: "a", role: "coder" }] };
+    repo.insert(run({ definition, firstMessage: "build it", flowName: null }));
+    expect(repo.get("s1")).toMatchObject({ definition, firstMessage: "build it", flowName: null });
+  });
+
+  it("removes a run, which frees its retry key", () => {
+    repo.insert(run());
+    repo.remove("s1");
+    expect(repo.get("s1")).toBeNull();
+    expect(repo.insert(run({ sessionId: "s2" }))).toBe(true);
+  });
+
+  it("gives one repository per open runtime.db and none without one", () => {
+    expect(agentRunsFor(null)).toBeNull();
+    expect(agentRunsFor(store)).toBe(agentRunsFor(store));
+  });
+});

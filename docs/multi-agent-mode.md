@@ -1,6 +1,7 @@
 # Multi-agent mode
 
-When `--multi-agent-flow` (or `MULTI_AGENT_FLOW=true`) is set, tb-streamer routes user input through a Temporal-orchestrated multi-agent pipeline instead of the node-pty Claude Code session. PTY mode is unreachable from a multi-agent-mode process.
+When `--multi-agent-flow` (or `MULTI_AGENT_FLOW=true`) is set, multi-agent runs are available on this streamer: a session started with a `flow` (or a `definition`) runs through a Temporal-orchestrated multi-agent pipeline instead of a node-pty session.
+Terminal sessions still work alongside them: a start body with neither field makes a PTY session, whatever the flag says.
 
 To compare the two modes side by side, run two tb-streamer processes on different ports — one with the flag, one without.
 
@@ -43,12 +44,19 @@ MULTI_AGENT_FLOW=true PROGRESS_HMAC_SECRET=shared-dev-secret \
 
 ## Runtime API (Plan 3.5)
 
-When `MULTI_AGENT_FLOW=true`, the PTY-oriented endpoints route to the multi-agent path:
+The start body decides the kind of session, and input and stop follow the session:
 
-- `POST /api/sessions/start` accepts `{}` (new conversation) or `{conversationId: string}` (resume), either with an optional `path`: the project directory, relative to the browse root and checked the same way as a PTY start. A resolved path is stored as the session's `projectPath` and passed to `orchestratorWorkflow(sessionId, { projectPath })`, so the worker's repo-aware roles can run there; an invalid path is `INVALID_BODY`. Returns 200 with `{sessionId, conversationId, status: "running"}`. For a new conversation, `conversationId` equals `sessionId`; on resume, `conversationId` is the supplied existing one while `sessionId` is freshly generated.
-- `POST /api/sessions/:id/input` accepts `{text: string}`. Returns 202 with `{turnId, status: "queued"}` on success.
+- `POST /api/sessions/start` with a `flow` (a name from the worker's catalogue; `"default"` is the worker's default flow) or a `definition` (a submitted flow), exactly one of them, makes a multi-agent session.
+  Optional fields: `conversationId` (resume), `path` (the project directory, relative to the browse root and checked the same way as a PTY start), `message` (the first message, sent with the start as its first run) and `idempotencyKey` (1–200 characters).
+  The resolved path is stored as the session's `projectPath` and passed with the flow to `orchestratorWorkflow(sessionId, { projectPath, flow | definition })`; an invalid path or body is `INVALID_BODY`.
+  With a `message`, the workflow is started and sent its first `userInput` in one Temporal call (signal-with-start), and the response carries the run's `turnId`.
+  Returns 200 with `{id, sessionId, conversationId, status: "running"}`. For a new conversation, `conversationId` equals `sessionId`; on resume, `conversationId` is the supplied existing one while `sessionId` is freshly generated.
+  Each start is recorded in `agent_runs` in `runtime.db` before the workflow starts. A repeat with the same `idempotencyKey` and the same request (project, conversation, message, flow or definition) answers with the first session and starts nothing; the same key with a different request is 409 `IDEMPOTENCY_KEY_CONFLICT`.
+  A start that Temporal refuses (503 `TEMPORAL_UNAVAILABLE`) leaves no session and no record, so the same key can be retried.
+  A `flow` or `definition` while `MULTI_AGENT_FLOW` is off is 400 `MULTI_AGENT_DISABLED`.
+- `POST /api/sessions/:id/input` on a multi-agent session accepts `{text: string}`. Returns 202 with `{turnId, status: "queued"}` on success.
 - `POST /api/sessions/:id/stop` and `/kill` cancel the session workflow (`session-<id>`), mark the session `idle` and release its turn lock. Returns 200 with `{event: "stopped", sessionId}`, or `{status: "already_idle"}` for an ended session. A workflow already gone from Temporal still ends the session; 503 `TEMPORAL_UNAVAILABLE` leaves it running. `?delete=true` also soft-deletes the conversation; `?when=idle` needs a PTY and answers 404 in this mode.
-- Both endpoints emit structured error responses `{error, code}` where `code` is one of the values defined in `src/agent/errors.ts`: `SESSION_NOT_FOUND`, `SESSION_HISTORY_FULL`, `SESSION_BUSY`, `INVALID_SESSION_STATE`, `CONVERSATION_NOT_FOUND`, `INPUT_REQUIRED`, `INVALID_BODY`, `TEMPORAL_UNAVAILABLE`, `NOT_APPLICABLE_IN_MULTI_AGENT_MODE`, `INTERNAL_ERROR`. Existing PTY endpoints continue to return unstructured `{error}` only (retrofit deferred — see `tb-multi-agent/docs/plans/structured-error-codes-retrofit.md`).
+- Both endpoints emit structured error responses `{error, code}` where `code` is one of the values defined in `src/agent/errors.ts`: `SESSION_NOT_FOUND`, `SESSION_HISTORY_FULL`, `SESSION_BUSY`, `INVALID_SESSION_STATE`, `CONVERSATION_NOT_FOUND`, `INPUT_REQUIRED`, `INVALID_BODY`, `TEMPORAL_UNAVAILABLE`, `NOT_APPLICABLE_IN_MULTI_AGENT_MODE`, `INTERNAL_ERROR`, `MULTI_AGENT_DISABLED`, `IDEMPOTENCY_KEY_CONFLICT`. Existing PTY endpoints continue to return unstructured `{error}` only (retrofit deferred — see `tb-multi-agent/docs/plans/structured-error-codes-retrofit.md`).
 - **429 `SESSION_BUSY`** is returned when a turn is already in flight for that session; the response body carries `retryAfterMs` (default 1000). Mobile clients should retry after the hint.
 - **413 `SESSION_HISTORY_FULL`** is returned when the composed `UserInputSignal` exceeds the configured payload limit (default 1.5 MB, 75% of Temporal's 2 MB ceiling). The mobile app should branch on this code to prompt "start a new conversation."
 

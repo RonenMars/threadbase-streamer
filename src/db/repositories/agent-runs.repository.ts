@@ -1,0 +1,130 @@
+import type Database from "better-sqlite3";
+import type { RuntimeStore } from "../runtime-store";
+
+/** A multi-agent session the streamer started (`agent_runs`, runtime migration 012). */
+export interface AgentRun {
+  sessionId: string;
+  conversationId: string;
+  projectPath: string;
+  /** The flow's name, or a submitted definition's `name`. */
+  flowName: string | null;
+  flowVersion: string | null;
+  workflowId: string;
+  retryKey: string | null;
+  requestHash: string;
+  status: string;
+  latestTurnId: string | null;
+  latestEnding: string | null;
+  firstMessage: string | null;
+  definition: unknown;
+  /** Epoch milliseconds. */
+  createdAt: number;
+}
+
+interface AgentRunRow {
+  session_id: string;
+  conversation_id: string;
+  project_path: string;
+  flow_name: string | null;
+  flow_version: string | null;
+  workflow_id: string;
+  retry_key: string | null;
+  request_hash: string;
+  status: string;
+  latest_turn_id: string | null;
+  latest_ending: string | null;
+  first_message: string | null;
+  definition: string | null;
+  created_at: number;
+}
+
+function toRun(r: AgentRunRow | undefined): AgentRun | null {
+  if (!r) return null;
+  return {
+    sessionId: r.session_id,
+    conversationId: r.conversation_id,
+    projectPath: r.project_path,
+    flowName: r.flow_name,
+    flowVersion: r.flow_version,
+    workflowId: r.workflow_id,
+    retryKey: r.retry_key,
+    requestHash: r.request_hash,
+    status: r.status,
+    latestTurnId: r.latest_turn_id,
+    latestEnding: r.latest_ending,
+    firstMessage: r.first_message,
+    definition: r.definition === null ? null : JSON.parse(r.definition),
+    createdAt: r.created_at,
+  };
+}
+
+export class AgentRunsRepository {
+  private readonly stmts;
+
+  constructor(db: Database.Database) {
+    this.stmts = {
+      // DO NOTHING on a taken retry key, so two concurrent starts with one key
+      // cannot both win: the loser reads the winner's row instead.
+      insert: db.prepare(`
+        INSERT INTO agent_runs (
+          session_id, conversation_id, project_path, flow_name, flow_version, workflow_id,
+          retry_key, request_hash, status, latest_turn_id, latest_ending, first_message,
+          definition, created_at
+        ) VALUES (
+          @session_id, @conversation_id, @project_path, @flow_name, @flow_version, @workflow_id,
+          @retry_key, @request_hash, @status, @latest_turn_id, @latest_ending, @first_message,
+          @definition, @created_at
+        ) ON CONFLICT (retry_key) DO NOTHING`),
+      get: db.prepare("SELECT * FROM agent_runs WHERE session_id = ?"),
+      byRetryKey: db.prepare("SELECT * FROM agent_runs WHERE retry_key = ?"),
+      remove: db.prepare("DELETE FROM agent_runs WHERE session_id = ?"),
+    };
+  }
+
+  /** False when another run already holds `run.retryKey`; nothing is written then. */
+  insert(run: AgentRun): boolean {
+    const result = this.stmts.insert.run({
+      session_id: run.sessionId,
+      conversation_id: run.conversationId,
+      project_path: run.projectPath,
+      flow_name: run.flowName,
+      flow_version: run.flowVersion,
+      workflow_id: run.workflowId,
+      retry_key: run.retryKey,
+      request_hash: run.requestHash,
+      status: run.status,
+      latest_turn_id: run.latestTurnId,
+      latest_ending: run.latestEnding,
+      first_message: run.firstMessage,
+      definition: run.definition == null ? null : JSON.stringify(run.definition),
+      created_at: run.createdAt,
+    });
+    return result.changes === 1;
+  }
+
+  get(sessionId: string): AgentRun | null {
+    return toRun(this.stmts.get.get(sessionId) as AgentRunRow | undefined);
+  }
+
+  findByRetryKey(retryKey: string): AgentRun | null {
+    return toRun(this.stmts.byRetryKey.get(retryKey) as AgentRunRow | undefined);
+  }
+
+  remove(sessionId: string): void {
+    this.stmts.remove.run(sessionId);
+  }
+}
+
+const repos = new WeakMap<Database.Database, AgentRunsRepository>();
+
+/** One repository per open runtime.db. */
+export function agentRunsFor(store: RuntimeStore | null): AgentRunsRepository | null {
+  const db = store?.getDatabase();
+  if (!db) return null;
+  let repo = repos.get(db);
+  if (!repo) {
+    repo = new AgentRunsRepository(db);
+    repos.set(db, repo);
+  }
+  return repo;
+}

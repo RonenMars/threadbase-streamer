@@ -6,7 +6,7 @@
 // lives in @threadbase-sh/agent-types.
 
 import type { Client } from "@temporalio/client";
-import type { GateAnswerSignal, UserInputSignal } from "@threadbase-sh/agent-types";
+import type { FlowDefinition, GateAnswerSignal, UserInputSignal } from "@threadbase-sh/agent-types";
 
 // `defineSignal` / `defineQuery` only ship in `@temporalio/workflow` (a worker-
 // side package we deliberately do NOT pull into the streamer). The handle
@@ -31,9 +31,18 @@ const stageQuery = { type: "query", name: "stage" } as unknown as {
 
 const ORCHESTRATOR_WORKFLOW_TYPE = "orchestratorWorkflow";
 
+export interface StartSessionOpts {
+  /** Lets the worker's repo-aware roles run in that directory. */
+  projectPath?: string;
+  /** A flow from the worker's catalogue; `definition` takes its place for a submitted one. */
+  flow?: string;
+  definition?: FlowDefinition;
+  /** Sent as the first `userInput` in the same call that starts the workflow. */
+  firstInput?: UserInputSignal;
+}
+
 export interface AgentClient {
-  /** `projectPath` lets the worker's repo-aware roles run in that directory. */
-  startSession(sessionId: string, opts?: { projectPath?: string }): Promise<string>;
+  startSession(sessionId: string, opts?: StartSessionOpts): Promise<string>;
   sendUserInput(sessionId: string, payload: UserInputSignal): Promise<void>;
   /** The gate belongs to the turn's child workflow (`turn-<turnId>`), not the session. */
   sendGateAnswer(turnId: string, payload: GateAnswerSignal): Promise<void>;
@@ -50,13 +59,26 @@ const sessionWorkflowId = (sessionId: string): string => `session-${sessionId}`;
 
 export function createAgentClient({ temporalClient, taskQueue }: AgentClientOpts): AgentClient {
   return {
-    async startSession(sessionId: string, opts?: { projectPath?: string }): Promise<string> {
-      const handle = await temporalClient.workflow.start(ORCHESTRATOR_WORKFLOW_TYPE, {
+    async startSession(sessionId: string, opts: StartSessionOpts = {}): Promise<string> {
+      const { firstInput, ...rest } = opts;
+      const workflowOpts = Object.fromEntries(
+        Object.entries(rest).filter(([, v]) => v !== undefined),
+      );
+      const options = {
         taskQueue,
         workflowId: sessionWorkflowId(sessionId),
-        args: opts?.projectPath ? [sessionId, { projectPath: opts.projectPath }] : [sessionId],
+        args: Object.keys(workflowOpts).length ? [sessionId, workflowOpts] : [sessionId],
         workflowIdReusePolicy: "REJECT_DUPLICATE",
-      } as any);
+      };
+      // One call, so a start can never leave a workflow waiting for a first
+      // message the streamer failed to send.
+      const handle = firstInput
+        ? await temporalClient.workflow.signalWithStart(ORCHESTRATOR_WORKFLOW_TYPE, {
+            ...options,
+            signal: userInputSignal,
+            signalArgs: [firstInput],
+          } as any)
+        : await temporalClient.workflow.start(ORCHESTRATOR_WORKFLOW_TYPE, options as any);
       return handle.workflowId;
     },
     async sendUserInput(sessionId: string, payload: UserInputSignal): Promise<void> {

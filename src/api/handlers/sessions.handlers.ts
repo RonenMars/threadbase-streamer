@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
 import type { ConversationWriter } from "../../agent/conversation-writer";
+import { AgentErrorCode, agentErrorResponse } from "../../agent/errors";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
@@ -23,6 +24,7 @@ import type { ClaudeFlagValues, EffortLevel, PermissionMode } from "../../claude
 import { listClaudeSkills } from "../../claude-skills";
 import type { ConversationCache } from "../../conversation-cache";
 import type { createPool } from "../../db";
+import type { AgentRunsRepository } from "../../db/repositories/agent-runs.repository";
 import type { SessionPeerNamesRepository } from "../../db/repositories/session-peer-names.repository";
 import { recordUpload } from "../../db/upload-records";
 import { MAX_UPLOAD_RECORD_BYTES } from "../../e2ee/record";
@@ -62,7 +64,11 @@ import { rateLimitKey } from "../../relay/ingress";
 import type { ScannerManager } from "../../scanner-manager";
 import { HandoffSessionSchema } from "../../schemas/handoffSession.schema";
 import { type Prompt, type PromptAnswer, PromptAnswerSchema } from "../../schemas/prompt.schema";
-import { AdditionalPathsSchema, MAX_ADDITIONAL_PATHS } from "../../schemas/sessionStart.schema";
+import {
+  AdditionalPathsSchema,
+  isAgentStartBody,
+  MAX_ADDITIONAL_PATHS,
+} from "../../schemas/sessionStart.schema";
 import type { ResumeFailure, ResumeOutcome } from "../../server";
 import type { PendingPermission, PendingQuestion } from "../../server-wiring";
 import { classifyConversationFile } from "../../services/conversations/classification";
@@ -400,6 +406,8 @@ export type SessionHandlersDeps = {
   agentConfig: AgentConfig;
   agentClient: AgentClient | null;
   conversationWriter: ConversationWriter | null;
+  /** Late-bound like `cache`: runtime.db opens during listen(). */
+  agentRuns: () => AgentRunsRepository | null;
   defaultSystemPrompt: string;
   codexSystemPromptEnabled: boolean;
   cacheDir: string;
@@ -1365,7 +1373,8 @@ export class SessionHandlers {
       json(res, 429, { error: "Too many input requests for this session. Please slow down." });
       return;
     }
-    if (this.agentConfig.enabled) {
+    // A multi-agent session holds a turn lock (null or an id); a PTY one has none.
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const body = await readBody(req);
       const cache = this.cache;
       if (!cache) {
@@ -1378,8 +1387,7 @@ export class SessionHandlers {
       const result = await handleSendAgentInput(sessionId, body, {
         sessionStore: this.sessionStore,
         cache,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
         agentConfig: this.agentConfig,
         conversationWriter: this.deps.conversationWriter,
       });
@@ -3140,11 +3148,10 @@ export class SessionHandlers {
       return;
     }
     const deleteAfter = opts.delete ?? false;
-    if (this.agentConfig.enabled) {
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const result = await handleEndAgentSession(sessionId, {
         sessionStore: this.sessionStore,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
       });
       if (result.body.event === "stopped") {
         bestEffort(sessionId, "session_stopped", () =>
@@ -3788,12 +3795,26 @@ export class SessionHandlers {
       });
       return;
     }
-    if (this.agentConfig.enabled) {
-      const body = await readBody(req);
+    const body = await readBody(req);
+    if (isAgentStartBody(body)) {
+      const agentRuns = this.deps.agentRuns();
+      if (!agentRuns) {
+        json(
+          res,
+          503,
+          agentErrorResponse(
+            AgentErrorCode.INTERNAL_ERROR,
+            "The session registry is not available",
+          ),
+        );
+        return;
+      }
       const result = await handleStartAgentSession(body, {
         sessionStore: this.sessionStore,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
+        agentRuns,
+        cache: this.cache,
+        conversationWriter: this.deps.conversationWriter ?? undefined,
         conversationsDir: this.cacheDir ? join(dirname(this.cacheDir), "conversations") : "",
         agentConfig: this.agentConfig,
         resolveProjectPath: (path) =>
@@ -3809,7 +3830,6 @@ export class SessionHandlers {
       }
       return;
     }
-    const body = await readBody(req);
     const { path: relativePath, provider: requestedProvider, systemPrompt: clientPrompt } = body;
 
     let idempotencyKey: string | undefined;

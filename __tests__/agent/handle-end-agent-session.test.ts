@@ -70,7 +70,7 @@ describe("handleEndAgentSession", () => {
 
 describe("POST /:id/kill and /:id/stop in multi-agent mode", () => {
   function setup() {
-    const { sessionStore, agentClient, stored } = makeDeps({});
+    const { sessionStore, agentClient, stored } = makeDeps({ currentTurnId: null });
     const broadcasts: WSMessage[] = [];
     const deps = {
       agentConfig: { enabled: true },

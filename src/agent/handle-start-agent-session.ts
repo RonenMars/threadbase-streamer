@@ -3,30 +3,41 @@
 // Pure function (deps + body in, response out) for multi-agent session
 // creation. Server.ts wraps this in HTTP plumbing.
 
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { FlowDefinition, UserInputSignal } from "@threadbase-sh/agent-types";
 import { nanoid } from "nanoid"; // already a transitive dep of tb-streamer
+import type { ConversationCache } from "../conversation-cache";
+import type { AgentRun, AgentRunsRepository } from "../db/repositories/agent-runs.repository";
+import { getLogger } from "../logger";
+import { AgentStartBodySchema } from "../schemas/sessionStart.schema";
 import type { ManagedSession } from "../types";
-import type { AgentClient } from "./agent-client";
+import type { AgentClient, StartSessionOpts } from "./agent-client";
 import type { AgentConfig } from "./agent-config";
+import type { ConversationWriter } from "./conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "./errors";
+import { mapTailToConversationTurns } from "./history-mapper";
+import { measureSignalPayload } from "./payload-guard";
 
-export interface StartSessionBody {
-  conversationId?: string;
-  /** The project directory, relative to the browse root, as on a PTY start. */
-  path?: string;
-}
+const log = getLogger("agent-start");
 
 export interface StartAgentSessionDeps {
   sessionStore: {
     addManaged: (session: ManagedSession) => void;
     initAgentSession: (sessionId: string, dedupeCapacity: number) => void;
+    removeManaged: (sessionId: string) => boolean;
+    getManaged: (sessionId: string) => ManagedSession | null | undefined;
   };
-  agentClient: AgentClient;
+  /** Null while multi-agent runs are off. */
+  agentClient: AgentClient | null;
   conversationsDir: string;
   agentConfig: AgentConfig;
   /** Resolves a body `path` the way a PTY start does; throws when it is not allowed. */
   resolveProjectPath: (path: string) => Promise<string>;
+  agentRuns: Pick<AgentRunsRepository, "insert" | "findByRetryKey" | "remove">;
+  cache: Pick<ConversationCache, "getConversationTail"> | null;
+  conversationWriter?: Pick<ConversationWriter, "appendUserTurn">;
 }
 
 export interface StartAgentSessionResult {
@@ -34,32 +45,28 @@ export interface StartAgentSessionResult {
   body: Record<string, unknown>;
 }
 
-const BODY_KEYS = ["conversationId", "path"];
-/** Sent by the mobile app on every start; a multi-agent session has no use for them. */
-const IGNORED_KEYS = ["projectName", "provider", "additionalPaths"];
-
-/**
- * Validate body shape. Accept `{}`, with an optional `conversationId` and an
- * optional `path`, each a non-empty string. Anything else is `INVALID_BODY`.
- */
-function validateBody(
-  body: unknown,
-): { ok: true; conversationId: string | null; path: string | null } | { ok: false } {
-  if (body === null || body === undefined || typeof body !== "object") {
-    return { ok: false };
-  }
-  const fields = body as Record<string, unknown>;
-  for (const [key, v] of Object.entries(fields)) {
-    if (IGNORED_KEYS.includes(key)) continue;
-    // An empty `path` is the browse root itself, which the mobile Browse screen sends.
-    if (!BODY_KEYS.includes(key) || typeof v !== "string" || (v.length === 0 && key !== "path")) {
-      return { ok: false };
-    }
-  }
+/** What a repeated retry key answers with: the session the first request made. */
+function repeatResult(run: AgentRun, deps: StartAgentSessionDeps): StartAgentSessionResult {
+  const session = deps.sessionStore.getManaged(run.sessionId);
   return {
-    ok: true,
-    conversationId: (fields.conversationId as string | undefined) ?? null,
-    path: (fields.path as string | undefined) ?? null,
+    status: 200,
+    body: {
+      id: run.sessionId,
+      sessionId: run.sessionId,
+      conversationId: run.conversationId,
+      status: session?.status ?? "idle",
+      ...(run.latestTurnId && { turnId: run.latestTurnId }),
+    },
+  };
+}
+
+function conflictResult(): StartAgentSessionResult {
+  return {
+    status: 409,
+    body: agentErrorResponse(
+      AgentErrorCode.IDEMPOTENCY_KEY_CONFLICT,
+      "This idempotencyKey was used for a different request",
+    ),
   };
 }
 
@@ -67,36 +74,50 @@ export async function handleStartAgentSession(
   body: unknown,
   deps: StartAgentSessionDeps,
 ): Promise<StartAgentSessionResult> {
-  const parsed = validateBody(body);
-  if (!parsed.ok) {
+  const parsed = AgentStartBodySchema.safeParse(body ?? {});
+  if (!parsed.success) {
     return {
       status: 400,
       body: agentErrorResponse(
         AgentErrorCode.INVALID_BODY,
-        "Body must be {} with an optional conversationId and path, each a string",
+        `Invalid start body: ${parsed.error.issues[0]?.message}`,
       ),
     };
   }
+  const { flow, message, idempotencyKey } = parsed.data;
+  const definition = parsed.data.definition as FlowDefinition | undefined;
 
-  let conversationId = parsed.conversationId;
-  if (conversationId) {
+  // The server builds a client only while MULTI_AGENT_FLOW is on.
+  if (!deps.agentClient) {
+    return {
+      status: 400,
+      body: agentErrorResponse(
+        AgentErrorCode.MULTI_AGENT_DISABLED,
+        "Multi-agent runs are not enabled on this streamer",
+      ),
+    };
+  }
+  const agentClient = deps.agentClient;
+
+  const requestedConversationId = parsed.data.conversationId ?? null;
+  if (requestedConversationId) {
     // Resume — JSONL must exist
-    const jsonlPath = join(deps.conversationsDir, `${conversationId}.jsonl`);
+    const jsonlPath = join(deps.conversationsDir, `${requestedConversationId}.jsonl`);
     if (!existsSync(jsonlPath)) {
       return {
         status: 404,
         body: agentErrorResponse(
           AgentErrorCode.CONVERSATION_NOT_FOUND,
-          `No conversation found for id ${conversationId}`,
+          `No conversation found for id ${requestedConversationId}`,
         ),
       };
     }
   }
 
   let projectPath = "";
-  if (parsed.path !== null) {
+  if (parsed.data.path !== undefined) {
     try {
-      projectPath = await deps.resolveProjectPath(parsed.path);
+      projectPath = await deps.resolveProjectPath(parsed.data.path);
     } catch (err) {
       return {
         status: 400,
@@ -108,12 +129,80 @@ export async function handleStartAgentSession(
     }
   }
 
+  // A reused key must name the same request, or it is a client bug, not a retry.
+  const requestHash = createHash("sha256")
+    .update(
+      JSON.stringify([projectPath, requestedConversationId, message ?? null, flow ?? definition]),
+    )
+    .digest("hex");
+  if (idempotencyKey) {
+    const existing = deps.agentRuns.findByRetryKey(idempotencyKey);
+    if (existing) {
+      return existing.requestHash === requestHash ? repeatResult(existing, deps) : conflictResult();
+    }
+  }
+
   const sessionId = nanoid();
-  if (!conversationId) conversationId = sessionId;
+  const conversationId = requestedConversationId ?? sessionId;
+
+  // The first message rides on the start (one Temporal call), so it is
+  // measured here, before anything is recorded.
+  let firstInput: UserInputSignal | undefined;
+  if (message) {
+    const tail = requestedConversationId
+      ? (deps.cache?.getConversationTail(conversationId) ?? null)
+      : null;
+    firstInput = {
+      turnId: nanoid(),
+      prompt: message,
+      conversationHistory: mapTailToConversationTurns(tail),
+    };
+    const measurement = measureSignalPayload(firstInput, deps.agentConfig.payload.limitBytes);
+    if (measurement.exceedsLimit) {
+      return {
+        status: 413,
+        body: agentErrorResponse(
+          AgentErrorCode.SESSION_HISTORY_FULL,
+          "Conversation history exceeds payload limit",
+          {
+            limitBytes: deps.agentConfig.payload.limitBytes,
+            observedBytes: measurement.bytes,
+          },
+        ),
+      };
+    }
+  }
+
+  // Written before the workflow starts, so a retry that lands while this one
+  // is still starting finds it.
+  const inserted = deps.agentRuns.insert({
+    sessionId,
+    conversationId,
+    projectPath,
+    flowName: flow ?? definition?.name ?? null,
+    flowVersion: definition?.version != null ? String(definition.version) : null,
+    workflowId: `session-${sessionId}`,
+    retryKey: idempotencyKey ?? null,
+    requestHash,
+    status: "started",
+    latestTurnId: firstInput?.turnId ?? null,
+    latestEnding: null,
+    firstMessage: null,
+    definition: null,
+    createdAt: Date.now(),
+  });
+  if (!inserted && idempotencyKey) {
+    // A concurrent request with the same key won the insert.
+    const winner = deps.agentRuns.findByRetryKey(idempotencyKey);
+    if (winner) {
+      return winner.requestHash === requestHash ? repeatResult(winner, deps) : conflictResult();
+    }
+  }
 
   // Build a minimal ManagedSession. PTY-specific fields stay undefined/null;
   // the spec (§3.3) says they're returned as null in multi-agent mode.
-  const now = new Date();
+  // `currentTurnId` is the turn lock: a first message takes it now, so an
+  // input that races the start gets SESSION_BUSY.
   const session: ManagedSession = {
     id: sessionId,
     conversationId,
@@ -121,20 +210,27 @@ export async function handleStartAgentSession(
     projectName: "",
     branch: "",
     status: "running",
-    startedAt: now,
+    startedAt: new Date(),
     completedAt: null,
     promptCount: 0,
     lastOutput: "",
-    currentTurnId: null,
+    currentTurnId: firstInput?.turnId ?? null,
   };
 
+  const startOpts: StartSessionOpts = {
+    ...(projectPath && { projectPath }),
+    ...(flow !== undefined ? { flow } : { definition }),
+    ...(firstInput && { firstInput }),
+  };
+  const sentAt = Date.now();
   try {
     deps.sessionStore.addManaged(session);
     deps.sessionStore.initAgentSession(sessionId, deps.agentConfig.dedupe.perSessionCapacity);
-    await (projectPath
-      ? deps.agentClient.startSession(sessionId, { projectPath })
-      : deps.agentClient.startSession(sessionId));
+    await agentClient.startSession(sessionId, startOpts);
   } catch (err) {
+    // Nothing started: leave no session and free the retry key.
+    deps.sessionStore.removeManaged(sessionId);
+    deps.agentRuns.remove(sessionId);
     const message = err instanceof Error ? err.message : "Temporal unavailable";
     return {
       status: 503,
@@ -142,9 +238,30 @@ export async function handleStartAgentSession(
     };
   }
 
+  if (firstInput) {
+    session.promptCount = 1;
+    try {
+      await deps.conversationWriter?.appendUserTurn({
+        sessionId,
+        turnId: firstInput.turnId,
+        content: firstInput.prompt,
+        timestamp: sentAt,
+      });
+    } catch (err) {
+      // The worker has the prompt, so the request still succeeded.
+      log.warn("could not save the user turn", { sessionId, turnId: firstInput.turnId, err });
+    }
+  }
+
   return {
     status: 200,
     // `id` is what the mobile app routes by; `sessionId` stays for existing consumers.
-    body: { id: sessionId, sessionId, conversationId, status: "running" },
+    body: {
+      id: sessionId,
+      sessionId,
+      conversationId,
+      status: "running",
+      ...(firstInput && { turnId: firstInput.turnId }),
+    },
   };
 }

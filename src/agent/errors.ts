@@ -15,6 +15,10 @@ export const AgentErrorCode = {
   TEMPORAL_UNAVAILABLE: "TEMPORAL_UNAVAILABLE",
   NOT_APPLICABLE_IN_MULTI_AGENT_MODE: "NOT_APPLICABLE_IN_MULTI_AGENT_MODE",
   INTERNAL_ERROR: "INTERNAL_ERROR",
+  // A start named a flow while this streamer has multi-agent runs off.
+  MULTI_AGENT_DISABLED: "MULTI_AGENT_DISABLED",
+  // A start reused an idempotencyKey with a different request.
+  IDEMPOTENCY_KEY_CONFLICT: "IDEMPOTENCY_KEY_CONFLICT",
 } as const;
 
 export type AgentErrorCode = (typeof AgentErrorCode)[keyof typeof AgentErrorCode];

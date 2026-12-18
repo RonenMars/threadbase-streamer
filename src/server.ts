@@ -73,6 +73,7 @@ import {
   listCursorTranscriptWatchDirs,
 } from "./cursor-transcript-watch";
 import { createPool, getDbConfig, maskConnectionString, runMigrations } from "./db";
+import { agentRunsFor } from "./db/repositories/agent-runs.repository";
 import { CacheMetadataRepository } from "./db/repositories/cacheMetadata.repository";
 import { ConversationsRepository } from "./db/repositories/conversations.repository";
 import { DevicesRepository } from "./db/repositories/devices.repository";
@@ -1017,6 +1018,7 @@ export class StreamerServer {
       agentConfig: this.agentConfig,
       agentClient: this.agentClient,
       conversationWriter,
+      agentRuns: () => agentRunsFor(this.runtimeStore),
       defaultSystemPrompt: this.defaultSystemPrompt,
       codexSystemPromptEnabled: this.codexSystemPromptEnabled,
       cacheDir: this.cacheDir,

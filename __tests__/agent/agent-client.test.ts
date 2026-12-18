@@ -11,11 +11,16 @@ function makeFakeTemporalClient() {
   const cancel = vi.fn(async () => undefined);
   const query = vi.fn(async () => "idle");
 
+  const signalWithStart = vi.fn(async (_wf: unknown, opts: any) => ({
+    workflowId: opts.workflowId,
+  }));
+
   const handle = { signal, cancel, query };
 
   return {
     workflow: {
       start,
+      signalWithStart,
       getHandle: vi.fn(() => handle),
     },
     __spies: {
@@ -55,6 +60,40 @@ describe("AgentClient", () => {
       "sess_path",
       { projectPath: "/work/repo" },
     ]);
+  });
+
+  it("startSession passes the flow, or a definition, in the workflow options", async () => {
+    const fake = makeFakeTemporalClient();
+    const client = createAgentClient({ temporalClient: fake as any, taskQueue: "agent-tasks" });
+
+    await client.startSession("s1", { projectPath: "/work/repo", flow: "build-feature" });
+    expect(fake.workflow.start.mock.calls[0]?.[1].args).toEqual([
+      "s1",
+      { projectPath: "/work/repo", flow: "build-feature" },
+    ]);
+
+    const definition = { name: "mine", steps: [{ id: "a", role: "coder" }] };
+    await client.startSession("s2", { definition: definition as any });
+    expect(fake.workflow.start.mock.calls[1]?.[1].args).toEqual(["s2", { definition }]);
+  });
+
+  it("startSession with a first input starts the workflow and signals it in one call", async () => {
+    const fake = makeFakeTemporalClient();
+    const client = createAgentClient({ temporalClient: fake as any, taskQueue: "agent-tasks" });
+    const firstInput: UserInputSignal = { turnId: "t1", prompt: "go", conversationHistory: [] };
+
+    const wfId = await client.startSession("s1", { flow: "build-feature", firstInput });
+    expect(wfId).toBe("session-s1");
+    expect(fake.workflow.start).not.toHaveBeenCalled();
+    expect(fake.workflow.signalWithStart).toHaveBeenCalledOnce();
+    const [type, opts] = fake.workflow.signalWithStart.mock.calls[0] as [string, any];
+    expect(type).toBe("orchestratorWorkflow");
+    expect(opts.workflowId).toBe("session-s1");
+    expect(opts.taskQueue).toBe("agent-tasks");
+    expect(opts.workflowIdReusePolicy).toBe("REJECT_DUPLICATE");
+    expect(opts.args).toEqual(["s1", { flow: "build-feature" }]);
+    expect(opts.signal.name).toBe("userInput");
+    expect(opts.signalArgs).toEqual([firstInput]);
   });
 
   it("sendUserInput signals the right handle with the userInput payload", async () => {
