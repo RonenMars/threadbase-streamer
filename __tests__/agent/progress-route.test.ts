@@ -564,6 +564,21 @@ describe("progress route: a card that needs the person sends a push", () => {
     });
   }
 
+  it("the push goes out after the card is set, so a tap on it finds the card", async () => {
+    const { deps } = withNotifier();
+    const notifier = deps.waitingInputNotifier();
+    const seen: unknown[] = [];
+    vi.spyOn(notifier, "onPrompt").mockImplementation(async (_s, _k, open) => {
+      if (open)
+        seen.push([
+          deps.pendingPermission.get("sess_t")?.gateId,
+          deps.broadcastSpy.mock.calls.length,
+        ]);
+    });
+    await gate(deps, "e1");
+    expect(seen).toEqual([["g1", 1]]);
+  });
+
   it("a card asked again under a new gate sends a new push", async () => {
     const { deps, send } = withNotifier();
     await gate(deps, "e1");
