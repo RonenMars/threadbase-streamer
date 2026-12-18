@@ -2220,6 +2220,8 @@ export class StreamerServer {
         this.scannerManager.disablePersistence();
       }
       if (this.ptyManager.isRemote()) this.registryBoot.refreshHostedSessionsFromRegistry();
+      // Before the listener binds: the worker treats a progress 404 as final.
+      this.sessionHandlers.recoverAgentRuns();
       // Classify whatever previous runs left behind. Fire-and-forget: it only
       // populates a diagnostic map, and blocking startup on `ps` probes would
       // delay the listener for no correctness gain. Runs after the cache block

@@ -51,6 +51,14 @@ describe("AgentRunsRepository", () => {
     expect(repo.findByRetryKey("other")).toBeNull();
   });
 
+  it("lists the sessions still open and leaves out an ended one", () => {
+    repo.insert(run());
+    repo.insert(run({ sessionId: "s2", retryKey: "key-2" }));
+    repo.recordStatus("s1", "ended");
+    expect(repo.get("s1")?.status).toBe("ended");
+    expect(repo.listOpen().map((r) => r.sessionId)).toEqual(["s2"]);
+  });
+
   it("refuses a second run with the same retry key and keeps the first", () => {
     expect(repo.insert(run())).toBe(true);
     expect(repo.insert(run({ sessionId: "s2", requestHash: "hash-2" }))).toBe(false);

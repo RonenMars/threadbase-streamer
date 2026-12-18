@@ -178,3 +178,71 @@ export function reconcileRun(
   const view = deps.getView(sessionId);
   if (view) deps.wsHub.broadcast({ type: "session_update", session: view } as WSMessage);
 }
+
+/**
+ * At boot, before the progress route takes posts: every session runtime.db
+ * still has open goes back in the store, because the worker's sender treats a
+ * 404 for an unknown session as final. A run with no ending keeps the turn
+ * lock until a read of its state says otherwise. Returns the ids registered.
+ */
+export function registerOpenRuns(deps: {
+  sessionStore: {
+    getManaged: (sessionId: string) => ManagedSession | null;
+    addManaged: (session: ManagedSession) => void;
+    initAgentSession: (sessionId: string, dedupeCapacity: number) => void;
+  };
+  agentRuns: Pick<AgentRunsRepository, "listOpen">;
+  dedupeCapacity: number;
+}): string[] {
+  const ids: string[] = [];
+  for (const row of deps.agentRuns.listOpen()) {
+    if (deps.sessionStore.getManaged(row.sessionId)) continue;
+    const inFlight = row.latestTurnId && !row.latestEnding ? row.latestTurnId : null;
+    deps.sessionStore.addManaged({
+      id: row.sessionId,
+      conversationId: row.conversationId,
+      projectPath: row.projectPath,
+      projectName: "",
+      branch: "",
+      status: inFlight ? "running" : "waiting_input",
+      startedAt: new Date(row.createdAt),
+      completedAt: null,
+      promptCount: 0,
+      lastOutput: "",
+      currentTurnId: inFlight,
+      ...(row.latestEnding && { ending: row.latestEnding as ManagedSession["ending"] }),
+    });
+    deps.sessionStore.initAgentSession(row.sessionId, deps.dedupeCapacity);
+    ids.push(row.sessionId);
+  }
+  return ids;
+}
+
+/** Boot reread backoff: about 45 minutes in all, after which the run route's reads take over. */
+export const RUN_REFRESH_DELAYS_MS = [5_000, 30_000, 120_000, 600_000, 1_800_000];
+
+/** Reads each session's latest run again and reconciles it, retrying while the orchestrator is away. */
+export async function refreshOpenRuns(
+  sessionIds: string[],
+  deps: RunStateDeps,
+  delaysMs: number[] = RUN_REFRESH_DELAYS_MS,
+): Promise<void> {
+  await Promise.all(
+    sessionIds.map(async (sessionId) => {
+      const { turnId } = latestTurn(sessionId, deps);
+      if (!turnId || !deps.agentClient) return;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          reconcileRun(sessionId, turnId, await deps.agentClient.getRunState(turnId), deps);
+          return;
+        } catch (err) {
+          if (attempt >= delaysMs.length) {
+            log.warn("run state unavailable after restart", { sessionId, turnId, err });
+            return;
+          }
+          await new Promise((r) => setTimeout(r, delaysMs[attempt]).unref());
+        }
+      }
+    }),
+  );
+}

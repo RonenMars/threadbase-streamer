@@ -16,7 +16,12 @@ function makeDeps(session: Partial<ManagedSession> | null, endSession = vi.fn(as
       stored ? Object.assign(stored, updates) : null,
     ),
   };
-  return { sessionStore, agentClient: { endSession }, stored };
+  return {
+    sessionStore,
+    agentClient: { endSession },
+    agentRuns: { recordStatus: vi.fn() },
+    stored,
+  };
 }
 
 describe("handleEndAgentSession", () => {
@@ -26,6 +31,18 @@ describe("handleEndAgentSession", () => {
     expect(deps.agentClient.endSession).toHaveBeenCalledWith("s1");
     expect(result).toEqual({ status: 200, body: { event: "stopped", sessionId: "s1" } });
     expect(deps.stored).toMatchObject({ status: "idle", currentTurnId: null });
+    // A restart must not bring the session back.
+    expect(deps.agentRuns.recordStatus).toHaveBeenCalledWith("s1", "ended");
+  });
+
+  it("still ends the session when its row cannot be written", async () => {
+    const deps = makeDeps({ currentTurnId: "t1" });
+    deps.agentRuns.recordStatus.mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    const result = await handleEndAgentSession("s1", deps as any);
+    expect(result.status).toBe(200);
+    expect(deps.stored).toMatchObject({ status: "idle" });
   });
 
   it("answers 404 for an unknown session without calling Temporal", async () => {
@@ -65,6 +82,7 @@ describe("handleEndAgentSession", () => {
     expect(result.status).toBe(503);
     expect(result.body.code).toBe("TEMPORAL_UNAVAILABLE");
     expect(deps.stored?.status).toBe("running");
+    expect(deps.agentRuns.recordStatus).not.toHaveBeenCalled();
   });
 });
 
@@ -77,6 +95,7 @@ describe("POST /:id/kill and /:id/stop in multi-agent mode", () => {
       agentClient,
       sessionStore: { ...sessionStore, get: () => ({ id: "s1", status: stored?.status }) },
       ptyAttachedIds: () => new Set<string>(),
+      agentRuns: () => null,
       wsHub: { broadcast: (m: WSMessage) => broadcasts.push(m) },
     };
     let status = 0;

@@ -12,7 +12,13 @@ import type { ConversationWriter } from "../../agent/conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "../../agent/errors";
 import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
-import { handleGetAttempt, handleGetRun, type RunStateDeps } from "../../agent/handle-run-state";
+import {
+  handleGetAttempt,
+  handleGetRun,
+  type RunStateDeps,
+  refreshOpenRuns,
+  registerOpenRuns,
+} from "../../agent/handle-run-state";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
 import { handleStopAgentRun } from "../../agent/handle-stop-agent-run";
@@ -2941,6 +2947,21 @@ export class SessionHandlers {
     };
   }
 
+  /**
+   * Boot, multi-agent mode: the sessions runtime.db still has open go back in
+   * the store at once; their runs are read again in the background.
+   */
+  recoverAgentRuns(): void {
+    const agentRuns = this.deps.agentRuns();
+    if (!this.agentConfig.enabled || !agentRuns) return;
+    const ids = registerOpenRuns({
+      sessionStore: this.sessionStore,
+      agentRuns,
+      dedupeCapacity: this.agentConfig.dedupe.perSessionCapacity,
+    });
+    void refreshOpenRuns(ids, this.runStateDeps());
+  }
+
   async handleGetRun(sessionId: string, res: ServerResponse): Promise<void> {
     const result = await handleGetRun(sessionId, this.runStateDeps());
     json(res, result.status, result.body);
@@ -3217,6 +3238,7 @@ export class SessionHandlers {
       const result = await handleEndAgentSession(sessionId, {
         sessionStore: this.sessionStore,
         agentClient: this.agentClient,
+        agentRuns: this.deps.agentRuns(),
       });
       if (result.body.event === "stopped") {
         bestEffort(sessionId, "session_stopped", () =>

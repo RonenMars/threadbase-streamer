@@ -78,6 +78,8 @@ export class AgentRunsRepository {
       get: db.prepare("SELECT * FROM agent_runs WHERE session_id = ?"),
       byRetryKey: db.prepare("SELECT * FROM agent_runs WHERE retry_key = ?"),
       remove: db.prepare("DELETE FROM agent_runs WHERE session_id = ?"),
+      listOpen: db.prepare("SELECT * FROM agent_runs WHERE status != 'ended' ORDER BY created_at"),
+      recordStatus: db.prepare("UPDATE agent_runs SET status = ? WHERE session_id = ?"),
       recordEnding: db.prepare(
         "UPDATE agent_runs SET latest_turn_id = ?, latest_ending = ? WHERE session_id = ?",
       ),
@@ -121,6 +123,16 @@ export class AgentRunsRepository {
 
   remove(sessionId: string): void {
     this.stmts.remove.run(sessionId);
+  }
+
+  /** Sessions not ended, which a restart registers again. */
+  listOpen(): AgentRun[] {
+    return (this.stmts.listOpen.all() as AgentRunRow[]).map((r) => toRun(r) as AgentRun);
+  }
+
+  /** `ended` once the session is ended, so a restart leaves it out. */
+  recordStatus(sessionId: string, status: string): void {
+    this.stmts.recordStatus.run(status, sessionId);
   }
 
   /** A run the session started; its ending is unknown until it reports one. */
