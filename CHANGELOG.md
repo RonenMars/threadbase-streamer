@@ -1,3 +1,9 @@
+## [1.169.9](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.8...v1.169.9) (2026-12-18)
+
+### Bug Fixes
+
+* **server:** release the boot warm-up scanner after a rescan replaces it ([#1469](https://github.com/RonenMars/threadbase-streamer/issues/1469)) ([bfb70ff](https://github.com/RonenMars/threadbase-streamer/commit/bfb70ffe4ac4fdaaf110708848e1a350838ffba1)), closes [#1348](https://github.com/RonenMars/threadbase-streamer/issues/1348)
+
 ## [1.169.8](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.7...v1.169.8) (2026-12-18)
 
 ## [1.169.7](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.6...v1.169.7) (2026-12-17)
