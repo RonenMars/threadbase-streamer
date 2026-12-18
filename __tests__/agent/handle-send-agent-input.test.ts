@@ -137,3 +137,80 @@ describe("handleSendAgentInput — an accepted turn", () => {
     expect(result.status).toBe(202);
   });
 });
+
+describe("handleSendAgentInput — a rerun button", () => {
+  it("sends the choice and the run's id, and writes the button's label", async () => {
+    const deps = makeDeps({
+      step: { id: "dev", label: "Developer", kind: "agent", position: 2, attempt: 1 },
+    });
+    const result = await handleSendAgentInput(
+      "sess_test",
+      { rerun: { choice: "continue", runId: "turn_7", extra: "dropped" } } as any,
+      deps as any,
+    );
+    expect(result.status).toBe(202);
+    const signal = deps.agentClient.sendUserInput.mock.calls[0][1] as any;
+    expect(signal.rerun).toEqual({ choice: "continue", runId: "turn_7" });
+    expect(signal.prompt).toBe("Continue from Developer");
+    expect(deps.conversationWriter.appendUserTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "Continue from Developer" }),
+    );
+  });
+
+  it("labels a run from the start", async () => {
+    const deps = makeDeps();
+    await handleSendAgentInput(
+      "sess_test",
+      { rerun: { choice: "start", runId: "turn_7" } },
+      deps as any,
+    );
+    const signal = deps.agentClient.sendUserInput.mock.calls[0][1] as any;
+    expect(signal.rerun).toEqual({ choice: "start", runId: "turn_7" });
+    expect(signal.prompt).toBe("Run again from the start");
+  });
+
+  it("names a step by its English label, or its id", async () => {
+    const en = makeDeps({
+      step: { id: "dev", label: { he: "מפתח", en: "Dev" }, kind: "agent", position: 2, attempt: 1 },
+    });
+    await handleSendAgentInput(
+      "sess_test",
+      { rerun: { choice: "continue", runId: "t" } },
+      en as any,
+    );
+    expect((en.agentClient.sendUserInput.mock.calls[0][1] as any).prompt).toBe("Continue from Dev");
+    const id = makeDeps({
+      step: { id: "dev", label: { he: "מפתח" }, kind: "agent", position: 2, attempt: 1 },
+    });
+    await handleSendAgentInput(
+      "sess_test",
+      { rerun: { choice: "continue", runId: "t" } },
+      id as any,
+    );
+    expect((id.agentClient.sendUserInput.mock.calls[0][1] as any).prompt).toBe("Continue from dev");
+  });
+
+  it.each([
+    [{ choice: "again", runId: "t" }],
+    [{ choice: "start", runId: "" }],
+    [{ choice: "start" }],
+    ["start"],
+    [null],
+  ])("refuses a malformed rerun %j", async (rerun) => {
+    const deps = makeDeps();
+    const result = await handleSendAgentInput(
+      "sess_test",
+      { text: "hi", rerun } as any,
+      deps as any,
+    );
+    expect(result.status).toBe(400);
+    expect(result.body.code).toBe("INPUT_REQUIRED");
+    expect(deps.agentClient.sendUserInput).not.toHaveBeenCalled();
+  });
+
+  it("sends no rerun with a plain message", async () => {
+    const deps = makeDeps();
+    await handleSendAgentInput("sess_test", { text: "hello" }, deps as any);
+    expect(deps.agentClient.sendUserInput.mock.calls[0][1]).not.toHaveProperty("rerun");
+  });
+});
