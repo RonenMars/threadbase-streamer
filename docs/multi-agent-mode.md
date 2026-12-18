@@ -30,7 +30,7 @@ MULTI_AGENT_FLOW=true PROGRESS_HMAC_SECRET=shared-dev-secret \
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MULTI_AGENT_FLOW` | (unset) | Set to `true` (or use `--multi-agent-flow`) to enable. |
+| `MULTI_AGENT_FLOW` | (unset) | Set to `true` (or use `--multi-agent-flow`) to make multi-agent runs available. Terminal sessions work either way. |
 | `PROGRESS_HMAC_SECRET` | `dev-secret-change-me` | Shared secret with the worker. Match both processes. |
 | `TEMPORAL_ADDRESS` | `localhost:7233` | Temporal server gRPC. |
 | `TEMPORAL_NAMESPACE` | `default` | Temporal namespace. |
@@ -41,6 +41,15 @@ MULTI_AGENT_FLOW=true PROGRESS_HMAC_SECRET=shared-dev-secret \
 | `AGENT_TRAJECTORY_LOG_BYTES` | `512000` | Byte threshold that triggers a WARN log trajectory entry independently of turn count. |
 | `AGENT_TRAJECTORY_LOG_TURNS` | `20` | First turn count at which to emit trajectory WARN logs, then every 5 turns. |
 | `AGENT_SESSION_BUSY_RETRY_MS` | `1000` | `retryAfterMs` value returned in 429 `SESSION_BUSY` responses. |
+
+## Release order
+
+The pieces ship in this order: `@threadbase-sh/agent-types` 1.3.0, then the orchestrator worker on every host, then the streamer, then the app.
+The streamer sends `flow: "default"` to any worker, and any other flow name or a `definition` only after a catalogue read has succeeded, so a worker that predates flows is never sent one.
+End open multi-agent sessions before upgrading the streamer, and before rolling a worker back.
+An app build released before flows sends no `flow`, so on this streamer it starts terminal sessions only.
+
+The recorded `build-feature` run in the types package (`fixtures/build-feature-run.json`) is replayed through the progress route by `__tests__/agent/recorded-run.test.ts`, so the frames the streamer relays stay the ones the app is tested against.
 
 ## Runtime API (Plan 3.5)
 

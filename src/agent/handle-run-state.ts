@@ -165,7 +165,11 @@ export function reconcileRun(
       const step = cardStep(state, state.card);
       showSignoffGate(deps, sessionId, {
         prompt: state.card.question,
-        options: state.card.options.map((label, i) => ({ index: i + 1, label })),
+        // The worker's card has no note marks: the card already up keeps its own.
+        options:
+          open?.gateId === state.card.gateId
+            ? open.options
+            : state.card.options.map((label, i) => ({ index: i + 1, label })),
         gateId: state.card.gateId,
         agentTurnId: turnId,
         flow: state.flow,
