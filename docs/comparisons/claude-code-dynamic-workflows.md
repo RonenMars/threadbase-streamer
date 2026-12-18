@@ -10,7 +10,7 @@ The interesting comparison is with the *other* mode.
 
 ## What multi-agent mode is
 
-When `--multi-agent-flow` (or `MULTI_AGENT_FLOW=true`) is set, the streamer stops routing user input through `node-pty` and instead hands each turn off to a Temporal-orchestrated pipeline in [`tb-multi-agent`](../../../tb-multi-agent/). One `session-<id>` orchestrator workflow runs per session, spawning `turn-<id>` child workflows per user message; activities call Claude and webhook the streamer when results land. PTY mode is unreachable from a multi-agent-mode process.
+When `--multi-agent-flow` (or `MULTI_AGENT_FLOW=true`) is set, the streamer stops routing user input through `node-pty` and instead hands each turn off to a Temporal-orchestrated pipeline in [`tb-multi-agent`](../../../tb-multi-agent/). One `session-<id>` orchestrator workflow runs per session, spawning `turn-<id>` child workflows per user message; activities call Claude and webhook the streamer when results land. Since multi-flow runs, this applies only to a session started with a `flow` (or a `definition`); a start body with neither still makes a PTY session.
 
 See [`docs/multi-agent-mode.md`](../multi-agent-mode.md) for the full mode reference (env vars, failure modes, links to the design spec).
 
