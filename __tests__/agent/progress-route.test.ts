@@ -572,3 +572,47 @@ describe("progress route: a card that needs the person sends a push", () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   });
 });
+
+describe("progress route: a stopped run", () => {
+  it("records the turn of each event, so a stop can tell a run that has reported", async () => {
+    const deps = makeDeps();
+    const body = event();
+    await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+    expect(deps.session.eventTurnId).toBe("turn_t");
+  });
+
+  it("drops a late event for a turn the streamer already ended", async () => {
+    const deps = makeDeps();
+    Object.assign(deps.session, {
+      stoppedTurnId: "turn_t",
+      currentTurnId: null,
+      status: "waiting_input",
+    });
+    const body = event({
+      type: "agent_output",
+      stage: "done",
+      ending: "stopped",
+      payload: { content: "late" },
+    } as Partial<ProgressEvent>);
+    const res = await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+    expect(res.status).toBe(200);
+    expect(deps.broadcastSpy).not.toHaveBeenCalled();
+    expect(deps.writeSpy).not.toHaveBeenCalled();
+    expect(deps.session.eventTurnId).toBeUndefined();
+  });
+
+  it("still relays a stopped run that is ending itself", async () => {
+    const deps = makeDeps();
+    Object.assign(deps.session, { stoppedTurnId: "turn_t", currentTurnId: "turn_t" });
+    const body = event({
+      type: "agent_output",
+      stage: "done",
+      ending: "stopped",
+      payload: { content: "" },
+    } as Partial<ProgressEvent>);
+    await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+    expect(deps.session.status).toBe("waiting_input");
+    expect(deps.session.ending).toBe("stopped");
+    expect(deps.broadcastSpy).toHaveBeenCalled();
+  });
+});

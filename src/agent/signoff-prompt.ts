@@ -14,6 +14,7 @@ import type {
   PromptRegistry,
 } from "../services/prompts/promptRegistry";
 import { permissionPromptDraft } from "../services/prompts/ptyPromptAdapter";
+import type { WSMessage } from "../types";
 import type { AgentClient } from "./agent-client";
 
 type TerminalState = Parameters<PromptRegistry["transition"]>[1];
@@ -86,4 +87,23 @@ export function endSignoffPrompt(
       registry.transition(promptId, state, reason);
     }
   });
+}
+
+/** Retires the session's sign-off card: its prompt, the legacy card and the phones' copy. */
+export function closeSignoffGate(
+  deps: {
+    promptRegistry: PromptRegistry;
+    pendingPermission: Map<string, PendingPermission>;
+    pendingPermissionKey: Map<string, string>;
+    wsHub: { broadcast: (m: WSMessage) => void };
+  },
+  sessionId: string,
+  state: TerminalState,
+  reason: string,
+): void {
+  const promptId = deps.pendingPermission.get(sessionId)?.promptId;
+  endSignoffPrompt(deps.promptRegistry, sessionId, promptId, state, reason);
+  deps.pendingPermission.delete(sessionId);
+  deps.pendingPermissionKey.delete(sessionId);
+  deps.wsHub.broadcast({ type: "permission_cancelled", sessionId });
 }

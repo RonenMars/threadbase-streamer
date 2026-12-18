@@ -25,6 +25,10 @@ const gateAnswerSignal = { type: "signal", name: "gateAnswer" } as unknown as {
   type: "signal";
   name: "gateAnswer";
 };
+const stopSignal = { type: "signal", name: "stop" } as unknown as {
+  type: "signal";
+  name: "stop";
+};
 const stageQuery = { type: "query", name: "stage" } as unknown as {
   type: "query";
   name: "stage";
@@ -56,6 +60,8 @@ export interface AgentClient {
   sendUserInput(sessionId: string, payload: UserInputSignal): Promise<void>;
   /** The gate belongs to the turn's child workflow (`turn-<turnId>`), not the session. */
   sendGateAnswer(turnId: string, payload: GateAnswerSignal): Promise<void>;
+  /** Stops one run and keeps the session: the session workflow forwards it to the running turn. */
+  stopRun(sessionId: string, turnId: string): Promise<void>;
   endSession(sessionId: string): Promise<void>;
   getSessionStage(sessionId: string): Promise<string>;
   /** Asks a worker for its flows and roles; rejects when none answers in time. */
@@ -102,6 +108,11 @@ export function createAgentClient({ temporalClient, taskQueue }: AgentClientOpts
       await temporalClient.workflow
         .getHandle(`turn-${turnId}`)
         .signal(gateAnswerSignal as any, payload);
+    },
+    async stopRun(sessionId: string, turnId: string): Promise<void> {
+      await temporalClient.workflow
+        .getHandle(sessionWorkflowId(sessionId))
+        .signal(stopSignal as any, { turnId });
     },
     async endSession(sessionId: string): Promise<void> {
       await temporalClient.workflow.getHandle(sessionWorkflowId(sessionId)).cancel();

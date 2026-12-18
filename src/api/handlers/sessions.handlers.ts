@@ -14,7 +14,8 @@ import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
-import { bestEffort, endSignoffPrompt } from "../../agent/signoff-prompt";
+import { handleStopAgentRun } from "../../agent/handle-stop-agent-run";
+import { bestEffort, closeSignoffGate, endSignoffPrompt } from "../../agent/signoff-prompt";
 import {
   BrowsePathNotFoundError,
   dropCoveredPaths,
@@ -2925,7 +2926,39 @@ export class SessionHandlers {
     }
   }
 
-  handleCancel(sessionId: string, res: ServerResponse): void {
+  async handleCancel(sessionId: string, res: ServerResponse): Promise<void> {
+    // A multi-agent session stops its run and stays open; /stop ends it.
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
+      const result = await handleStopAgentRun(sessionId, {
+        sessionStore: this.sessionStore,
+        getView: (id) => this.sessionStore.get(id, this.deps.ptyAttachedIds()),
+        agentClient: this.agentClient,
+        closeGate: (turnId) => {
+          if (this.pendingPermission.get(sessionId)?.agentTurnId !== turnId) return;
+          closeSignoffGate(
+            {
+              promptRegistry: this.promptRegistry,
+              pendingPermission: this.pendingPermission,
+              pendingPermissionKey: this.pendingPermissionKey,
+              wsHub: this.wsHub,
+            },
+            sessionId,
+            "cancelled",
+            "run_stopped",
+          );
+        },
+        recordEnding: (id, turnId, ending) => {
+          try {
+            this.deps.agentRuns()?.recordEnding(id, turnId, ending);
+          } catch (err) {
+            this.log.warn("could not record the run's ending", { sessionId: id, turnId, err });
+          }
+        },
+        broadcast: (msg) => this.wsHub.broadcast(msg),
+      });
+      json(res, result.status, result.body);
+      return;
+    }
     this.discoveryCache = null;
     try {
       this.ptyManager.cancel(sessionId);

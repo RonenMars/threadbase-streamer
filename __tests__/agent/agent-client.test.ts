@@ -133,6 +133,17 @@ describe("AgentClient", () => {
     expect(sigCall[1]).toEqual({ gateId: "g1", optionIndex: 2 });
   });
 
+  it("stopRun signals stop with the turn id to the session workflow", async () => {
+    const fake = makeFakeTemporalClient();
+    const client = createAgentClient({ temporalClient: fake as any, taskQueue: "x" });
+    await client.stopRun("sess_9", "turn_7");
+
+    expect(fake.workflow.getHandle).toHaveBeenCalledWith("session-sess_9");
+    const sigCall = (fake as any).workflow.getHandle().signal.mock.calls[0];
+    expect(sigCall[0].name).toBe("stop");
+    expect(sigCall[1]).toEqual({ turnId: "turn_7" });
+  });
+
   it("endSession cancels the orchestrator handle", async () => {
     const fake = makeFakeTemporalClient();
     const client = createAgentClient({

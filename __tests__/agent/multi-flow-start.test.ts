@@ -14,6 +14,7 @@ const agent = vi.hoisted(() => ({
   startSession: vi.fn(async (sessionId: string, _opts?: unknown) => `session-${sessionId}`),
   sendUserInput: vi.fn(async () => undefined),
   sendGateAnswer: vi.fn(async () => undefined),
+  stopRun: vi.fn(async () => undefined),
   endSession: vi.fn(async () => undefined),
   getSessionStage: vi.fn(async () => "done"),
   readCatalogue: vi.fn(async () => ({
@@ -157,6 +158,13 @@ describe("multi-flow start routing", () => {
     expect(ptyInput.status).toBe(200);
     expect(agent.sendUserInput).toHaveBeenCalledOnce();
 
+    // So does cancel: the terminal session gets its interrupt, the run its stop.
+    expect((await api(`/api/sessions/${terminalId}/cancel`, {})).status).toBe(200);
+    expect(mockSpawn.mock.results[0].value.kill).toHaveBeenCalledWith("SIGINT");
+    expect(agent.stopRun).not.toHaveBeenCalled();
+    expect((await api(`/api/sessions/${multiId}/cancel`, {})).status).toBe(200);
+    expect(agent.stopRun).toHaveBeenCalledOnce();
+
     // So does stop.
     const stopped = await api(`/api/sessions/${multiId}/stop`, {});
     expect(stopped.body.event).toBe("stopped");
@@ -205,6 +213,37 @@ describe("multi-flow start routing", () => {
     });
     const read = (await api(`/api/sessions/${id}`)).body;
     expect(read).toMatchObject({ currentTurnId: null, flow, step, ending: "stopped" });
+  });
+
+  it("stops a run that never reported and keeps the session open for the next message", async () => {
+    await boot(true);
+    const id: string = (await api("/api/sessions/start", { path: "app", flow: "build-feature" }))
+      .body.sessionId;
+    const turnId: string = (await api(`/api/sessions/${id}/input`, { text: "hello" })).body.turnId;
+
+    const cancelled = await api(`/api/sessions/${id}/cancel`, {});
+    expect(cancelled).toMatchObject({ status: 200, body: { ok: true } });
+    expect(agent.stopRun).toHaveBeenCalledWith(id, turnId);
+    expect(agentRunsFor((server as any).runtimeStore)?.get(id)).toMatchObject({
+      latestEnding: "stopped",
+    });
+    expect((await api(`/api/sessions/${id}`)).body).toMatchObject({
+      currentTurnId: null,
+      ending: "stopped",
+    });
+
+    // The worker's own end of that run arrives late and is dropped.
+    await progress(id, turnId, {
+      type: "agent_output",
+      stage: "done",
+      ending: "finished",
+      payload: { content: "late" },
+    });
+    expect((await api(`/api/sessions/${id}`)).body).toMatchObject({ ending: "stopped" });
+
+    const next = await api(`/api/sessions/${id}/input`, { text: "again" });
+    expect(next.status).toBe(202);
+    expect(next.body.turnId).not.toBe(turnId);
   });
 
   it("refuses a flow with MULTI_AGENT_DISABLED when multi-agent runs are off", async () => {

@@ -236,6 +236,10 @@ export interface ManagedSession {
   flow?: FlowRef;
   step?: StepRef;
   ending?: RunEnding;
+  /** Multi-agent: the turn the latest progress event belonged to; a turn without one has not reported. */
+  eventTurnId?: string;
+  /** Multi-agent: the turn a cancel stopped; its later events are dropped when the streamer ended it. */
+  stoppedTurnId?: string;
 
   /**
    * Multi-agent resume: stable identity of the underlying conversation

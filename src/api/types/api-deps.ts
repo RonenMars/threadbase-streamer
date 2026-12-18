@@ -134,7 +134,7 @@ export type ApiDeps = {
     req: IncomingMessage,
     res: ServerResponse,
   ) => Promise<void>;
-  handleCancel: (sessionId: string, res: ServerResponse) => void;
+  handleCancel: (sessionId: string, res: ServerResponse) => Promise<void>;
   handleStopSession: (
     sessionId: string,
     res: ServerResponse,

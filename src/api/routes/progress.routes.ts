@@ -24,6 +24,7 @@ import type {
 import { Hono } from "hono";
 import {
   bestEffort,
+  closeSignoffGate,
   endSignoffPrompt,
   signoffAnswerAdapter,
   signoffPromptDraft,
@@ -44,8 +45,12 @@ interface AgentDeps {
       id: string;
       progressDedupeIds?: { hasSeen: (id: string) => boolean };
       currentTurnId?: string | null;
+      stoppedTurnId?: string;
     } | null;
-    updateManaged: (sessionId: string, updates: { status: SessionStatus } | RunRelay) => unknown;
+    updateManaged: (
+      sessionId: string,
+      updates: { status: SessionStatus } | (RunRelay & { eventTurnId?: string }),
+    ) => unknown;
     get: (sessionId: string, ptyAttachedIds: Set<string>) => unknown;
   };
   wsHub: { broadcast: (m: WSMessage) => void };
@@ -154,6 +159,17 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       return c.json({ ok: true, deduped: true }, 200);
     }
 
+    // A cancel ended this run itself before it reported (AE25): whatever the
+    // worker sends for it now would reopen a turn the person already left.
+    if (event.turnId === session.stoppedTurnId && event.turnId !== session.currentTurnId) {
+      log.info("dropped an event for a stopped run", {
+        sessionId,
+        turnId: event.turnId,
+        eventId: event.eventId,
+      });
+      return c.json({ ok: true, dropped: true }, 200);
+    }
+
     // Relayed field for field (KTD16): the streamer names no step id or kind,
     // so a step the worker invents later reaches the app unchanged.
     const relay: RunRelay = {
@@ -161,7 +177,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       ...(event.step && { step: event.step }),
       ...(event.ending && { ending: event.ending }),
     };
-    if (Object.keys(relay).length > 0) deps.sessionStore.updateManaged(sessionId, relay);
+    deps.sessionStore.updateManaged(sessionId, { ...relay, eventTurnId: event.turnId });
     if (event.ending) {
       try {
         agentRunsFor(deps.runtimeStore?.() ?? null)?.recordEnding(
@@ -184,13 +200,8 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
     // marks it as the worker's: the answer route signals instead of typing.
     // The same gate is also a registry prompt (signoff-prompt.ts), ended here
     // with the card.
-    const closeGate = (state: "resolved" | "expired" | "cancelled", reason: string): void => {
-      const promptId = deps.pendingPermission.get(sessionId)?.promptId;
-      endSignoffPrompt(deps.promptRegistry, sessionId, promptId, state, reason);
-      deps.pendingPermission.delete(sessionId);
-      deps.pendingPermissionKey.delete(sessionId);
-      deps.wsHub.broadcast({ type: "permission_cancelled", sessionId });
-    };
+    const closeGate = (state: "resolved" | "expired" | "cancelled", reason: string): void =>
+      closeSignoffGate(deps, sessionId, state, reason);
     const openGateId = (): string | undefined => {
       const gate = deps.pendingPermission.get(sessionId);
       return gate?.agentTurnId ? gate.gateId : undefined;
