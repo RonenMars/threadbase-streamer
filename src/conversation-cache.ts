@@ -344,6 +344,7 @@ export class ConversationCache {
     allFilePathsWithTitle: Database.Statement;
     countAllRows: Database.Statement;
     allFileStats: Database.Statement;
+    fileStat: Database.Statement;
     allScannerStatCacheRows: Database.Statement;
     updateScannerCache: Database.Statement;
     getFileMetadata: Database.Statement;
@@ -542,6 +543,9 @@ export class ConversationCache {
       countAllRows: db.prepare("SELECT COUNT(*) AS n FROM conversation_meta"),
       allFileStats: db.prepare(
         "SELECT file_path, mtime_ms, file_size FROM conversation_meta WHERE mtime_ms IS NOT NULL AND file_size IS NOT NULL",
+      ),
+      fileStat: db.prepare(
+        "SELECT mtime_ms, file_size FROM conversation_meta WHERE file_path = ? AND mtime_ms IS NOT NULL AND file_size IS NOT NULL LIMIT 1",
       ),
       allScannerStatCacheRows: db.prepare(
         "SELECT file_path, mtime_ms, file_size, scanner_meta_json FROM conversation_meta WHERE mtime_ms IS NOT NULL AND file_size IS NOT NULL AND scanner_meta_json IS NOT NULL",
@@ -1950,6 +1954,14 @@ export class ConversationCache {
       map.set(r.file_path, { mtimeMs: r.mtime_ms, size: r.file_size });
     }
     return map;
+  }
+
+  /** One file's stored stat by canonical path (indexed), for callers that check a few files. */
+  getFileStat(filePath: string): { mtimeMs: number; size: number } | undefined {
+    const r = this.stmts.fileStat.get(filePath) as
+      | { mtime_ms: number; file_size: number }
+      | undefined;
+    return r ? { mtimeMs: r.mtime_ms, size: r.file_size } : undefined;
   }
 
   /** Persisted search bodies (conversation id → text) used to seed a new scanner. */
