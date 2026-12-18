@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
 import type { ConversationWriter } from "../../agent/conversation-writer";
+import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import type { ClaudeFlagValues, FlagDefinition } from "../../claude-flags";
 import type { ConversationCache } from "../../conversation-cache";
 import type { CacheMetadataRepository } from "../../db/repositories/cacheMetadata.repository";
@@ -27,6 +28,7 @@ import type { CacheIntegrityMonitor } from "../../services/cache-integrity/cache
 import type { HostPressureMonitor } from "../../services/host-pressure/hostPressure";
 import type { PromptRegistry } from "../../services/prompts/promptRegistry";
 import type { ExpoPushSender } from "../../services/push/expoPushSender";
+import type { WaitingInputNotifier } from "../../services/push/waitingInputNotifier";
 import type { Principal } from "../../services/security/capabilities";
 import type { ReconcileVerdict } from "../../services/sessions/reconcileSessions";
 import type { SessionStore } from "../../session-store";
@@ -90,6 +92,8 @@ export type ApiDeps = {
   expoPushEnabled: () => boolean;
   /** The Expo sender, for the test-push endpoint. Null while notifications are unwired. */
   expoPushSender: () => ExpoPushSender | null;
+  /** Sends the needs-you push for a multi-agent card. Null while notifications are unwired. */
+  waitingInputNotifier: () => WaitingInputNotifier | null;
 
   /** Paired-device registry (C5). Null when the cache DB is unavailable. */
   devicesRepo: () => DevicesRepository | null;
@@ -130,7 +134,14 @@ export type ApiDeps = {
     req: IncomingMessage,
     res: ServerResponse,
   ) => Promise<void>;
-  handleCancel: (sessionId: string, res: ServerResponse) => void;
+  handleCancel: (sessionId: string, res: ServerResponse) => Promise<void>;
+  handleGetRun: (sessionId: string, res: ServerResponse) => Promise<void>;
+  handleGetRunAttempt: (
+    sessionId: string,
+    step: string,
+    attempt: string,
+    res: ServerResponse,
+  ) => Promise<void>;
   handleStopSession: (
     sessionId: string,
     res: ServerResponse,
@@ -199,6 +210,8 @@ export type ApiDeps = {
   handleWsClose: (ws: WebSocket) => void;
   // Multi-agent mode. Null when MULTI_AGENT_FLOW is OFF.
   agentClient: AgentClient | null;
+  /** The worker's catalogue and whether a read has proven it; null like agentClient. */
+  flowCatalogue: FlowCatalogue | null;
   conversationWriter: ConversationWriter | null;
   agentConfig: AgentConfig;
   /** The open permission card per session; the progress route opens sign-off gates here. */

@@ -9,10 +9,20 @@ import { z } from "zod";
 import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
 import type { ConversationWriter } from "../../agent/conversation-writer";
+import { AgentErrorCode, agentErrorResponse } from "../../agent/errors";
+import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
+import {
+  handleGetAttempt,
+  handleGetRun,
+  type RunStateDeps,
+  refreshOpenRuns,
+  registerOpenRuns,
+} from "../../agent/handle-run-state";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
-import { bestEffort, endSignoffPrompt } from "../../agent/signoff-prompt";
+import { handleStopAgentRun } from "../../agent/handle-stop-agent-run";
+import { bestEffort, closeSignoffGate, endSignoffPrompt } from "../../agent/signoff-prompt";
 import {
   BrowsePathNotFoundError,
   dropCoveredPaths,
@@ -23,6 +33,7 @@ import type { ClaudeFlagValues, EffortLevel, PermissionMode } from "../../claude
 import { listClaudeSkills } from "../../claude-skills";
 import type { ConversationCache } from "../../conversation-cache";
 import type { createPool } from "../../db";
+import type { AgentRunsRepository } from "../../db/repositories/agent-runs.repository";
 import type { SessionPeerNamesRepository } from "../../db/repositories/session-peer-names.repository";
 import { recordUpload } from "../../db/upload-records";
 import { MAX_UPLOAD_RECORD_BYTES } from "../../e2ee/record";
@@ -62,7 +73,11 @@ import { rateLimitKey } from "../../relay/ingress";
 import type { ScannerManager } from "../../scanner-manager";
 import { HandoffSessionSchema } from "../../schemas/handoffSession.schema";
 import { type Prompt, type PromptAnswer, PromptAnswerSchema } from "../../schemas/prompt.schema";
-import { AdditionalPathsSchema, MAX_ADDITIONAL_PATHS } from "../../schemas/sessionStart.schema";
+import {
+  AdditionalPathsSchema,
+  isAgentStartBody,
+  MAX_ADDITIONAL_PATHS,
+} from "../../schemas/sessionStart.schema";
 import type { ResumeFailure, ResumeOutcome } from "../../server";
 import type { PendingPermission, PendingQuestion } from "../../server-wiring";
 import { classifyConversationFile } from "../../services/conversations/classification";
@@ -133,6 +148,7 @@ import type {
   WSMessage,
 } from "../../types";
 import { saveUploadFile } from "../../uploads";
+import { canonicalizeProjectPath } from "../../utils/canonicalizeProjectPath";
 import type { WSHub } from "../../ws-hub";
 import { MAX_OUTPUT_LINES } from "../output-lines";
 
@@ -349,6 +365,7 @@ function promptAnswerStatus(code: PromptAnswerErrorCode): number {
     case "unknown_option":
     case "incomplete_answer":
     case "unsupported_prompt_shape":
+    case "note_not_accepted":
       return 400;
     default:
       return 409;
@@ -400,6 +417,9 @@ export type SessionHandlersDeps = {
   agentConfig: AgentConfig;
   agentClient: AgentClient | null;
   conversationWriter: ConversationWriter | null;
+  flowCatalogue: FlowCatalogue | null;
+  /** Late-bound like `cache`: runtime.db opens during listen(). */
+  agentRuns: () => AgentRunsRepository | null;
   defaultSystemPrompt: string;
   codexSystemPromptEnabled: boolean;
   cacheDir: string;
@@ -662,6 +682,31 @@ export class SessionHandlers {
     const warming = this.deps.warmupState?.() ?? null;
 
     await this.refreshDiscovery();
+
+    // "Resume" on a folder: its multi-agent sessions whose latest run did not
+    // finish (stopped, failed, or still running or waiting). A plain array.
+    const unfinishedIn = url.searchParams.get("unfinishedIn");
+    if (unfinishedIn !== null) {
+      const folder = canonicalizeProjectPath(unfinishedIn);
+      const ids = new Set(
+        (this.deps.agentRuns()?.listOpen() ?? [])
+          .filter(
+            (r) =>
+              r.latestEnding !== "finished" && canonicalizeProjectPath(r.projectPath) === folder,
+          )
+          .map((r) => r.sessionId),
+      );
+      json(
+        res,
+        200,
+        this.withPendingPrompts(
+          this.deps.withReconciledLifecycle(
+            this.sessionStore.list(this.deps.ptyAttachedIds()).filter((s) => ids.has(s.id)),
+          ),
+        ),
+      );
+      return;
+    }
 
     // Backwards compat: a bare GET /api/sessions returns the legacy plain
     // array. Any pagination param switches to the new envelope.
@@ -1365,7 +1410,8 @@ export class SessionHandlers {
       json(res, 429, { error: "Too many input requests for this session. Please slow down." });
       return;
     }
-    if (this.agentConfig.enabled) {
+    // A multi-agent session holds a turn lock (null or an id); a PTY one has none.
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const body = await readBody(req);
       const cache = this.cache;
       if (!cache) {
@@ -1378,10 +1424,10 @@ export class SessionHandlers {
       const result = await handleSendAgentInput(sessionId, body, {
         sessionStore: this.sessionStore,
         cache,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
         agentConfig: this.agentConfig,
         conversationWriter: this.deps.conversationWriter,
+        agentRuns: this.deps.agentRuns(),
       });
       json(res, result.status, result.body);
       const session = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
@@ -2150,6 +2196,7 @@ export class SessionHandlers {
     const optionIndex = body?.optionIndex;
     const gateId = body?.gateId;
     const optionLabel = body?.optionLabel;
+    const text = body?.text;
     // contentKey may be left out when gateId is sent: a notification's Allow /
     // Deny buttons answer with gateId alone, because contentKey embeds the
     // gate's detail (the command) and must not travel through a push relay.
@@ -2180,6 +2227,10 @@ export class SessionHandlers {
     }
     if (optionLabel !== undefined && typeof optionLabel !== "string") {
       json(res, 400, { ok: false, reason: "Expected optionLabel to be a string" });
+      return;
+    }
+    if (text !== undefined && typeof text !== "string") {
+      json(res, 400, { ok: false, reason: "Expected text to be a string" });
       return;
     }
 
@@ -2236,12 +2287,21 @@ export class SessionHandlers {
       json(res, 409, { ok: false, reason: "unknown_option" });
       return;
     }
+    // Only an option that tries again takes a note (KTD17); a terminal gate's never does.
+    if (text !== undefined && !option.acceptsNote) {
+      json(res, 400, { ok: false, reason: "note_not_accepted" });
+      return;
+    }
     // A multi-agent sign-off gate has no screen: the worker's turn workflow
     // takes the answer as a signal, and its gate_closed event retires the card.
     if (gate.agentTurnId) {
       try {
         if (!this.agentClient) throw new Error("multi-agent mode not enabled");
-        await this.agentClient.sendGateAnswer(gate.agentTurnId, { gateId, optionIndex });
+        await this.agentClient.sendGateAnswer(gate.agentTurnId, {
+          gateId,
+          optionIndex,
+          ...(text && { text }),
+        });
       } catch (err) {
         json(res, 503, {
           ok: false,
@@ -2915,7 +2975,82 @@ export class SessionHandlers {
     }
   }
 
-  handleCancel(sessionId: string, res: ServerResponse): void {
+  private runStateDeps(): RunStateDeps {
+    return {
+      sessionStore: this.sessionStore,
+      agentRuns: this.deps.agentRuns(),
+      agentClient: this.agentClient,
+      getView: (id) => this.sessionStore.get(id, this.deps.ptyAttachedIds()),
+      wsHub: this.wsHub,
+      pendingPermission: this.pendingPermission,
+      pendingPermissionKey: this.pendingPermissionKey,
+      promptRegistry: this.promptRegistry,
+    };
+  }
+
+  /**
+   * Boot, multi-agent mode: the sessions runtime.db still has open go back in
+   * the store at once; their runs are read again in the background.
+   */
+  recoverAgentRuns(): void {
+    const agentRuns = this.deps.agentRuns();
+    if (!this.agentConfig.enabled || !agentRuns) return;
+    const ids = registerOpenRuns({
+      sessionStore: this.sessionStore,
+      agentRuns,
+      dedupeCapacity: this.agentConfig.dedupe.perSessionCapacity,
+    });
+    void refreshOpenRuns(ids, this.runStateDeps());
+  }
+
+  async handleGetRun(sessionId: string, res: ServerResponse): Promise<void> {
+    const result = await handleGetRun(sessionId, this.runStateDeps());
+    json(res, result.status, result.body);
+  }
+
+  async handleGetRunAttempt(
+    sessionId: string,
+    step: string,
+    attempt: string,
+    res: ServerResponse,
+  ): Promise<void> {
+    const result = await handleGetAttempt(sessionId, step, attempt, this.runStateDeps());
+    json(res, result.status, result.body);
+  }
+
+  async handleCancel(sessionId: string, res: ServerResponse): Promise<void> {
+    // A multi-agent session stops its run and stays open; /stop ends it.
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
+      const result = await handleStopAgentRun(sessionId, {
+        sessionStore: this.sessionStore,
+        getView: (id) => this.sessionStore.get(id, this.deps.ptyAttachedIds()),
+        agentClient: this.agentClient,
+        closeGate: (turnId) => {
+          if (this.pendingPermission.get(sessionId)?.agentTurnId !== turnId) return;
+          closeSignoffGate(
+            {
+              promptRegistry: this.promptRegistry,
+              pendingPermission: this.pendingPermission,
+              pendingPermissionKey: this.pendingPermissionKey,
+              wsHub: this.wsHub,
+            },
+            sessionId,
+            "cancelled",
+            "run_stopped",
+          );
+        },
+        recordEnding: (id, turnId, ending) => {
+          try {
+            this.deps.agentRuns()?.recordEnding(id, turnId, ending);
+          } catch (err) {
+            this.log.warn("could not record the run's ending", { sessionId: id, turnId, err });
+          }
+        },
+        broadcast: (msg) => this.wsHub.broadcast(msg),
+      });
+      json(res, result.status, result.body);
+      return;
+    }
     this.discoveryCache = null;
     try {
       this.ptyManager.cancel(sessionId);
@@ -3140,11 +3275,11 @@ export class SessionHandlers {
       return;
     }
     const deleteAfter = opts.delete ?? false;
-    if (this.agentConfig.enabled) {
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const result = await handleEndAgentSession(sessionId, {
         sessionStore: this.sessionStore,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
+        agentRuns: this.deps.agentRuns(),
       });
       if (result.body.event === "stopped") {
         bestEffort(sessionId, "session_stopped", () =>
@@ -3788,12 +3923,27 @@ export class SessionHandlers {
       });
       return;
     }
-    if (this.agentConfig.enabled) {
-      const body = await readBody(req);
+    const body = await readBody(req);
+    if (isAgentStartBody(body)) {
+      const agentRuns = this.deps.agentRuns();
+      if (!agentRuns) {
+        json(
+          res,
+          503,
+          agentErrorResponse(
+            AgentErrorCode.INTERNAL_ERROR,
+            "The session registry is not available",
+          ),
+        );
+        return;
+      }
       const result = await handleStartAgentSession(body, {
         sessionStore: this.sessionStore,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
+        flowCatalogue: this.deps.flowCatalogue,
+        agentRuns,
+        cache: this.cache,
+        conversationWriter: this.deps.conversationWriter ?? undefined,
         conversationsDir: this.cacheDir ? join(dirname(this.cacheDir), "conversations") : "",
         agentConfig: this.agentConfig,
         resolveProjectPath: (path) =>
@@ -3809,7 +3959,6 @@ export class SessionHandlers {
       }
       return;
     }
-    const body = await readBody(req);
     const { path: relativePath, provider: requestedProvider, systemPrompt: clientPrompt } = body;
 
     let idempotencyKey: string | undefined;

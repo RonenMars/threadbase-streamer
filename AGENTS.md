@@ -41,7 +41,7 @@ This replaced an enumerated list of "known flaky files", which was already incom
 - Live statuses are `running`, `waiting_input`, and `idle`. Historical resumable conversations use `on_hold`; mobile treats `idle` and `on_hold` as equivalent.
 - A WebSocket disconnect does not arm a hold. Only `hold_session` starts the grace timer; a running turn may defer the hold and must not be cut mid-response. The idle reaper never holds a `running` session.
 - Codex resume/fork readiness is authoritative. An active rollout writer returns HTTP 409 with `code: "CONVERSATION_BUSY"` and `reasonCode: "CODEX_SESSION_ACTIVE"`; `force` does not bypass it. Recovery is `POST /api/sessions/:id/fork`. See [docs/compatibility/codex-collision-and-fork.md](docs/compatibility/codex-collision-and-fork.md).
-- Under `MULTI_AGENT_FLOW=true`, start/input use the Temporal pipeline and PTY mode is unreachable. Preserve 429 `SESSION_BUSY` with `retryAfterMs` and 413 `SESSION_HISTORY_FULL`. See [docs/multi-agent-mode.md](docs/multi-agent-mode.md).
+- Under `MULTI_AGENT_FLOW=true`, a start body with `flow` or `definition` makes a Temporal-pipeline session; one with neither is still a PTY session. Preserve 429 `SESSION_BUSY` with `retryAfterMs` and 413 `SESSION_HISTORY_FULL`. See [docs/multi-agent-mode.md](docs/multi-agent-mode.md).
 
 ## Session ownership terms
 

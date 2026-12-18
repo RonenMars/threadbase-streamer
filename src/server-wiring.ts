@@ -5,6 +5,7 @@ import type { WebSocket } from "ws";
 import type { AgentClient } from "./agent/agent-client";
 import type { AgentConfig } from "./agent/agent-config";
 import type { ConversationWriter } from "./agent/conversation-writer";
+import type { FlowCatalogue } from "./agent/flow-catalogue";
 import type { ConversationHandlers } from "./api/handlers/conversations.handlers";
 import type { SessionHandlers } from "./api/handlers/sessions.handlers";
 import type { ApiDeps } from "./api/types/api-deps";
@@ -49,6 +50,7 @@ import type {
   AskQuestion,
   PermissionOption,
   PTYManagerOptions,
+  RunRelay,
   ServerWarmupState,
   SessionResponse,
 } from "./types";
@@ -89,7 +91,7 @@ export type PendingPermission = {
   occurrenceId?: string;
   /** Set on a multi-agent sign-off gate: the turn whose workflow takes the answer. */
   agentTurnId?: string;
-};
+} & RunRelay;
 
 /** The AskUserQuestion card currently broadcast for a session. */
 export type PendingQuestion = {
@@ -744,6 +746,7 @@ export type ApiDepsWiring = {
   liveActivityPushEnabled: () => boolean;
   expoPushEnabled: () => boolean;
   expoPushSender: ApiDeps["expoPushSender"];
+  waitingInputNotifier: ApiDeps["waitingInputNotifier"];
   devicesRepo: () => DevicesRepository | null;
   projectsRepo: () => ProjectsRepository | null;
   conversationsRepo: () => ConversationsRepository | null;
@@ -781,6 +784,7 @@ export type ApiDepsWiring = {
   pendingQuestions: Map<string, PendingQuestion>;
   promptRegistry: PromptRegistry;
   agentClient: AgentClient | null;
+  flowCatalogue: FlowCatalogue | null;
   conversationWriter: ConversationWriter | null;
   agentConfig: AgentConfig;
 };
@@ -821,6 +825,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     liveActivityPushEnabled: () => deps.liveActivityPushEnabled(),
     expoPushEnabled: () => deps.expoPushEnabled(),
     expoPushSender: () => deps.expoPushSender(),
+    waitingInputNotifier: () => deps.waitingInputNotifier(),
 
     devicesRepo: () => deps.devicesRepo(),
     projectsRepo: () => deps.projectsRepo(),
@@ -852,6 +857,9 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     handlePermissionAnswer: (id, req, res) =>
       deps.sessionHandlers.handlePermissionAnswer(id, req, res),
     handleCancel: (id, res) => deps.sessionHandlers.handleCancel(id, res),
+    handleGetRun: (id, res) => deps.sessionHandlers.handleGetRun(id, res),
+    handleGetRunAttempt: (id, step, attempt, res) =>
+      deps.sessionHandlers.handleGetRunAttempt(id, step, attempt, res),
     handleStopSession: (id, res, opts) => deps.sessionHandlers.handleStopSession(id, res, opts),
     handleKillSession: (id, res, opts) => deps.sessionHandlers.handleKillSession(id, res, opts),
     handleHandoffSession: (id, req, res) => deps.sessionHandlers.handleHandoffSession(id, req, res),
@@ -1052,6 +1060,8 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
               ...(pendingGate.cursor !== undefined ? { cursor: pendingGate.cursor } : {}),
               contentKey: permissionGateKey(pendingGate),
               gateId: pendingGate.gateId,
+              ...(pendingGate.flow && { flow: pendingGate.flow }),
+              ...(pendingGate.step && { step: pendingGate.step }),
             });
           }
           const pendingQuestion = deps.pendingQuestions.get(msg.sessionId);
@@ -1195,6 +1205,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
       }
     },
     agentClient: deps.agentClient,
+    flowCatalogue: deps.flowCatalogue,
     conversationWriter: deps.conversationWriter,
     agentConfig: deps.agentConfig,
     pendingPermission: deps.pendingPermission,

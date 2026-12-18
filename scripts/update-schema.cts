@@ -1,24 +1,25 @@
-import { writeFileSync } from "fs";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
-import { createServer } from "http";
-import { StreamerServer } from "../src/server";
+import { mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const FIXTURES_DIR = join(__dirname, "../../scanner/__fixtures__/contract-projects");
+// Sandboxed the way the test setup files are, before src/ loads: a throwaway
+// home, runtime db and scanner index, and no pty-host, so the script reads only
+// the fixtures and never touches the live streamer's sessions. What it serves
+// is written into this public repo.
+const sandbox = mkdtempSync(join(tmpdir(), "tb-update-schema-"));
+process.env.HOME = sandbox;
+process.env.USERPROFILE = sandbox;
+process.env.THREADBASE_RUNTIME_DB = join(sandbox, "runtime.db");
+process.env.TB_SCANNER_DB = join(sandbox, "index.db");
+process.env.THREADBASE_FEATURE_PTY_HOST = "0";
+delete process.env.THREADBASE_DATABASE_URL;
+
+// require, not import: the sandbox has to be in place before src/ loads.
+const { createTestServer, FIXTURES_DIR } =
+  require("../__tests__/contracts/test-helpers") as typeof import("../__tests__/contracts/test-helpers");
+
+const FIXTURES = join(FIXTURES_DIR, "contract-projects");
 const CONTRACTS_DIR = join(__dirname, "../contracts");
-const API_KEY = "tb_schema_update_key";
-
-async function getRandomPort(): Promise<number> {
-  return new Promise((resolve) => {
-    const srv = createServer();
-    srv.listen(0, () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close(() => resolve(port));
-    });
-  });
-}
 
 function inferSchema(value: unknown): object {
   if (value === null) return { type: "null" };
@@ -138,17 +139,7 @@ async function main() {
   const updateMobile = args.includes("--mobile") || args.length === 0;
   const updateShared = args.includes("--shared") || args.length === 0;
 
-  const port = await getRandomPort();
-  const server = new StreamerServer({
-    port,
-    apiKey: API_KEY,
-    verbose: false,
-    scanProfiles: [{ id: "test", label: "Test", configDir: FIXTURES_DIR, enabled: true, emoji: "🧪" }],
-  });
-  await server.listen(port);
-
-  const baseUrl = `http://localhost:${port}`;
-  const headers = { Authorization: `Bearer ${API_KEY}` };
+  const { server, baseUrl, headers } = await createTestServer(FIXTURES);
 
   try {
     const responses = await captureResponses(baseUrl, headers);

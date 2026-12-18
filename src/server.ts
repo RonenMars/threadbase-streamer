@@ -13,6 +13,7 @@ import { describeAccessProbe, probeAccessGate, safeHost } from "./access-probe";
 import { type AgentClient, createAgentClient } from "./agent/agent-client";
 import { type AgentConfig, readAgentConfig } from "./agent/agent-config";
 import { type ConversationWriter, createConversationWriter } from "./agent/conversation-writer";
+import { createFlowCatalogue, type FlowCatalogue } from "./agent/flow-catalogue";
 import { type AppEnv, createHonoApp } from "./api/app";
 import { ConversationHandlers } from "./api/handlers/conversations.handlers";
 import {
@@ -73,6 +74,7 @@ import {
   listCursorTranscriptWatchDirs,
 } from "./cursor-transcript-watch";
 import { createPool, getDbConfig, maskConnectionString, runMigrations } from "./db";
+import { agentRunsFor } from "./db/repositories/agent-runs.repository";
 import { CacheMetadataRepository } from "./db/repositories/cacheMetadata.repository";
 import { ConversationsRepository } from "./db/repositories/conversations.repository";
 import { DevicesRepository } from "./db/repositories/devices.repository";
@@ -624,6 +626,7 @@ export class StreamerServer {
   private log = getLogger("server");
   private agentConfig: AgentConfig;
   private agentClient: AgentClient | null = null;
+  private flowCatalogue: FlowCatalogue | null = null;
   private sessionStatusBus = new EventEmitter();
 
   constructor(config: ServerConfig & { apiKey: string }) {
@@ -952,6 +955,7 @@ export class StreamerServer {
         temporalClient,
         taskQueue: agentConfig.temporal.taskQueue,
       });
+      this.flowCatalogue = createFlowCatalogue(this.agentClient);
       // JSONL goes next to (not inside) the SQLite cacheDir, mirroring the
       // existing convention: ~/.threadbase/conversations/.
       const conversationsBaseDir =
@@ -985,6 +989,10 @@ export class StreamerServer {
       attachSubagentTail: (filePath) => this.externalTailManager.attachSubagentTail(filePath),
       refreshDiscovery: () => this.sessionHandlers.refreshDiscovery(),
       readAgentTurns: async (id) => (await conversationWriter?.readTurns(id)) ?? [],
+      latestFlow: (id) => {
+        const row = agentRunsFor(this.runtimeStore)?.latestForConversation(id);
+        return row?.flowName ? { name: row.flowName, version: row.flowVersion } : null;
+      },
     });
 
     this.sessionHandlers = new SessionHandlers({
@@ -1016,7 +1024,9 @@ export class StreamerServer {
       sessionSubscribers: this.sessionSubscribers,
       agentConfig: this.agentConfig,
       agentClient: this.agentClient,
+      flowCatalogue: this.flowCatalogue,
       conversationWriter,
+      agentRuns: () => agentRunsFor(this.runtimeStore),
       defaultSystemPrompt: this.defaultSystemPrompt,
       codexSystemPromptEnabled: this.codexSystemPromptEnabled,
       cacheDir: this.cacheDir,
@@ -1094,6 +1104,7 @@ export class StreamerServer {
       liveActivityPushEnabled: () => this.liveActivityNotifier !== null,
       expoPushEnabled: () => this.waitingInputNotifier !== null,
       expoPushSender: () => this.expoPushSender,
+      waitingInputNotifier: () => this.waitingInputNotifier,
       devicesRepo: () => this.devicesRepo,
       projectsRepo: () => this.projectsRepo,
       conversationsRepo: () => this.conversationsRepo,
@@ -1127,6 +1138,7 @@ export class StreamerServer {
       pendingQuestions: this.pendingQuestions,
       promptRegistry: this.promptRegistry,
       agentClient,
+      flowCatalogue: this.flowCatalogue,
       conversationWriter,
       agentConfig,
     });
@@ -2212,6 +2224,8 @@ export class StreamerServer {
         this.scannerManager.disablePersistence();
       }
       if (this.ptyManager.isRemote()) this.registryBoot.refreshHostedSessionsFromRegistry();
+      // Before the listener binds: the worker treats a progress 404 as final.
+      this.sessionHandlers.recoverAgentRuns();
       // Classify whatever previous runs left behind. Fire-and-forget: it only
       // populates a diagnostic map, and blocking startup on `ps` probes would
       // delay the listener for no correctness gain. Runs after the cache block

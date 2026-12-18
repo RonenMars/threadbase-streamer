@@ -238,6 +238,20 @@ describe("POST /permission/answer — the gate is open and matches", () => {
     expect(status()).toBe(200);
   });
 
+  it("refuses a note beside a terminal gate's option, writing NOTHING", async () => {
+    const h = harness(GATE_A_SCREEN, GATE_A_SCREEN);
+    const { res, status, body } = response();
+    await h.handlers.handlePermissionAnswer(
+      SESSION,
+      request({ gateId: gid(h), optionIndex: 0, text: "also this" }),
+      res,
+    );
+
+    expect(h.written).toEqual([]);
+    expect(status()).toBe(400);
+    expect(body()).toEqual({ ok: false, reason: "note_not_accepted" });
+  });
+
   it("does not broadcast — the PTY-side close owns that", async () => {
     const h = harness(GATE_A_SCREEN, GATE_A_SCREEN);
     const { res } = response();

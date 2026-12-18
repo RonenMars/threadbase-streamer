@@ -127,7 +127,7 @@ describe("multi-agent currentTurnId", () => {
   });
 
   it("follows the turn lock through input, a sign-off gate and done", async () => {
-    const started = await api("/api/sessions/start", {});
+    const started = await api("/api/sessions/start", { flow: "default" });
     const id: string = started.body.sessionId ?? started.body.id;
     expect(await turnOf(id)).toEqual({ turn: null, status: expect.any(String) });
 
@@ -170,7 +170,7 @@ describe("multi-agent currentTurnId", () => {
   });
 
   it("reports null after a terminal_failure and after the session is stopped", async () => {
-    const started = await api("/api/sessions/start", {});
+    const started = await api("/api/sessions/start", { flow: "default" });
     const id: string = started.body.sessionId ?? started.body.id;
 
     const first = await api(`/api/sessions/${id}/input`, { text: "q1" });
