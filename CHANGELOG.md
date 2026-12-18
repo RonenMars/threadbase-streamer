@@ -1,3 +1,9 @@
+## [1.170.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.10...v1.170.0) (2026-12-18)
+
+### Features
+
+* **agent:** run multi-agent flows beside terminal sessions ([#1471](https://github.com/RonenMars/threadbase-streamer/issues/1471)) ([18d3fb3](https://github.com/RonenMars/threadbase-streamer/commit/18d3fb3ca83c40644e9968bfd41f8aa4722378f8))
+
 ## [1.169.10](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.9...v1.169.10) (2026-12-18)
 
 ### Performance Improvements
