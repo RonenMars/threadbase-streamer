@@ -5,6 +5,7 @@ import type { WebSocket } from "ws";
 import type { AgentClient } from "./agent/agent-client";
 import type { AgentConfig } from "./agent/agent-config";
 import type { ConversationWriter } from "./agent/conversation-writer";
+import type { FlowCatalogue } from "./agent/flow-catalogue";
 import type { ConversationHandlers } from "./api/handlers/conversations.handlers";
 import type { SessionHandlers } from "./api/handlers/sessions.handlers";
 import type { ApiDeps } from "./api/types/api-deps";
@@ -781,6 +782,7 @@ export type ApiDepsWiring = {
   pendingQuestions: Map<string, PendingQuestion>;
   promptRegistry: PromptRegistry;
   agentClient: AgentClient | null;
+  flowCatalogue: FlowCatalogue | null;
   conversationWriter: ConversationWriter | null;
   agentConfig: AgentConfig;
 };
@@ -1195,6 +1197,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
       }
     },
     agentClient: deps.agentClient,
+    flowCatalogue: deps.flowCatalogue,
     conversationWriter: deps.conversationWriter,
     agentConfig: deps.agentConfig,
     pendingPermission: deps.pendingPermission,

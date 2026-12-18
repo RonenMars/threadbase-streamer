@@ -13,10 +13,11 @@ import type { AgentRun, AgentRunsRepository } from "../db/repositories/agent-run
 import { getLogger } from "../logger";
 import { AgentStartBodySchema } from "../schemas/sessionStart.schema";
 import type { ManagedSession } from "../types";
-import type { AgentClient, StartSessionOpts } from "./agent-client";
+import type { AgentClient, Catalogue, StartSessionOpts } from "./agent-client";
 import type { AgentConfig } from "./agent-config";
 import type { ConversationWriter } from "./conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "./errors";
+import type { FlowCatalogue } from "./flow-catalogue";
 import { mapTailToConversationTurns } from "./history-mapper";
 import { measureSignalPayload } from "./payload-guard";
 
@@ -31,6 +32,7 @@ export interface StartAgentSessionDeps {
   };
   /** Null while multi-agent runs are off. */
   agentClient: AgentClient | null;
+  flowCatalogue: Pick<FlowCatalogue, "read"> | null;
   conversationsDir: string;
   agentConfig: AgentConfig;
   /** Resolves a body `path` the way a PTY start does; throws when it is not allowed. */
@@ -88,7 +90,7 @@ export async function handleStartAgentSession(
   const definition = parsed.data.definition as FlowDefinition | undefined;
 
   // The server builds a client only while MULTI_AGENT_FLOW is on.
-  if (!deps.agentClient) {
+  if (!deps.agentClient || !deps.flowCatalogue) {
     return {
       status: 400,
       body: agentErrorResponse(
@@ -98,6 +100,7 @@ export async function handleStartAgentSession(
     };
   }
   const agentClient = deps.agentClient;
+  const flowCatalogue = deps.flowCatalogue;
 
   const requestedConversationId = parsed.data.conversationId ?? null;
   if (requestedConversationId) {
@@ -139,6 +142,30 @@ export async function handleStartAgentSession(
     const existing = deps.agentRuns.findByRetryKey(idempotencyKey);
     if (existing) {
       return existing.requestHash === requestHash ? repeatResult(existing, deps) : conflictResult();
+    }
+  }
+
+  // Any worker runs `default`; anything else needs a worker that has shown it
+  // knows flows, asked again on every such start (KTD15).
+  if (flow !== "default") {
+    let catalogue: Catalogue;
+    try {
+      catalogue = await flowCatalogue.read();
+    } catch (err) {
+      log.warn("catalogue read failed; refusing a flow start", { flow, err });
+      return {
+        status: 503,
+        body: agentErrorResponse(
+          AgentErrorCode.FLOWS_UNAVAILABLE,
+          "No worker that runs flows answered; only the default flow can start",
+        ),
+      };
+    }
+    if (flow !== undefined && !catalogue.flows.some((f) => f.name === flow)) {
+      return {
+        status: 400,
+        body: agentErrorResponse(AgentErrorCode.UNKNOWN_FLOW, `No flow named ${flow}`),
+      };
     }
   }
 

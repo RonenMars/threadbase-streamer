@@ -405,6 +405,7 @@ export const createMiscRoutes = (
     | "expoPushEnabled"
     | "expoPushSender"
     | "featureFlagsConfig"
+    | "flowCatalogue"
   > &
     // Optional so route tests can leave it out; the server always passes it.
     Partial<Pick<ApiDeps, "ptyManager">>,
@@ -493,6 +494,12 @@ export const createMiscRoutes = (
       // off this polled endpoint. Absent means an older server that never
       // samples. Informational: pressure never holds, kills, or refuses sessions.
       hostPressure: true,
+      // Present only while MULTI_AGENT_FLOW is on, so a client knows to offer a
+      // flow picker. true once a worker answered a catalogue read in this
+      // process, and false again after a read fails: until then only `default`
+      // can start. Absent means no multi-agent runs; a start then makes a
+      // terminal session.
+      ...(deps.flowCatalogue && { flows: deps.flowCatalogue.proven() }),
       // This server lists and fuzzy-searches a session's working tree relative to
       // its cwd: GET /api/sessions/:id/files and /files/search. Absent on older
       // servers, where mobile falls back to absolute-path /api/browse.

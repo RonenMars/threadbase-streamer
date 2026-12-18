@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
 import type { ConversationWriter } from "../../agent/conversation-writer";
+import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import type { ClaudeFlagValues, FlagDefinition } from "../../claude-flags";
 import type { ConversationCache } from "../../conversation-cache";
 import type { CacheMetadataRepository } from "../../db/repositories/cacheMetadata.repository";
@@ -199,6 +200,8 @@ export type ApiDeps = {
   handleWsClose: (ws: WebSocket) => void;
   // Multi-agent mode. Null when MULTI_AGENT_FLOW is OFF.
   agentClient: AgentClient | null;
+  /** The worker's catalogue and whether a read has proven it; null like agentClient. */
+  flowCatalogue: FlowCatalogue | null;
   conversationWriter: ConversationWriter | null;
   agentConfig: AgentConfig;
   /** The open permission card per session; the progress route opens sign-off gates here. */

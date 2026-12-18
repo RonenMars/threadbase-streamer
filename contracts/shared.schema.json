@@ -30,7 +30,8 @@
         "version": { "type": "string" },
         "machineName": { "type": "string" },
         "platform": { "type": "string" },
-        "activeSessions": { "type": "integer", "minimum": 0 }
+        "activeSessions": { "type": "integer", "minimum": 0 },
+        "flows": { "type": "boolean" }
       }
     }
   }

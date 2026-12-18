@@ -48,9 +48,16 @@ function makeDeps() {
   };
   const cache = { getConversationTail: vi.fn(() => []) };
   const conversationWriter = { appendUserTurn: vi.fn(async () => undefined) };
+  const flowCatalogue = {
+    read: vi.fn(async () => ({
+      flows: ["default", "build-feature", "fix-website"].map((name) => ({ name, steps: [] })),
+      roles: [],
+    })),
+  };
   return {
     sessionStore,
     agentClient,
+    flowCatalogue,
     conversationsDir,
     agentConfig,
     resolveProjectPath,

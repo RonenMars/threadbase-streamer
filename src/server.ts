@@ -13,6 +13,7 @@ import { describeAccessProbe, probeAccessGate, safeHost } from "./access-probe";
 import { type AgentClient, createAgentClient } from "./agent/agent-client";
 import { type AgentConfig, readAgentConfig } from "./agent/agent-config";
 import { type ConversationWriter, createConversationWriter } from "./agent/conversation-writer";
+import { createFlowCatalogue, type FlowCatalogue } from "./agent/flow-catalogue";
 import { type AppEnv, createHonoApp } from "./api/app";
 import { ConversationHandlers } from "./api/handlers/conversations.handlers";
 import {
@@ -625,6 +626,7 @@ export class StreamerServer {
   private log = getLogger("server");
   private agentConfig: AgentConfig;
   private agentClient: AgentClient | null = null;
+  private flowCatalogue: FlowCatalogue | null = null;
   private sessionStatusBus = new EventEmitter();
 
   constructor(config: ServerConfig & { apiKey: string }) {
@@ -953,6 +955,7 @@ export class StreamerServer {
         temporalClient,
         taskQueue: agentConfig.temporal.taskQueue,
       });
+      this.flowCatalogue = createFlowCatalogue(this.agentClient);
       // JSONL goes next to (not inside) the SQLite cacheDir, mirroring the
       // existing convention: ~/.threadbase/conversations/.
       const conversationsBaseDir =
@@ -1017,6 +1020,7 @@ export class StreamerServer {
       sessionSubscribers: this.sessionSubscribers,
       agentConfig: this.agentConfig,
       agentClient: this.agentClient,
+      flowCatalogue: this.flowCatalogue,
       conversationWriter,
       agentRuns: () => agentRunsFor(this.runtimeStore),
       defaultSystemPrompt: this.defaultSystemPrompt,
@@ -1129,6 +1133,7 @@ export class StreamerServer {
       pendingQuestions: this.pendingQuestions,
       promptRegistry: this.promptRegistry,
       agentClient,
+      flowCatalogue: this.flowCatalogue,
       conversationWriter,
       agentConfig,
     });

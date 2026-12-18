@@ -7,6 +7,7 @@
 
 import type { Client } from "@temporalio/client";
 import type { FlowDefinition, GateAnswerSignal, UserInputSignal } from "@threadbase-sh/agent-types";
+import { nanoid } from "nanoid";
 
 // `defineSignal` / `defineQuery` only ship in `@temporalio/workflow` (a worker-
 // side package we deliberately do NOT pull into the streamer). The handle
@@ -30,6 +31,15 @@ const stageQuery = { type: "query", name: "stage" } as unknown as {
 };
 
 const ORCHESTRATOR_WORKFLOW_TYPE = "orchestratorWorkflow";
+const CATALOGUE_WORKFLOW_TYPE = "catalogueWorkflow";
+/** Past this, no worker answered: Temporal times the read out itself. */
+const CATALOGUE_TIMEOUT = "5s";
+
+/** What `catalogueWorkflow` returns (tb-multi-agent src/flows.ts). */
+export interface Catalogue {
+  flows: FlowDefinition[];
+  roles: { name: string; description?: string; mayAsk: boolean }[];
+}
 
 export interface StartSessionOpts {
   /** Lets the worker's repo-aware roles run in that directory. */
@@ -48,6 +58,8 @@ export interface AgentClient {
   sendGateAnswer(turnId: string, payload: GateAnswerSignal): Promise<void>;
   endSession(sessionId: string): Promise<void>;
   getSessionStage(sessionId: string): Promise<string>;
+  /** Asks a worker for its flows and roles; rejects when none answers in time. */
+  readCatalogue(): Promise<Catalogue>;
 }
 
 export interface AgentClientOpts {
@@ -98,6 +110,13 @@ export function createAgentClient({ temporalClient, taskQueue }: AgentClientOpts
       return temporalClient.workflow
         .getHandle(sessionWorkflowId(sessionId))
         .query(stageQuery as any);
+    },
+    async readCatalogue(): Promise<Catalogue> {
+      return temporalClient.workflow.execute(CATALOGUE_WORKFLOW_TYPE, {
+        taskQueue,
+        workflowId: `catalogue-${nanoid()}`,
+        workflowExecutionTimeout: CATALOGUE_TIMEOUT,
+      });
     },
   };
 }

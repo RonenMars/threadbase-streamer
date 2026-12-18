@@ -14,6 +14,10 @@ const agent = vi.hoisted(() => ({
   sendGateAnswer: vi.fn(async () => undefined),
   endSession: vi.fn(async () => undefined),
   getSessionStage: vi.fn(async () => "done"),
+  readCatalogue: vi.fn(async () => ({
+    flows: [{ name: "build-feature", steps: [{ id: "build", role: "worker" }] }],
+    roles: [{ name: "worker", mayAsk: false }],
+  })),
 }));
 
 vi.mock("../../src/agent/agent-client", () => ({ createAgentClient: () => agent }));

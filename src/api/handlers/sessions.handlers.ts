@@ -10,6 +10,7 @@ import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
 import type { ConversationWriter } from "../../agent/conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "../../agent/errors";
+import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
@@ -406,6 +407,7 @@ export type SessionHandlersDeps = {
   agentConfig: AgentConfig;
   agentClient: AgentClient | null;
   conversationWriter: ConversationWriter | null;
+  flowCatalogue: FlowCatalogue | null;
   /** Late-bound like `cache`: runtime.db opens during listen(). */
   agentRuns: () => AgentRunsRepository | null;
   defaultSystemPrompt: string;
@@ -3812,6 +3814,7 @@ export class SessionHandlers {
       const result = await handleStartAgentSession(body, {
         sessionStore: this.sessionStore,
         agentClient: this.agentClient,
+        flowCatalogue: this.deps.flowCatalogue,
         agentRuns,
         cache: this.cache,
         conversationWriter: this.deps.conversationWriter ?? undefined,

@@ -15,12 +15,15 @@ function makeFakeTemporalClient() {
     workflowId: opts.workflowId,
   }));
 
+  const execute = vi.fn(async () => ({ flows: [], roles: [] }));
+
   const handle = { signal, cancel, query };
 
   return {
     workflow: {
       start,
       signalWithStart,
+      execute,
       getHandle: vi.fn(() => handle),
     },
     __spies: {
@@ -151,5 +154,17 @@ describe("AgentClient", () => {
     await client.getSessionStage("sess_q");
     const qCall = (fake as any).workflow.getHandle().query.mock.calls[0];
     expect(qCall[0].name).toBe("stage");
+  });
+
+  it("readCatalogue runs a fresh catalogueWorkflow that times out on its own", async () => {
+    const fake = makeFakeTemporalClient();
+    const client = createAgentClient({ temporalClient: fake as any, taskQueue: "agent-tasks" });
+    await client.readCatalogue();
+    await client.readCatalogue();
+    const [[type, opts], [, again]] = fake.workflow.execute.mock.calls as any[];
+    expect(type).toBe("catalogueWorkflow");
+    expect(opts).toMatchObject({ taskQueue: "agent-tasks", workflowExecutionTimeout: "5s" });
+    expect(opts.workflowId).toMatch(/^catalogue-/);
+    expect(again.workflowId).not.toBe(opts.workflowId);
   });
 });
