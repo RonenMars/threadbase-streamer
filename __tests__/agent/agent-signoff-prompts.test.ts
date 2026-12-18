@@ -142,7 +142,7 @@ describe("multi-agent sign-off gates as prompts", () => {
       cacheDir: join(tmpBase, "cache"),
       scanProfiles: [{ id: "test", label: "Test", configDir: tmpBase, enabled: true, emoji: "🧪" }],
     });
-    await server.listen(0);
+    await server.listen(0, { awaitReady: true });
     baseUrl = `http://localhost:${server.port}`;
     registry = (server as any).promptRegistry;
     // Every test starts its own session; the per-IP start limit is not under test.
