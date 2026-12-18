@@ -1,3 +1,9 @@
+## [1.169.10](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.9...v1.169.10) (2026-12-18)
+
+### Performance Improvements
+
+* **conversations:** index the parent filter and stat sub-agents by path ([#1470](https://github.com/RonenMars/threadbase-streamer/issues/1470)) ([ccfcc36](https://github.com/RonenMars/threadbase-streamer/commit/ccfcc367460f9dabe4e940c51d79cba6840b24e0))
+
 ## [1.169.9](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.8...v1.169.9) (2026-12-18)
 
 ### Bug Fixes
