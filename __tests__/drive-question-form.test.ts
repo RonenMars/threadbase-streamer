@@ -58,7 +58,14 @@ describe("driveQuestionForm submits exactly the chosen options", () => {
   it("for four mixed questions on a slowly repainting terminal", async () => {
     const form = new FakeQuestionForm(FOUR);
     form.lag = 3;
-    expect(await drive(form, [[1], [0, 2], [2], [1]])).toEqual({ outcome: "answered" });
+    vi.useFakeTimers();
+    try {
+      const result = drive(form, [[1], [0, 2], [2], [1]]);
+      await vi.runAllTimersAsync();
+      expect(await result).toEqual({ outcome: "answered" });
+    } finally {
+      vi.useRealTimers();
+    }
     expect(form.submitted).toEqual([[1], [0, 2], [2], [1]]);
   });
 
