@@ -22,18 +22,11 @@ import type {
   Stage,
 } from "@threadbase-sh/agent-types";
 import { Hono } from "hono";
-import {
-  bestEffort,
-  closeSignoffGate,
-  endSignoffPrompt,
-  signoffAnswerAdapter,
-  signoffPromptDraft,
-} from "../../agent/signoff-prompt";
+import { closeSignoffGate, endSignoffPrompt, showSignoffGate } from "../../agent/signoff-prompt";
 import { agentRunsFor } from "../../db/repositories/agent-runs.repository";
 import { getLogger } from "../../logger";
 import type { PendingPermission } from "../../server-wiring";
 import type { WaitingInputNotifier } from "../../services/push/waitingInputNotifier";
-import { permissionGateKey } from "../../services/questions/detectPermissionGate";
 import type { RunRelay, SessionStatus, WSMessage } from "../../types";
 import type { AppEnv } from "../app";
 import { readRawBody } from "../handlers/http-helpers";
@@ -278,24 +271,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         agentTurnId: event.turnId,
         ...relay,
       };
-      const prior = deps.pendingPermission.get(sessionId);
-      if (prior?.agentTurnId && prior.gateId === gate.gateId) {
-        // The same gate sent again keeps its one prompt.
-        gate.promptId = prior.promptId;
-      } else {
-        // Rework asks again under a new gateId: the old prompt is replaced.
-        if (prior?.agentTurnId) {
-          endSignoffPrompt(deps.promptRegistry, sessionId, prior.promptId, "cancelled", "replaced");
-        }
-        gate.promptId = bestEffort(
-          sessionId,
-          "open",
-          () =>
-            deps.promptRegistry.open(
-              signoffPromptDraft(sessionId, gate),
-              signoffAnswerAdapter(sessionId, deps.pendingPermission, deps.agentClient),
-            ).promptId,
-        );
+      if (showSignoffGate(deps, sessionId, gate)) {
         // A card that needs the person sends the needs-you push, in the
         // notifier's fixed copy: never the question, its options, or the
         // flow's words. Closing first lets a new gate push again.
@@ -314,11 +290,6 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
           );
         }
       }
-      const contentKey = permissionGateKey(gate);
-      deps.pendingPermission.set(sessionId, gate);
-      deps.pendingPermissionKey.set(sessionId, contentKey);
-      const { agentTurnId: _, promptId: __, ...card } = gate;
-      deps.wsHub.broadcast({ type: "permission", sessionId, ...card, contentKey });
       setStatus("waiting_input");
     } else if (event.type === "gate_closed") {
       const payload = event.payload as unknown as GateClosedPayload;

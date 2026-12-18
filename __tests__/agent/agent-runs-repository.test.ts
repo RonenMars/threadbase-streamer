@@ -85,6 +85,20 @@ describe("AgentRunsRepository", () => {
     expect(repo.get("s2")).toMatchObject({ latestTurnId: null, latestEnding: null });
   });
 
+  it("records a new run in flight, which clears the last run's ending", () => {
+    repo.insert(run());
+    repo.recordEnding("s1", "turn_8", "stopped");
+    repo.recordTurn("s1", "turn_9");
+    expect(repo.get("s1")).toMatchObject({ latestTurnId: "turn_9", latestEnding: null });
+  });
+
+  it("keeps an ending that arrived before its run was recorded", () => {
+    repo.insert(run());
+    repo.recordEnding("s1", "turn_9", "finished");
+    repo.recordTurn("s1", "turn_9");
+    expect(repo.get("s1")).toMatchObject({ latestTurnId: "turn_9", latestEnding: "finished" });
+  });
+
   it("gives one repository per open runtime.db and none without one", () => {
     expect(agentRunsFor(null)).toBeNull();
     expect(agentRunsFor(store)).toBe(agentRunsFor(store));

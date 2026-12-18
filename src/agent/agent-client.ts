@@ -6,7 +6,15 @@
 // lives in @threadbase-sh/agent-types.
 
 import type { Client } from "@temporalio/client";
-import type { FlowDefinition, GateAnswerSignal, UserInputSignal } from "@threadbase-sh/agent-types";
+import type {
+  FlowDefinition,
+  FlowLabel,
+  FlowRef,
+  GateAnswerSignal,
+  RunEnding,
+  StepKind,
+  UserInputSignal,
+} from "@threadbase-sh/agent-types";
 import { nanoid } from "nanoid";
 
 // `defineSignal` / `defineQuery` only ship in `@temporalio/workflow` (a worker-
@@ -33,6 +41,15 @@ const stageQuery = { type: "query", name: "stage" } as unknown as {
   type: "query";
   name: "stage";
 };
+// Asked of a run's own workflow, `turn-<turnId>`.
+const runStateQuery = { type: "query", name: "runState" } as unknown as {
+  type: "query";
+  name: "runState";
+};
+const attemptOutputQuery = { type: "query", name: "attemptOutput" } as unknown as {
+  type: "query";
+  name: "attemptOutput";
+};
 
 const ORCHESTRATOR_WORKFLOW_TYPE = "orchestratorWorkflow";
 const CATALOGUE_WORKFLOW_TYPE = "catalogueWorkflow";
@@ -43,6 +60,29 @@ const CATALOGUE_TIMEOUT = "5s";
 export interface Catalogue {
   flows: FlowDefinition[];
   roles: { name: string; description?: string; mayAsk: boolean }[];
+}
+
+/**
+ * What the `runState` query returns: tb-multi-agent's RunState, which the
+ * types package does not carry. When it and the live events disagree, it wins.
+ */
+export interface RunState {
+  flow: FlowRef;
+  steps: Array<{ id: string; label?: FlowLabel; kind: StepKind; role?: string }>;
+  attempts: Array<{
+    step: string;
+    /** 1 on the step's first run. */
+    attempt: number;
+    status: "running" | "done" | "stopped" | "failed";
+    sentBackBy?: string;
+    notes?: string;
+    approved?: boolean;
+  }>;
+  /** The checks a person overruled with "continue". */
+  overruled: string[];
+  /** The card waiting for an answer; the where-to-start card names attempt 0. */
+  card?: { step: string; attempt: number; gateId: string; question: string; options: string[] };
+  ending?: RunEnding;
 }
 
 export interface StartSessionOpts {
@@ -64,6 +104,10 @@ export interface AgentClient {
   stopRun(sessionId: string, turnId: string): Promise<void>;
   endSession(sessionId: string): Promise<void>;
   getSessionStage(sessionId: string): Promise<string>;
+  /** One run's steps, attempts, open card and ending; readable after it ends, while Temporal keeps it. */
+  getRunState(turnId: string): Promise<RunState>;
+  /** One attempt's output; null when that attempt left none. */
+  getAttemptOutput(turnId: string, step: string, attempt: number): Promise<string | null>;
   /** Asks a worker for its flows and roles; rejects when none answers in time. */
   readCatalogue(): Promise<Catalogue>;
 }
@@ -121,6 +165,14 @@ export function createAgentClient({ temporalClient, taskQueue }: AgentClientOpts
       return temporalClient.workflow
         .getHandle(sessionWorkflowId(sessionId))
         .query(stageQuery as any);
+    },
+    async getRunState(turnId: string): Promise<RunState> {
+      return temporalClient.workflow.getHandle(`turn-${turnId}`).query(runStateQuery as any);
+    },
+    async getAttemptOutput(turnId: string, step: string, attempt: number): Promise<string | null> {
+      return temporalClient.workflow
+        .getHandle(`turn-${turnId}`)
+        .query(attemptOutputQuery as any, step, attempt);
     },
     async readCatalogue(): Promise<Catalogue> {
       return temporalClient.workflow.execute(CATALOGUE_WORKFLOW_TYPE, {

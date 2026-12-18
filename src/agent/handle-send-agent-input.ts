@@ -6,6 +6,7 @@
 import type { RerunChoice, StepRef, UserInputSignal } from "@threadbase-sh/agent-types";
 import { nanoid } from "nanoid";
 import type { ConversationCache } from "../conversation-cache";
+import type { AgentRunsRepository } from "../db/repositories/agent-runs.repository";
 import { getLogger } from "../logger";
 import type { ManagedSession } from "../types";
 import type { AgentClient } from "./agent-client";
@@ -47,6 +48,8 @@ export interface SendAgentInputDeps {
   agentClient: AgentClient;
   agentConfig: AgentConfig;
   conversationWriter?: Pick<ConversationWriter, "appendUserTurn"> | null;
+  /** Keeps the run in flight in runtime.db, so it is found again after a restart. */
+  agentRuns?: Pick<AgentRunsRepository, "recordTurn"> | null;
 }
 
 export interface SendAgentInputResult {
@@ -162,6 +165,11 @@ export async function handleSendAgentInput(
   }
 
   session.promptCount += 1;
+  try {
+    deps.agentRuns?.recordTurn(sessionId, turnId);
+  } catch (err) {
+    log.warn("could not record the run", { sessionId, turnId, err });
+  }
   // The progress webhook may already have ended this turn.
   if (session.currentTurnId === turnId) session.status = "running";
   try {

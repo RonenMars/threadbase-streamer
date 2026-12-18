@@ -81,6 +81,12 @@ export class AgentRunsRepository {
       recordEnding: db.prepare(
         "UPDATE agent_runs SET latest_turn_id = ?, latest_ending = ? WHERE session_id = ?",
       ),
+      // An ending for this same run may already be in: a fast run can report it
+      // before the send that started it records the turn.
+      recordTurn: db.prepare(
+        `UPDATE agent_runs SET latest_ending = CASE WHEN latest_turn_id = ? THEN latest_ending END,
+           latest_turn_id = ? WHERE session_id = ?`,
+      ),
     };
   }
 
@@ -115,6 +121,11 @@ export class AgentRunsRepository {
 
   remove(sessionId: string): void {
     this.stmts.remove.run(sessionId);
+  }
+
+  /** A run the session started; its ending is unknown until it reports one. */
+  recordTurn(sessionId: string, turnId: string): void {
+    this.stmts.recordTurn.run(turnId, turnId, sessionId);
   }
 
   /** How the session's latest run ended, as its last progress event said. */

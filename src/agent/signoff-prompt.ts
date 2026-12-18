@@ -14,6 +14,7 @@ import type {
   PromptRegistry,
 } from "../services/prompts/promptRegistry";
 import { permissionPromptDraft } from "../services/prompts/ptyPromptAdapter";
+import { permissionGateKey } from "../services/questions/detectPermissionGate";
 import type { WSMessage } from "../types";
 import type { AgentClient } from "./agent-client";
 
@@ -106,4 +107,46 @@ export function closeSignoffGate(
   deps.pendingPermission.delete(sessionId);
   deps.pendingPermissionKey.delete(sessionId);
   deps.wsHub.broadcast({ type: "permission_cancelled", sessionId });
+}
+
+/**
+ * Puts a sign-off card on screen: its one registry prompt (the same gate sent
+ * again keeps it; a new gateId replaces it), the legacy card and the phones'
+ * copy. True when the card is new, so the caller can send the needs-you push.
+ */
+export function showSignoffGate(
+  deps: {
+    promptRegistry: PromptRegistry;
+    pendingPermission: Map<string, PendingPermission>;
+    pendingPermissionKey: Map<string, string>;
+    wsHub: { broadcast: (m: WSMessage) => void };
+    agentClient: Pick<AgentClient, "sendGateAnswer"> | null;
+  },
+  sessionId: string,
+  gate: PendingPermission,
+): boolean {
+  const prior = deps.pendingPermission.get(sessionId);
+  const fresh = !(prior?.agentTurnId && prior.gateId === gate.gateId);
+  if (!fresh) {
+    gate.promptId = prior?.promptId;
+  } else {
+    if (prior?.agentTurnId) {
+      endSignoffPrompt(deps.promptRegistry, sessionId, prior.promptId, "cancelled", "replaced");
+    }
+    gate.promptId = bestEffort(
+      sessionId,
+      "open",
+      () =>
+        deps.promptRegistry.open(
+          signoffPromptDraft(sessionId, gate),
+          signoffAnswerAdapter(sessionId, deps.pendingPermission, deps.agentClient),
+        ).promptId,
+    );
+  }
+  const contentKey = permissionGateKey(gate);
+  deps.pendingPermission.set(sessionId, gate);
+  deps.pendingPermissionKey.set(sessionId, contentKey);
+  const { agentTurnId: _, promptId: __, ...card } = gate;
+  deps.wsHub.broadcast({ type: "permission", sessionId, ...card, contentKey });
+  return fresh;
 }

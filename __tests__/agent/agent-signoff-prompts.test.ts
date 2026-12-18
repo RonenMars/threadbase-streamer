@@ -7,8 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { sendGateAnswer } = vi.hoisted(() => ({
+const { sendGateAnswer, getRunState } = vi.hoisted(() => ({
   sendGateAnswer: vi.fn(async (_turnId: string, _payload: unknown) => undefined),
+  getRunState: vi.fn(async (_turnId: string): Promise<any> => {
+    throw new Error("not set");
+  }),
 }));
 
 vi.mock("../../src/agent/agent-client", () => ({
@@ -18,6 +21,8 @@ vi.mock("../../src/agent/agent-client", () => ({
     sendGateAnswer,
     endSession: async () => undefined,
     getSessionStage: async () => "done",
+    getRunState,
+    getAttemptOutput: async () => "the diff",
   }),
 }));
 vi.mock("../../src/process-discovery", () => ({
@@ -188,6 +193,38 @@ describe("multi-agent sign-off gates as prompts", () => {
         gateId: "gate_1",
       },
     ]);
+  });
+
+  it("a card only the run route saw is registered and its answer reaches the run", async () => {
+    const { id, turnId } = await startTurn();
+    getRunState.mockResolvedValueOnce({
+      flow: { name: "default", version: "1" },
+      steps: [{ id: "review", kind: "decision" }],
+      attempts: [],
+      overruled: [],
+      card: {
+        step: "review",
+        attempt: 1,
+        gateId: "gate_9",
+        question: "Ship it?",
+        options: OPTIONS,
+      },
+    });
+
+    const run = await api(`/api/sessions/${id}/run`);
+    expect(run.status).toBe(200);
+    expect(run.body.run).toMatchObject({ turnId, stale: false, card: { gateId: "gate_9" } });
+    expect(getRunState).toHaveBeenCalledWith(turnId);
+
+    const res = await contractAnswer(id, await openPrompt(id), 1);
+    expect(res.status).toBe(200);
+    expect(sendGateAnswer).toHaveBeenCalledWith(turnId, { gateId: "gate_9", optionIndex: 1 });
+
+    const attempt = await api(`/api/sessions/${id}/run/attempts/review/1`);
+    expect(attempt).toEqual({
+      status: 200,
+      body: { turnId, step: "review", attempt: 1, output: "the diff" },
+    });
   });
 
   it("prompt/answer signals the gate answer and ends the prompt resolved", async () => {

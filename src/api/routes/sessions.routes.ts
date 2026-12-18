@@ -110,6 +110,17 @@ export const createSessionRoutes = (deps: ApiDeps) => {
     return alreadyHandled();
   });
 
+  app.get("/:id/run", async (c) => {
+    await deps.handleGetRun(c.req.param("id"), c.env.outgoing);
+    return alreadyHandled();
+  });
+
+  app.get("/:id/run/attempts/:step/:attempt", async (c) => {
+    const { id, step, attempt } = c.req.param();
+    await deps.handleGetRunAttempt(id, step, attempt, c.env.outgoing);
+    return alreadyHandled();
+  });
+
   app.post("/:id/cancel", async (c) => {
     await deps.handleCancel(c.req.param("id"), c.env.outgoing);
     return alreadyHandled();

@@ -26,6 +26,8 @@ export const AgentErrorCode = {
   UNKNOWN_FLOW: "UNKNOWN_FLOW",
   // A cancel reached a run whose worker predates flows and has no stop signal.
   RUN_STOP_UNSUPPORTED: "RUN_STOP_UNSUPPORTED",
+  // The run, or that attempt's output, is not there to read.
+  ATTEMPT_NOT_FOUND: "ATTEMPT_NOT_FOUND",
 } as const;
 
 export type AgentErrorCode = (typeof AgentErrorCode)[keyof typeof AgentErrorCode];

@@ -12,6 +12,7 @@ import type { ConversationWriter } from "../../agent/conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "../../agent/errors";
 import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
+import { handleGetAttempt, handleGetRun, type RunStateDeps } from "../../agent/handle-run-state";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
 import { handleStopAgentRun } from "../../agent/handle-stop-agent-run";
@@ -1393,6 +1394,7 @@ export class SessionHandlers {
         agentClient: this.agentClient,
         agentConfig: this.agentConfig,
         conversationWriter: this.deps.conversationWriter,
+        agentRuns: this.deps.agentRuns(),
       });
       json(res, result.status, result.body);
       const session = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
@@ -2924,6 +2926,34 @@ export class SessionHandlers {
     } catch {
       json(res, 200, { output: "" });
     }
+  }
+
+  private runStateDeps(): RunStateDeps {
+    return {
+      sessionStore: this.sessionStore,
+      agentRuns: this.deps.agentRuns(),
+      agentClient: this.agentClient,
+      getView: (id) => this.sessionStore.get(id, this.deps.ptyAttachedIds()),
+      wsHub: this.wsHub,
+      pendingPermission: this.pendingPermission,
+      pendingPermissionKey: this.pendingPermissionKey,
+      promptRegistry: this.promptRegistry,
+    };
+  }
+
+  async handleGetRun(sessionId: string, res: ServerResponse): Promise<void> {
+    const result = await handleGetRun(sessionId, this.runStateDeps());
+    json(res, result.status, result.body);
+  }
+
+  async handleGetRunAttempt(
+    sessionId: string,
+    step: string,
+    attempt: string,
+    res: ServerResponse,
+  ): Promise<void> {
+    const result = await handleGetAttempt(sessionId, step, attempt, this.runStateDeps());
+    json(res, result.status, result.body);
   }
 
   async handleCancel(sessionId: string, res: ServerResponse): Promise<void> {

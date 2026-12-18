@@ -857,6 +857,9 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     handlePermissionAnswer: (id, req, res) =>
       deps.sessionHandlers.handlePermissionAnswer(id, req, res),
     handleCancel: (id, res) => deps.sessionHandlers.handleCancel(id, res),
+    handleGetRun: (id, res) => deps.sessionHandlers.handleGetRun(id, res),
+    handleGetRunAttempt: (id, step, attempt, res) =>
+      deps.sessionHandlers.handleGetRunAttempt(id, step, attempt, res),
     handleStopSession: (id, res, opts) => deps.sessionHandlers.handleStopSession(id, res, opts),
     handleKillSession: (id, res, opts) => deps.sessionHandlers.handleKillSession(id, res, opts),
     handleHandoffSession: (id, req, res) => deps.sessionHandlers.handleHandoffSession(id, req, res),

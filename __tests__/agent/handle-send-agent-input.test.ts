@@ -25,7 +25,8 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
     sessionBusyRetryMs: 1000,
   };
   const conversationWriter = { appendUserTurn: vi.fn(async () => undefined) };
-  return { sessionStore, cache, agentClient, agentConfig, conversationWriter, session };
+  const agentRuns = { recordTurn: vi.fn() };
+  return { sessionStore, cache, agentClient, agentConfig, conversationWriter, agentRuns, session };
 }
 
 describe("handleSendAgentInput", () => {
@@ -128,6 +129,28 @@ describe("handleSendAgentInput — an accepted turn", () => {
     });
     await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
     expect(deps.session.status).toBe("waiting_input");
+  });
+
+  it("records the run in flight, so it is known after a restart", async () => {
+    const deps = makeDeps();
+    const result = await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(deps.agentRuns.recordTurn).toHaveBeenCalledWith("sess_test", result.body.turnId);
+  });
+
+  it("records no run when the signal fails", async () => {
+    const deps = makeDeps();
+    deps.agentClient.sendUserInput.mockRejectedValueOnce(new Error("temporal down"));
+    await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(deps.agentRuns.recordTurn).not.toHaveBeenCalled();
+  });
+
+  it("still answers 202 when the run cannot be recorded", async () => {
+    const deps = makeDeps();
+    deps.agentRuns.recordTurn.mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    const result = await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(result.status).toBe(202);
   });
 
   it("still answers 202 when the prompt cannot be saved", async () => {

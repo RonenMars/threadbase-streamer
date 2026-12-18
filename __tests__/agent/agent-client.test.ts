@@ -167,6 +167,25 @@ describe("AgentClient", () => {
     expect(qCall[0].name).toBe("stage");
   });
 
+  it("getRunState queries runState on the run's own workflow", async () => {
+    const fake = makeFakeTemporalClient();
+    const client = createAgentClient({ temporalClient: fake as any, taskQueue: "x" });
+    await client.getRunState("turn_7");
+    expect(fake.workflow.getHandle).toHaveBeenCalledWith("turn-turn_7");
+    const qCall = (fake as any).workflow.getHandle().query.mock.calls[0];
+    expect(qCall[0].name).toBe("runState");
+  });
+
+  it("getAttemptOutput queries attemptOutput with the step and attempt", async () => {
+    const fake = makeFakeTemporalClient();
+    const client = createAgentClient({ temporalClient: fake as any, taskQueue: "x" });
+    await client.getAttemptOutput("turn_7", "dev", 2);
+    expect(fake.workflow.getHandle).toHaveBeenCalledWith("turn-turn_7");
+    const qCall = (fake as any).workflow.getHandle().query.mock.calls[0];
+    expect(qCall[0].name).toBe("attemptOutput");
+    expect(qCall.slice(1)).toEqual(["dev", 2]);
+  });
+
   it("readCatalogue runs a fresh catalogueWorkflow that times out on its own", async () => {
     const fake = makeFakeTemporalClient();
     const client = createAgentClient({ temporalClient: fake as any, taskQueue: "agent-tasks" });
