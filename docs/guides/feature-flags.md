@@ -22,7 +22,7 @@ Those keys are **not** the env var names. This does nothing (unknown key, droppe
 feature_flags: {"THREADBASE_FEATURE_PTY_HOST":true}
 ```
 
-Snake_case (`pty_host`) is also unknown. Current ids: `subagentSessions`, `codexSystemPrompt`, `sessionRehydration`, `liveActivityPush`, `e2ee`, `accessProbe`, `relay`, `unrestrictedBrowse`, `ptyHost`, `peerMessaging`. `GET /api/config/feature-flags` `registry[].id` is the same list.
+Snake_case (`pty_host`) is also unknown. Current ids: `subagentSessions`, `codexSystemPrompt`, `sessionRehydration`, `liveActivityPush`, `e2ee`, `accessProbe`, `relay`, `unrestrictedBrowse`, `ptyHost`, `peerMessaging`, `remoteMcp`. `GET /api/config/feature-flags` `registry[].id` is the same list.
 
 ## Provider-created child sessions
 
@@ -46,6 +46,15 @@ Turn it on with `THREADBASE_FEATURE_UNRESTRICTED_BROWSE=1`, `--feature unrestric
 A path must still exist (a missing one is 404), and a bare single-segment absolute path such as `/tmp` is still read as relative to the root, because the mobile browse tree sends `/projectA` that way; send `/tmp/` with a second segment, or `../../tmp`, to leave it.
 
 Anyone holding the API key or a paired device can then read the file tree and start agents anywhere, so keep it off on a streamer reachable through a tunnel unless that is intended.
+
+## `remoteMcp` — serve the MCP tools over HTTP
+
+Off by default. Turn it on and the streamer serves the read-only tools of `tb-streamer mcp` at `/mcp`, so an agent on another machine can list sessions and read conversations and terminals.
+It needs the same API key as the rest of the API and opens no new port; with the flag off, `/mcp` is an unknown route.
+Results are not redacted, so whoever holds the key reads whatever your sessions contain.
+
+Turn it on with `THREADBASE_FEATURE_REMOTE_MCP=1`, `--feature remoteMcp=true`, or `feature_flags: {"remoteMcp":true}`; restart to apply.
+Client setup: [docs/agents/tooling.md](../agents/tooling.md#from-another-machine).
 
 ## `accessProbe` — on by default, and why
 

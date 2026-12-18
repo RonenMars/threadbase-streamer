@@ -1,6 +1,7 @@
 # REST API Reference
 
 The read-only MCP server that wraps part of this API is documented in [docs/agents/tooling.md](agents/tooling.md#threadbase-mcp-server).
+With the `remoteMcp` flag on, the streamer also serves it at `POST /mcp`.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|

@@ -1,9 +1,9 @@
 /**
- * The one module in the MCP shim that knows it talks HTTP to a loopback
- * streamer (#1176 phase 1). Tools call `get()` and get JSON back; every
- * failure surfaces as a one-line Error whose message is what the agent sees,
- * so nothing here may carry the key, a port or a URL into that message.
- * Phase 3 swaps this transport for the relay and the tools do not change.
+ * The one module behind the MCP tools that knows they talk HTTP to a streamer:
+ * the loopback one for the stdio shim, its own listener for `/mcp` (#1176).
+ * Tools call `get()` and get JSON back; every failure surfaces as a one-line
+ * Error whose message is what the agent sees, so nothing here may carry the
+ * key, a port or a URL into that message.
  */
 
 import type {
@@ -17,9 +17,11 @@ export interface StreamerClientOptions {
   /** `undefined` when no key exists: every call then fails with the set-key error, and none is created. */
   apiKey: string | undefined;
   fetchFn: typeof fetch;
+  /** `baseUrl` is the calling streamer's own listener, which `--host` may bind off loopback. */
+  ownListener?: boolean;
 }
 
-/** What each `cli/mcp/*.ts` tool file exports an array of; `index.ts` registers them. */
+/** What each `src/mcp/*.ts` tool file exports an array of; `index.ts` registers them. */
 export interface StreamerTool<Shape extends ZodRawShapeCompat = ZodRawShapeCompat> {
   name: string;
   description: string;
@@ -56,7 +58,7 @@ export class StreamerClient {
 
   constructor(opts: StreamerClientOptions) {
     const { hostname } = new URL(opts.baseUrl);
-    if (!isLoopback(hostname)) {
+    if (!opts.ownListener && !isLoopback(hostname)) {
       throw new Error(
         `The MCP shim only talks to a loopback streamer in phase 1; "${hostname}" is not one.`,
       );

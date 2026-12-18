@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { PROVIDER_NAMES } from "../../src/providers";
-import type { SessionResponse, SessionStatus } from "../../src/types";
-import { canonicalizeProjectPath } from "../../src/utils/canonicalizeProjectPath";
+import { PROVIDER_NAMES } from "../providers";
+import type { SessionResponse, SessionStatus } from "../types";
+import { canonicalizeProjectPath } from "../utils/canonicalizeProjectPath";
 import { type StreamerTool, textResult } from "./client";
 
 // The vocabulary `GET /api/sessions` emits and its `?status=` accepts; `on_hold`

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_OUTPUT_LINES } from "../../src/api/output-lines";
+import { MAX_OUTPUT_LINES } from "../api/output-lines";
 import { StreamerHttpError, type StreamerTool } from "./client";
 
 const DEFAULT_LINES = 50;

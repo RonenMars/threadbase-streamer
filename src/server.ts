@@ -1123,6 +1123,7 @@ export class StreamerServer {
       managedSessionsRepo: () => this.managedSessionsRepo,
       sessionVerdicts: () => this.sessionVerdicts,
       relayState: () => this.relayState(),
+      mcpSelfUrl: this.featureFlags.remoteMcp ? () => this.selfUrl() : undefined,
       log: () => this.log,
       ptyAttachedIds: () => this.ptyAttachedIds(),
       withReconciledLifecycle: (sessions) => this.withReconciledLifecycle(sessions),
@@ -1664,6 +1665,14 @@ export class StreamerServer {
   get port(): number {
     const addr = this.httpServer.address();
     return typeof addr === "object" && addr ? addr.port : 0;
+  }
+
+  /** Where this process reaches its own listener: loopback, unless `--host` bound one address. */
+  private selfUrl(): string {
+    const addr = this.httpServer.address();
+    const bound = typeof addr === "object" && addr ? addr.address : "127.0.0.1";
+    const host = bound === "::" || bound === "0.0.0.0" ? "127.0.0.1" : bound;
+    return `http://${host.includes(":") ? `[${host}]` : host}:${this.port}`;
   }
 
   private currentWarmupState(): ServerWarmupState | null {
