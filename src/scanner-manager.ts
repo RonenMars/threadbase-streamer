@@ -907,9 +907,8 @@ export class ScannerManager {
       }
     });
     if (paths.length === 0) return;
-    const cached = cache.getFileStats();
     const stale = paths.filter((p) => {
-      const known = cached.get(canonicalizeFilePath(p));
+      const known = cache.getFileStat(canonicalizeFilePath(p));
       if (!known) return !cache.isAgentFileFiltered(p);
       try {
         const s = statSync(p);
