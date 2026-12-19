@@ -11,7 +11,7 @@ import {
 } from "./claude-flags";
 import { type ClaudeHookPayload, tailHookFile } from "./claude-turn-hooks";
 import { getLogger, type Logger } from "./logger";
-import { clearClaudeExeCache, resolveClaudeExe } from "./platform";
+import { clearClaudeExeCache, killPty, resolveClaudeExe } from "./platform";
 import { CLAUDE_CODE_PROVIDER } from "./providers";
 import {
   createScreen,
@@ -503,10 +503,13 @@ export class PTYManager implements SessionRunner {
     this.armReadyFallback(sessionId);
 
     proc.onData((data: string) => {
+      // A held process can still emit after a new one has taken its session id.
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.handleOutput(sessionId, data);
     });
 
     proc.onExit(({ exitCode }: { exitCode: number }) => {
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.pendingReady.delete(sessionId);
       this.handleExit(sessionId, exitCode);
     });
@@ -596,10 +599,13 @@ export class PTYManager implements SessionRunner {
     this.armReadyFallback(sessionId);
 
     proc.onData((data: string) => {
+      // A held process can still emit after a new one has taken its session id.
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.handleOutput(sessionId, data);
     });
 
     proc.onExit(({ exitCode }: { exitCode: number }) => {
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.pendingReady.delete(sessionId);
       this.handleExit(sessionId, exitCode);
     });
@@ -953,9 +959,7 @@ export class PTYManager implements SessionRunner {
     this.clearReadyFallback(sessionId);
     this.stopTurnHooks(sessionId);
     try {
-      // node-pty's Windows kill() throws on any signal, so SIGINT never stopped the child nor
-      // closed its ConPTY host (a leaked conhost.exe per hold, real run 2026-12-05); no argument does both.
-      session.process.kill(process.platform === "win32" ? undefined : signal);
+      killPty(session.process, signal);
     } catch {
       // already dead
     }
