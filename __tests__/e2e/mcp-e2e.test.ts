@@ -227,7 +227,7 @@ describe.skipIf(!existsSync(CLI))("tb-streamer mcp (e2e)", () => {
       const shim = await startShim(["--port", String(port)], childEnv(cfgOk));
       try {
         const { tools } = await shim.client.listTools();
-        // Phase 1 locked four (#1181); the read-tools batch adds three, and the handoff tool is the eighth.
+        // Phase 1 locked four (#1181); the read-tools batch adds three, then start_session and handoff.
         expect(tools.map((t) => t.name)).toEqual([
           "streamer_info",
           "read_conversation",
@@ -236,16 +236,17 @@ describe.skipIf(!existsSync(CLI))("tb-streamer mcp (e2e)", () => {
           "search_conversations",
           "list_projects",
           "wait_for_turn",
+          "start_session",
           "handoff_to_threadbase",
         ]);
         const info = tools.find((t) => t.name === "streamer_info");
         expect(info).toBeDefined();
         expect(info?.description).toMatch(/\S/);
-        // Every tool but the handoff is read-only and must say so to the host.
+        // Write tools ask for permission; the rest are read-only.
         for (const tool of tools) {
           expect(tool.description, tool.name).toMatch(/\S/);
-          if (tool.name === "handoff_to_threadbase") {
-            expect(tool.annotations?.readOnlyHint, tool.name).toBeUndefined();
+          if (tool.name === "handoff_to_threadbase" || tool.name === "start_session") {
+            expect(tool.annotations?.readOnlyHint, tool.name).not.toBe(true);
             expect(tool.annotations?.destructiveHint, tool.name).toBe(true);
           } else {
             expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
