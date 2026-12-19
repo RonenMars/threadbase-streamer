@@ -60,6 +60,7 @@ The start body decides the kind of session, and input and stop follow the sessio
   The resolved path is stored as the session's `projectPath` and passed with the flow to `orchestratorWorkflow(sessionId, { projectPath, flow | definition })`; an invalid path or body is `INVALID_BODY`.
   With a `message`, the workflow is started and sent its first `userInput` in one Temporal call (signal-with-start), and the response carries the run's `turnId`.
   Returns 200 with `{id, sessionId, conversationId, status: "running"}`. For a new conversation, `conversationId` equals `sessionId`; on resume, `conversationId` is the supplied existing one while `sessionId` is freshly generated.
+  Every turn is sent with the conversation so far: the session's own turns, after those of the conversation it resumed (and of any that one resumed in turn).
   Each start is recorded in `agent_runs` in `runtime.db` before the workflow starts. A repeat with the same `idempotencyKey` and the same request (project, conversation, message, flow or definition) answers with the first session and starts nothing; the same key with a different request is 409 `IDEMPOTENCY_KEY_CONFLICT`.
   A start that Temporal refuses (503 `TEMPORAL_UNAVAILABLE`) leaves no session and no record, so the same key can be retried.
   A `flow` or `definition` while `MULTI_AGENT_FLOW` is off is 400 `MULTI_AGENT_DISABLED`.

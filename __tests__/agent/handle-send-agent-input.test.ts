@@ -13,9 +13,6 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
   const sessionStore = {
     getManaged: vi.fn(() => session),
   };
-  const cache = {
-    getConversationTail: vi.fn(() => null),
-  };
   const agentClient = {
     sendUserInput: vi.fn(async () => undefined),
   };
@@ -24,9 +21,12 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
     payload: { limitBytes: 1572864, trajectoryLogBytes: 512000, trajectoryLogTurns: 20 },
     sessionBusyRetryMs: 1000,
   };
-  const conversationWriter = { appendUserTurn: vi.fn(async () => undefined) };
-  const agentRuns = { recordTurn: vi.fn() };
-  return { sessionStore, cache, agentClient, agentConfig, conversationWriter, agentRuns, session };
+  const conversationWriter = {
+    appendUserTurn: vi.fn(async () => undefined),
+    readTurns: vi.fn(async () => []),
+  };
+  const agentRuns = { recordTurn: vi.fn(), get: vi.fn(() => null) };
+  return { sessionStore, agentClient, agentConfig, conversationWriter, agentRuns, session };
 }
 
 describe("handleSendAgentInput", () => {
@@ -84,6 +84,16 @@ describe("handleSendAgentInput", () => {
     expect(result.status).toBe(413);
     expect(result.body.code).toBe("SESSION_HISTORY_FULL");
     expect(result.body.limitBytes).toBe(50);
+    expect(deps.agentClient.sendUserInput).not.toHaveBeenCalled();
+    expect(deps.session.currentTurnId).toBeNull();
+  });
+
+  it("releases the lock when the history cannot be read, so the next input can proceed", async () => {
+    const deps = makeDeps();
+    deps.conversationWriter.readTurns.mockRejectedValueOnce(new Error("EACCES"));
+    await expect(handleSendAgentInput("sess_test", { text: "hi" }, deps as any)).rejects.toThrow(
+      "EACCES",
+    );
     expect(deps.agentClient.sendUserInput).not.toHaveBeenCalled();
     expect(deps.session.currentTurnId).toBeNull();
   });

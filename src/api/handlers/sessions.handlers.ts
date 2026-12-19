@@ -1413,17 +1413,8 @@ export class SessionHandlers {
     // A multi-agent session holds a turn lock (null or an id); a PTY one has none.
     if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const body = await readBody(req);
-      const cache = this.cache;
-      if (!cache) {
-        json(res, 503, {
-          error: "Conversation cache is not available",
-          code: "INTERNAL_ERROR",
-        });
-        return;
-      }
       const result = await handleSendAgentInput(sessionId, body, {
         sessionStore: this.sessionStore,
-        cache,
         agentClient: this.agentClient,
         agentConfig: this.agentConfig,
         conversationWriter: this.deps.conversationWriter,
@@ -3942,7 +3933,6 @@ export class SessionHandlers {
         agentClient: this.agentClient,
         flowCatalogue: this.deps.flowCatalogue,
         agentRuns,
-        cache: this.cache,
         conversationWriter: this.deps.conversationWriter ?? undefined,
         conversationsDir: this.cacheDir ? join(dirname(this.cacheDir), "conversations") : "",
         agentConfig: this.agentConfig,

@@ -3,17 +3,21 @@
 // Pure function for multi-agent user-input. Server.ts wraps this in HTTP
 // plumbing. Implements spec §3.2 + §5 (payload guard) + §6 (lock check).
 
-import type { RerunChoice, StepRef, UserInputSignal } from "@threadbase-sh/agent-types";
+import type {
+  ConversationTurn,
+  RerunChoice,
+  StepRef,
+  UserInputSignal,
+} from "@threadbase-sh/agent-types";
 import { nanoid } from "nanoid";
-import type { ConversationCache } from "../conversation-cache";
 import type { AgentRunsRepository } from "../db/repositories/agent-runs.repository";
 import { getLogger } from "../logger";
 import type { ManagedSession } from "../types";
 import type { AgentClient } from "./agent-client";
 import type { AgentConfig } from "./agent-config";
+import { readAgentHistory } from "./agent-history";
 import type { ConversationWriter } from "./conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "./errors";
-import { mapTailToConversationTurns } from "./history-mapper";
 import { measureSignalPayload, shouldLogTrajectory } from "./payload-guard";
 
 const log = getLogger("agent.send-input");
@@ -44,12 +48,11 @@ export interface SendAgentInputDeps {
   sessionStore: {
     getManaged: (sessionId: string) => ManagedSession | null;
   };
-  cache: ConversationCache;
   agentClient: AgentClient;
   agentConfig: AgentConfig;
-  conversationWriter?: Pick<ConversationWriter, "appendUserTurn"> | null;
+  conversationWriter?: Pick<ConversationWriter, "appendUserTurn" | "readTurns"> | null;
   /** Keeps the run in flight in runtime.db, so it is found again after a restart. */
-  agentRuns?: Pick<AgentRunsRepository, "recordTurn"> | null;
+  agentRuns?: Pick<AgentRunsRepository, "recordTurn" | "get"> | null;
 }
 
 export interface SendAgentInputResult {
@@ -108,10 +111,14 @@ export async function handleSendAgentInput(
   // 4. Acquire the lock by setting currentTurnId before any I/O.
   session.currentTurnId = turnId;
 
-  // 5. Build conversation history from cache
-  const conversationId = session.conversationId ?? session.id;
-  const tail = deps.cache.getConversationTail(conversationId);
-  const conversationHistory = mapTailToConversationTurns(tail);
+  // 5. Read the conversation so far
+  let conversationHistory: ConversationTurn[];
+  try {
+    conversationHistory = await readAgentHistory(sessionId, deps);
+  } catch (err) {
+    session.currentTurnId = null; // release lock — no signal will be sent
+    throw err;
+  }
 
   // 6. Compose signal. A rerun's prompt is its label: the worker runs the
   // earlier run's message again and does not read it.

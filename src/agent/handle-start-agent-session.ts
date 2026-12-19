@@ -8,17 +8,16 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { FlowDefinition, UserInputSignal } from "@threadbase-sh/agent-types";
 import { nanoid } from "nanoid"; // already a transitive dep of tb-streamer
-import type { ConversationCache } from "../conversation-cache";
 import type { AgentRun, AgentRunsRepository } from "../db/repositories/agent-runs.repository";
 import { getLogger } from "../logger";
 import { AgentStartBodySchema } from "../schemas/sessionStart.schema";
 import type { ManagedSession } from "../types";
 import type { AgentClient, Catalogue, StartSessionOpts } from "./agent-client";
 import type { AgentConfig } from "./agent-config";
+import { readAgentHistory } from "./agent-history";
 import type { ConversationWriter } from "./conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "./errors";
 import type { FlowCatalogue } from "./flow-catalogue";
-import { mapTailToConversationTurns } from "./history-mapper";
 import { measureSignalPayload } from "./payload-guard";
 
 const log = getLogger("agent-start");
@@ -37,9 +36,8 @@ export interface StartAgentSessionDeps {
   agentConfig: AgentConfig;
   /** Resolves a body `path` the way a PTY start does; throws when it is not allowed. */
   resolveProjectPath: (path: string) => Promise<string>;
-  agentRuns: Pick<AgentRunsRepository, "insert" | "findByRetryKey" | "remove">;
-  cache: Pick<ConversationCache, "getConversationTail"> | null;
-  conversationWriter?: Pick<ConversationWriter, "appendUserTurn">;
+  agentRuns: Pick<AgentRunsRepository, "insert" | "findByRetryKey" | "remove" | "get">;
+  conversationWriter?: Pick<ConversationWriter, "appendUserTurn" | "readTurns">;
 }
 
 export interface StartAgentSessionResult {
@@ -176,13 +174,12 @@ export async function handleStartAgentSession(
   // measured here, before anything is recorded.
   let firstInput: UserInputSignal | undefined;
   if (message) {
-    const tail = requestedConversationId
-      ? (deps.cache?.getConversationTail(conversationId) ?? null)
-      : null;
     firstInput = {
       turnId: nanoid(),
       prompt: message,
-      conversationHistory: mapTailToConversationTurns(tail),
+      conversationHistory: requestedConversationId
+        ? await readAgentHistory(requestedConversationId, deps)
+        : [],
     };
     const measurement = measureSignalPayload(firstInput, deps.agentConfig.payload.limitBytes);
     if (measurement.exceedsLimit) {
