@@ -1,3 +1,9 @@
+## [1.173.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.4...v1.173.0) (2026-12-19)
+
+### Features
+
+* **discovery:** bind a plain cursor-agent to its open chat ([#1444](https://github.com/RonenMars/threadbase-streamer/issues/1444)) ([5fb19b0](https://github.com/RonenMars/threadbase-streamer/commit/5fb19b0791a134b93461f6ecb8a3fea6100b183f))
+
 ## [1.172.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.3...v1.172.4) (2026-12-19)
 
 ### Bug Fixes
