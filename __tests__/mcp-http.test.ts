@@ -21,6 +21,7 @@ import {
   legacyPrincipal,
   type Principal,
 } from "../src/services/security/capabilities";
+import type { DiscoveredProcess } from "../src/types";
 import { createTestServer, FIXTURES_DIR, TEST_API_KEY } from "./contracts/test-helpers";
 
 const FIXTURE_DIR = join(FIXTURES_DIR, "contract-projects");
@@ -36,9 +37,10 @@ const TOOL_NAMES = [
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
 // The streamer is in-process, so real discovery would list this host's agents.
+const discovered: DiscoveredProcess[] = [];
 vi.mock("../src/process-discovery", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/process-discovery")>()),
-  discoverClaudeProcesses: async () => [],
+  discoverClaudeProcesses: async () => [...discovered],
 }));
 
 interface Remote {
@@ -267,6 +269,45 @@ describe("/mcp with the remoteMcp flag on", () => {
       await own.server.close();
     }
   });
+});
+
+// No app is connected, so nothing but the tool itself makes the streamer look again.
+it("wait_for_turn sees an External session's state change with no app connected", async () => {
+  const id = "00000000-0000-4000-8000-0000000000e1";
+  const turn = (state: "idle" | "busy"): DiscoveredProcess => ({
+    pid: 999_999,
+    provider: "claude-code",
+    projectPath: join(FIXTURE_DIR, "alpha"),
+    projectName: "alpha",
+    branch: "",
+    conversationId: id,
+    startedAt: new Date(Date.UTC(2026, 10, 1)),
+    turnState: { state, updatedAt: new Date() },
+  });
+  discovered.splice(0, Infinity, turn("idle"));
+  const { server, baseUrl } = await createTestServer(FIXTURE_DIR, {
+    featureFlags: { remoteMcp: true },
+  });
+  try {
+    const { client } = await connectRemote(baseUrl);
+    const outcome = async () => {
+      const { isError, text } = await callText(client, "wait_for_turn", {
+        sessionId: id,
+        timeoutSeconds: 1,
+      });
+      expect(isError, text).toBe(false);
+      return JSON.parse(text).outcome;
+    };
+    await callText(client, "list_sessions");
+    expect(await outcome()).toBe("idle");
+
+    discovered.splice(0, Infinity, turn("busy"));
+    (server as any).discoveryCache.fetchedAt = 0; // the 15 s reuse window has passed
+    expect(await outcome()).toBe("timeout");
+  } finally {
+    discovered.length = 0;
+    await server.close();
+  }
 });
 
 // `serve --host <tailscale or LAN address>` leaves nothing listening on 127.0.0.1.

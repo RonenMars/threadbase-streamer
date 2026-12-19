@@ -4,8 +4,14 @@ import { z } from "zod";
 import { createMcpServer } from "../src/mcp";
 import { StreamerHttpError } from "../src/mcp/client";
 import { listProjectsTools } from "../src/mcp/list-projects";
+import { listSessionsTools } from "../src/mcp/list-sessions";
 import { searchConversationsTools } from "../src/mcp/search-conversations";
-import { DEFAULT_TIMEOUT_S, POLL_MS, waitForTurnTools } from "../src/mcp/wait-for-turn";
+import {
+  DEFAULT_TIMEOUT_S,
+  EXTERNAL_POLL_MS,
+  POLL_MS,
+  waitForTurnTools,
+} from "../src/mcp/wait-for-turn";
 
 const body = (res: { content: Array<{ type: string; text?: string }> }) =>
   JSON.parse(res.content[0].text as string);
@@ -124,6 +130,23 @@ describe("list_projects handler", () => {
   });
 });
 
+it("list_sessions finds a waiting External session with needsYou", async () => {
+  const row = (id: string, state: string) => ({
+    id,
+    projectName: "tb",
+    projectPath: "/p/tb",
+    status: "idle",
+    hasOpenPrompt: false,
+    ownership: "external",
+    externalTurn: { state },
+  });
+  const res = await listSessionsTools[0].handler(
+    { needsYou: true, limit: 20 },
+    clientOf(() => ({ sessions: [row("a", "waiting"), row("b", "idle")], nextCursor: null })),
+  );
+  expect(body(res).sessions).toMatchObject([{ id: "a", needsYou: true }]);
+});
+
 describe("wait_for_turn handler", () => {
   const tool = waitForTurnTools[0];
   const session = (over: object) => ({
@@ -132,8 +155,15 @@ describe("wait_for_turn handler", () => {
     projectPath: "/p/tb",
     status: "running",
     hasOpenPrompt: false,
+    ownership: "managed",
     ...over,
   });
+  const external = (state: string | null) =>
+    session({
+      ownership: "external",
+      status: "idle",
+      externalTurn: state && { state, updatedAt: "2026-12-19T10:00:00.000Z" },
+    });
 
   afterEach(() => vi.useRealTimers());
 
@@ -200,6 +230,82 @@ describe("wait_for_turn handler", () => {
     expect(calls).toBe(2);
   });
 
+  it.each([
+    ["waiting", "needs_you", true],
+    ["idle", "idle", false],
+    ["shell", "unknown", false],
+    ["unknown", "unknown", false],
+    [null, "unknown", false],
+  ])("reads an External session's own turn state: %s is %s", async (state, outcome, needsYou) => {
+    const res = await tool.handler(
+      { sessionId: "s1", timeoutSeconds: 120 },
+      clientOf(() => external(state)),
+    );
+    expect(body(res).outcome).toBe(outcome);
+    expect(body(res).session.needsYou).toBe(needsYou);
+  });
+
+  it("waits out a busy External session, whose status always says idle", async () => {
+    vi.useFakeTimers();
+    let state = "busy";
+    let reads = 0;
+    let done = false;
+    const p = Promise.resolve(
+      tool.handler(
+        { sessionId: "s1", timeoutSeconds: 120 },
+        clientOf((path) => {
+          if (path === "/api/sessions/s1") reads++;
+          return external(state);
+        }),
+      ),
+    ).finally(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(EXTERNAL_POLL_MS - 1);
+    expect(done).toBe(false);
+    expect(reads).toBe(2); // one poll: before and after the discovery refresh
+    state = "idle";
+    await vi.advanceTimersByTimeAsync(EXTERNAL_POLL_MS);
+    expect(body(await p).outcome).toBe("idle");
+  });
+
+  // Only the list route refreshes discovery, so the single-session route alone
+  // would repeat whatever was true when a client last listed.
+  it("refreshes discovery before trusting a session Threadbase does not own", async () => {
+    let refreshed = false;
+    const res = await tool.handler(
+      { sessionId: "s1", timeoutSeconds: 120 },
+      clientOf((path) => {
+        if (path.startsWith("/api/sessions?")) {
+          refreshed = true;
+          return { sessions: [], nextCursor: null };
+        }
+        return external(refreshed ? "waiting" : "idle");
+      }),
+    );
+    expect(body(res).outcome).toBe("needs_you");
+  });
+
+  it("does not pay for discovery on a session Threadbase owns", async () => {
+    const paths: string[] = [];
+    await tool.handler(
+      { sessionId: "s1", timeoutSeconds: 120 },
+      clientOf((path) => {
+        paths.push(path);
+        return session({ status: "waiting_input" });
+      }),
+    );
+    expect(paths).toEqual(["/api/sessions/s1"]);
+  });
+
+  it("answers idle when the process is gone and only the conversation is left", async () => {
+    const res = await tool.handler(
+      { sessionId: "s1", timeoutSeconds: 120 },
+      clientOf(() => session({ ownership: "historical", status: "on_hold" })),
+    );
+    expect(body(res).outcome).toBe("idle");
+  });
+
   it("stops polling when the client cancels", async () => {
     vi.useFakeTimers();
     let calls = 0;
@@ -264,7 +370,13 @@ describe("wait_for_turn through the MCP server", () => {
     const fetchFn = (async () => {
       fetches++;
       return new Response(
-        JSON.stringify({ id: "s1", projectName: "tb", projectPath: "/p/tb", status: "running" }),
+        JSON.stringify({
+          id: "s1",
+          projectName: "tb",
+          projectPath: "/p/tb",
+          status: "running",
+          ownership: "managed",
+        }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     }) as typeof fetch;

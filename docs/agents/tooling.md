@@ -182,9 +182,11 @@ Every tool returns JSON except `tail_terminal`, which returns the terminal lines
   - It reads `GET /api/projects/summary`.
 - `wait_for_turn`: waits until a session finishes its turn, goes idle, or needs the user.
   - Inputs: `sessionId` (string, required) and `timeoutSeconds` (integer 1-600, default 55, which stays under the 60 s request timeout many MCP clients apply).
-  - Returns `{ outcome, session }`, where `outcome` is `needs_you`, `waiting_input`, `idle` or `timeout`, and `session` has the `list_sessions` shape.
+  - Returns `{ outcome, session }`, where `outcome` is `needs_you`, `waiting_input`, `idle`, `unknown` or `timeout`, and `session` has the `list_sessions` shape.
     `needs_you` wins when a prompt is open on a settled turn; `timeout` is a normal result, so call again to keep waiting.
-  - It polls `GET /api/sessions/:id` once a second and stops when the client cancels the call. An unknown id is the error `Session not found.`
+  - An External session's `status` is always `idle`, so the tool reads the turn state its own CLI reports instead, which can be about 15 s old.
+    `unknown` means that state cannot be seen (Cursor and Copilot never report one); it is returned at once, because waiting would not change it.
+  - It polls `GET /api/sessions/:id` once a second (every 5 s for an External session) and stops when the client cancels the call. An unknown id is the error `Session not found.`
 
 ### Notes
 
