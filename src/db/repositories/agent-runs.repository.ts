@@ -79,8 +79,10 @@ export class AgentRunsRepository {
       byRetryKey: db.prepare("SELECT * FROM agent_runs WHERE retry_key = ?"),
       remove: db.prepare("DELETE FROM agent_runs WHERE session_id = ?"),
       listOpen: db.prepare("SELECT * FROM agent_runs WHERE status = 'started' ORDER BY created_at"),
-      latestForConversation: db.prepare(
-        "SELECT * FROM agent_runs WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1",
+      // A session that resumed nothing names itself, so it is left out here.
+      latestResumeOf: db.prepare(
+        `SELECT * FROM agent_runs WHERE conversation_id = ? AND session_id <> conversation_id
+         ORDER BY created_at DESC LIMIT 1`,
       ),
       recordStatus: db.prepare("UPDATE agent_runs SET status = ? WHERE session_id = ?"),
       recordEnding: db.prepare(
@@ -133,9 +135,17 @@ export class AgentRunsRepository {
     return (this.stmts.listOpen.all() as AgentRunRow[]).map((r) => toRun(r) as AgentRun);
   }
 
-  /** The flow a conversation last ran, which "Resume" preselects. */
+  /**
+   * The session a conversation was last continued in: the newest one to resume
+   * it, then the newest to resume that, and so on. Its own run if none did.
+   */
   latestForConversation(conversationId: string): AgentRun | null {
-    return toRun(this.stmts.latestForConversation.get(conversationId) as AgentRunRow | undefined);
+    let latest = this.get(conversationId);
+    for (let id = conversationId; ; id = latest.sessionId) {
+      const next = toRun(this.stmts.latestResumeOf.get(id) as AgentRunRow | undefined);
+      if (!next) return latest;
+      latest = next;
+    }
   }
 
   /** `ended` once the session is ended, so a restart leaves it out. */
