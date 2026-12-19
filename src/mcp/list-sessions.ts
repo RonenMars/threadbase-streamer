@@ -28,6 +28,26 @@ const inputSchema = {
   cursor: z.string().optional().describe("`nextCursor` from the previous page."),
 };
 
+/** Threadbase sees its own sessions' prompts; an External one only says it is `waiting`. */
+export function needsUser(s: SessionResponse): boolean {
+  return s.hasOpenPrompt || s.externalTurn?.state === "waiting";
+}
+
+/** The session shape every MCP tool returns; `wait_for_turn` reuses it. */
+export function toMcpSession(s: SessionResponse) {
+  return {
+    id: s.id,
+    name: s.sessionName ?? null,
+    provider: s.provider ?? null,
+    projectName: s.projectName,
+    projectPath: s.projectPath,
+    status: s.status,
+    needsYou: needsUser(s),
+    ownership: s.ownership === "external" ? "external" : "threadbase",
+    lastActivityAt: s.lastActivityAt ?? null,
+  };
+}
+
 export const listSessionsTools: StreamerTool[] = [
   {
     name: "list_sessions",
@@ -51,7 +71,7 @@ export const listSessionsTools: StreamerTool[] = [
           s.projectName === project ||
           canonicalizeProjectPath(s.projectPath) === wanted) &&
         (provider === undefined || s.provider === provider) &&
-        (needsYou === undefined || s.hasOpenPrompt === needsYou);
+        (needsYou === undefined || needsUser(s) === needsYou);
 
       // Each REST page asks for exactly the rows still missing and is consumed
       // whole, so the REST cursor is always the exact resume point and is passed
@@ -73,17 +93,7 @@ export const listSessionsTools: StreamerTool[] = [
       } while (next && out.length < limit);
 
       return textResult({
-        sessions: out.map((s) => ({
-          id: s.id,
-          name: s.sessionName ?? null,
-          provider: s.provider ?? null,
-          projectName: s.projectName,
-          projectPath: s.projectPath,
-          status: s.status,
-          needsYou: s.hasOpenPrompt,
-          ownership: s.ownership === "external" ? "external" : "threadbase",
-          lastActivityAt: s.lastActivityAt ?? null,
-        })),
+        sessions: out.map(toMcpSession),
         nextCursor: next,
       });
     },

@@ -67,7 +67,7 @@ To pass it, add `--port <n>` after `mcp`, or set the variable in the client's `e
 
 ### From another machine
 
-The streamer can serve the same four tools over HTTP at `/mcp`, so an agent on another machine can use them without `tb-streamer` installed there.
+The streamer can serve the same tools over HTTP at `/mcp`, so an agent on another machine can use them without `tb-streamer` installed there.
 It is off by default.
 Turn it on with `THREADBASE_FEATURE_REMOTE_MCP=1`, `--feature remoteMcp=true`, or `feature_flags: {"remoteMcp":true}` in `server.yaml`, then restart the streamer.
 
@@ -118,10 +118,37 @@ How it behaves:
 - It is not served over the end-to-end-encrypted envelope (501 `MCP_E2EE_UNSUPPORTED`), and so not through the Threadbase relay either: no MCP client speaks that envelope.
 - A login page in front of the tunnel (Cloudflare Access) refuses the request before it reaches the streamer, so the client must also get past that gate.
 
+#### Over SSH instead
+
+If you already have SSH access to the streamer's machine, you can skip `/mcp` and run the stdio server there through SSH.
+Use `ssh <host> tb-streamer mcp` wherever a client on this page takes the command.
+Add it on the machine the agent runs on, not on the streamer's machine:
+
+```sh
+claude mcp add --scope user threadbase-remote -- ssh myserver tb-streamer mcp
+codex mcp add threadbase-remote -- ssh myserver tb-streamer mcp
+```
+
+In a JSON config (Cursor, Copilot), each word is its own argument:
+
+```json
+{ "mcpServers": { "threadbase-remote": { "type": "stdio", "command": "ssh", "args": ["myserver", "tb-streamer", "mcp"] } } }
+```
+
+Copilot in VS Code names the top-level key `servers`, as in [Setup](#setup).
+
+- It needs no feature flag and no API key on the client machine, and it works with a streamer that listens only on loopback.
+- SSH must connect without prompting, so accept the host key once by hand and load a passphrase-protected key into your SSH agent.
+- A non-interactive SSH session can have a shorter `PATH` than your shell, so use the full path to `tb-streamer` if it is not found.
+- The streamer's machine can run Windows: this was tested against Windows OpenSSH Server with PowerShell as its default shell.
+- The connection carries the MCP protocol on stdout, so a remote shell profile that prints at login breaks it; SSH's own warnings go to stderr and do no harm.
+- The tools are the ones the remote `tb-streamer` version has, which can be fewer than the list below.
+- The SSH key usually gives the client a full shell on the streamer's machine, not only these read-only tools, so use `/mcp` when the client should only read.
+
 ### Tools
 
 Every result is one text block.
-The first three tools return JSON; `tail_terminal` returns the terminal lines as plain text.
+Every tool returns JSON except `tail_terminal`, which returns the terminal lines as plain text.
 
 - `streamer_info`: no inputs.
   Returns `{ reachable: true, version, providers: [{ name, available, version }] }`, where `available` means that provider's CLI is installed and `version` is null when it is not known.
@@ -145,6 +172,21 @@ The first three tools return JSON; `tail_terminal` returns the terminal lines as
     An unknown id is the error `Session not found.`
   - It reads `GET /api/sessions/:id/output?lines=N`.
     That `lines` mode is additive: without it the route still returns the raw `{ output }` buffer, unchanged.
+- `search_conversations`: full-text search across past conversations of every provider, best match first.
+  - Inputs: `q` (string, required, at most 256 characters), `provider`, `project` (a project path), `limit` (integer 1-200, default 20) and `cursor` (string).
+  - Returns `{ results: [{ id, name, provider, projectPath, lastActivityAt, snippets }], nextCursor }`; `id` works with `read_conversation`.
+  - It reads `GET /api/search`.
+- `list_projects`: projects with conversations, most recently active first.
+  - Inputs: `limit` (integer 1-500, default 50) and `cursor` (string).
+  - Returns `{ projects: [{ name, path, conversationCount, liveExternalSessions, lastActivityAt }], nextCursor }`.
+  - It reads `GET /api/projects/summary`.
+- `wait_for_turn`: waits until a session finishes its turn, goes idle, or needs the user.
+  - Inputs: `sessionId` (string, required) and `timeoutSeconds` (integer 1-600, default 55, which stays under the 60 s request timeout many MCP clients apply).
+  - Returns `{ outcome, session }`, where `outcome` is `needs_you`, `waiting_input`, `idle`, `unknown` or `timeout`, and `session` has the `list_sessions` shape.
+    `needs_you` wins when a prompt is open on a settled turn; `timeout` is a normal result, so call again to keep waiting.
+  - An External session's `status` is always `idle`, so the tool reads the turn state its own CLI reports instead, which can be about 15 s old.
+    `unknown` means that state cannot be seen (Cursor and Copilot never report one); it is returned at once, because waiting would not change it.
+  - It polls `GET /api/sessions/:id` once a second (every 5 s for an External session) and stops when the client cancels the call. An unknown id is the error `Session not found.`
 
 ### Notes
 
