@@ -154,4 +154,25 @@ describe("the history sent with a multi-agent turn", () => {
       ["assistant", "third answer"],
     ]);
   });
+
+  it("carries on from the latest session when an older one is resumed again", async () => {
+    const first = await start("first question", "first answer");
+    await start("second question", "second answer", first.sessionId);
+
+    const third = await start("third question", "third answer", first.sessionId);
+    const upToSecond = [
+      ["user", "first question"],
+      ["assistant", "first answer"],
+      ["user", "second question"],
+      ["assistant", "second answer"],
+    ];
+    expect(third.history).toEqual(upToSecond);
+
+    const fourth = await start("fourth question", "fourth answer", first.sessionId);
+    expect(fourth.history).toEqual([
+      ...upToSecond,
+      ["user", "third question"],
+      ["assistant", "third answer"],
+    ]);
+  });
 });

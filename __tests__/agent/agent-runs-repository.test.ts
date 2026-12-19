@@ -51,12 +51,24 @@ describe("AgentRunsRepository", () => {
     expect(repo.findByRetryKey("other")).toBeNull();
   });
 
-  it("finds a conversation's latest run", () => {
-    repo.insert(run({ flowName: "build-feature", createdAt: 1 }));
-    repo.insert(run({ sessionId: "s2", retryKey: "key-2", flowName: "fix-website", createdAt: 2 }));
-    repo.insert(run({ sessionId: "s3", retryKey: "key-3", conversationId: "other", createdAt: 3 }));
-    expect(repo.latestForConversation(run().conversationId)?.flowName).toBe("fix-website");
-    expect(repo.latestForConversation("none")).toBeNull();
+  it("finds a conversation's latest run, through every Resume", () => {
+    const add = (sessionId: string, conversationId: string, createdAt: number) =>
+      repo.insert(run({ sessionId, conversationId, createdAt, retryKey: sessionId }));
+    const latest = (id: string) => repo.latestForConversation(id)?.sessionId;
+
+    // "a" was resumed twice from itself, and the newer of those once more.
+    add("a", "a", 4);
+    expect(latest("a")).toBe("a");
+    add("b", "a", 1);
+    add("c", "a", 2);
+    add("d", "c", 3);
+    add("x", "x", 5);
+    expect(["a", "b", "c", "d"].map(latest)).toEqual(["d", "b", "d", "d"]);
+    expect(latest("none")).toBeUndefined();
+
+    // A conversation with no run of its own is still found by the one that resumed it.
+    add("e", "older", 6);
+    expect(latest("older")).toBe("e");
   });
 
   it("lists the sessions still open and leaves out an ended one", () => {
