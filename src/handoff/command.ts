@@ -4,6 +4,7 @@ import {
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
   coerceProviderForRunner,
+  GROK_BUILD_PROVIDER,
 } from "../providers";
 import type { ManagedSession } from "../types";
 
@@ -42,6 +43,14 @@ export function handoffArgv(
         p,
         `--resume=${resumeId}`,
         ...(session.model ? ["--model", session.model] : []),
+      ];
+    case GROK_BUILD_PROVIDER:
+      return [
+        "--cwd",
+        p,
+        "--resume",
+        resumeId,
+        ...(session.additionalPaths ?? []).flatMap((d) => ["--add-dir", d]),
       ];
     default:
       return [

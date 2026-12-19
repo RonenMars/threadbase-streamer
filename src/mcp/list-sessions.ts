@@ -54,7 +54,7 @@ export const listSessionsTools: StreamerTool[] = [
     description:
       "Sessions the Threadbase streamer on this machine knows about, Threadbase-owned and External alike, newest started first. " +
       "Returns `{ sessions, nextCursor }`; pass `nextCursor` back as `cursor` for the next page (null when there is none; a page can be empty while `nextCursor` is still set). " +
-      "Each session: `id`, `name` (null when unnamed), `provider` (claude-code, codex-cli, cursor, copilot), `projectName`, `projectPath`, " +
+      "Each session: `id`, `name` (null when unnamed), `provider` (claude-code, codex-cli, cursor, copilot, grok-build), `projectName`, `projectPath`, " +
       "`status` (`running` the agent is working, `waiting_input` it finished its turn, `idle` no live process or not observable), " +
       "`needsYou` (a question or permission prompt is waiting on the user), " +
       "`ownership` (`threadbase` when Threadbase started it, `external` when it was started outside Threadbase and is view only), " +

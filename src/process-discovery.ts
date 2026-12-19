@@ -8,6 +8,7 @@ import {
   CODEX_CLI_PROVIDER,
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
+  GROK_BUILD_PROVIDER,
   type ProviderName,
 } from "./providers";
 import { codexPaneScreen } from "./services/sessions/codexPaneScreen";
@@ -357,6 +358,115 @@ export function looksLikeCursorProcess(commandLine: string): boolean {
   return true;
 }
 
+const GROK_BUILD_NON_INTERACTIVE_SUBCOMMANDS = new Set([
+  "about",
+  "agent",
+  "agent-host",
+  "ah",
+  "automations",
+  "bedrock",
+  "clone",
+  "cloud",
+  "completions",
+  "dashboard",
+  "doctor",
+  "du",
+  "disk-usage",
+  "env",
+  "export",
+  "generate-rule",
+  "rule",
+  "help",
+  "inspect",
+  "leader",
+  "login",
+  "logout",
+  "mcp",
+  "memory",
+  "models",
+  "persist",
+  "plugin",
+  "sessions",
+  "setup",
+  "team",
+  "trace",
+  "update",
+  "usage",
+  "version",
+  "v",
+  "whoami",
+  "worker",
+  "worktree",
+  "wrap",
+]);
+
+const GROK_BUILD_VALUE_FLAGS = new Set([
+  "--add-dir",
+  "--agent",
+  "--agents",
+  "--allow",
+  "--cwd",
+  "--debug-file",
+  "--deny",
+  "--disallowed-tools",
+  "--fork",
+  "--json-schema",
+  "--leader-socket",
+  "-m",
+  "--model",
+  "--max-turns",
+  "--output-format",
+  "-p",
+  "--single",
+  "--permission-mode",
+  "--prompt-file",
+  "--prompt-json",
+  "-r",
+  "--resume",
+  "--reasoning-effort",
+  "--effort",
+  "--rules",
+  "-s",
+  "--session-id",
+  "--sandbox",
+  "--system-prompt",
+  "--system-prompt-file",
+  "--system-prompt-override",
+  "--tools",
+  "-w",
+  "--worktree",
+  "--worktree-ref",
+  "--ref",
+]);
+
+/**
+ * Interactive Grok Build TUI only. `agent` / `cursor-agent` stay Cursor.
+ * @vibe-kit/grok-cli is a different product that also installs as `grok`.
+ */
+export function looksLikeGrokBuildProcess(commandLine: string): boolean {
+  const tokens = tokenizeCommandLine(commandLine);
+  if (!tokens.length) return false;
+  const joined = commandLine.replace(/\\/g, "/").toLowerCase();
+  if (joined.includes("@vibe-kit/grok-cli") || joined.includes("/grok-cli/dist/")) return false;
+
+  const exe = exeBaseName(tokens[0]).toLowerCase();
+  const isGrok = exe === "grok" || exe === "grok.exe";
+  const isAgentHost = exe === "agent-host" || exe === "agent-host.exe" || /^agent-host-/i.test(exe);
+  if (!isGrok && !isAgentHost) return false;
+
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    const eq = token.indexOf("=");
+    const flag = eq === -1 ? token : token.slice(0, eq);
+    if (GROK_BUILD_NON_INTERACTIVE_SUBCOMMANDS.has(token.toLowerCase())) return false;
+    if (/^(?:-p|--single|--help|--version|-h|-v)(?:=|$)/.test(token)) return false;
+    if (GROK_BUILD_VALUE_FLAGS.has(flag) && eq === -1) {
+      i++;
+    }
+  }
+  return true;
+}
+
 /** Copilot interactive CLI only; exclude print/SDK and management modes. */
 export function looksLikeCopilotProcess(commandLine: string): boolean {
   const tokens = tokenizeCommandLine(commandLine);
@@ -391,6 +501,7 @@ export function providerForCommandLine(commandLine: string): ProviderName | null
   if (looksLikeClaudeProcess(commandLine)) return CLAUDE_CODE_PROVIDER;
   if (looksLikeCodexProcess(commandLine)) return CODEX_CLI_PROVIDER;
   if (looksLikeCopilotProcess(commandLine)) return COPILOT_PROVIDER;
+  if (looksLikeGrokBuildProcess(commandLine)) return GROK_BUILD_PROVIDER;
   if (looksLikeCursorProcess(commandLine)) return CURSOR_PROVIDER;
   return null;
 }
@@ -409,6 +520,23 @@ export function extractCodexResumeId(args: string): string | null {
 
 /** The conversation id a discovered process is working on, if it states one. */
 export function extractConversationId(args: string, provider: ProviderName): string | null {
+  if (provider === GROK_BUILD_PROVIDER) {
+    const tokens = tokenizeCommandLine(args);
+    for (let i = 1; i < tokens.length; i++) {
+      const match = /^--(?:resume|session-id|fork)=(.+)$/.exec(tokens[i]);
+      if (match) return match[1];
+      const short = /^(?:-r|-s)=(.+)$/.exec(tokens[i]);
+      if (short) return short[1];
+      if (
+        ["--resume", "--session-id", "--fork", "-r", "-s"].includes(tokens[i]) &&
+        tokens[i + 1] &&
+        !tokens[i + 1].startsWith("-")
+      ) {
+        return tokens[i + 1];
+      }
+    }
+    return null;
+  }
   if (provider === COPILOT_PROVIDER) {
     const tokens = tokenizeCommandLine(args);
     for (let i = 1; i < tokens.length; i++) {
@@ -561,7 +689,7 @@ async function getPidsUnix(): Promise<number[]> {
   // app's `codex app-server`, so the per-pid args re-read in discoverUnix is
   // what actually filters this path — it drops anything that is neither agent.
   const pids: number[] = [];
-  for (const name of ["claude", "codex", "copilot"]) {
+  for (const name of ["claude", "codex", "copilot", "grok"]) {
     try {
       const output = await run("pgrep", ["-x", name]);
       for (const line of output.trim().split("\n")) {
@@ -661,7 +789,7 @@ async function discoverWindowsViaCim(
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      "Get-CimInstance Win32_Process -Filter \"Name = 'claude.exe' OR Name = 'claude' OR Name = 'codex.exe' OR Name = 'codex' OR Name = 'node.exe' OR Name = 'bun.exe' OR Name = 'deno.exe'\" | Select-Object ProcessId,CommandLine,CreationDate | ConvertTo-Json -Compress",
+      "Get-CimInstance Win32_Process -Filter \"Name = 'claude.exe' OR Name = 'claude' OR Name = 'codex.exe' OR Name = 'codex' OR Name = 'grok.exe' OR Name = 'grok' OR Name = 'node.exe' OR Name = 'bun.exe' OR Name = 'deno.exe'\" | Select-Object ProcessId,CommandLine,CreationDate | ConvertTo-Json -Compress",
     ]);
   } catch {
     return null; // PowerShell unavailable — let the caller fall back.

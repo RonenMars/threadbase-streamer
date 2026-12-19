@@ -66,6 +66,7 @@ import {
   CURSOR_PROVIDER,
   canonicalizeProviderName,
   coerceProviderForRunner,
+  GROK_BUILD_PROVIDER,
   isProviderName,
   type ProviderName,
 } from "../../providers";
@@ -1109,9 +1110,9 @@ export class SessionHandlers {
       }
       return;
     }
-    if (target.provider !== CODEX_CLI_PROVIDER) {
+    if (target.provider !== CODEX_CLI_PROVIDER && target.provider !== GROK_BUILD_PROVIDER) {
       json(res, 501, {
-        error: "Forking is only supported for Codex sessions",
+        error: "Forking is only supported for Codex and Grok Build sessions",
         code: "UNSUPPORTED_PROVIDER",
         provider: target.provider,
       });
@@ -1131,7 +1132,7 @@ export class SessionHandlers {
     let session: ManagedSession;
     try {
       session = await this.ptyManager.startFork({
-        provider: CODEX_CLI_PROVIDER,
+        provider: target.provider,
         // The rollout id, never the placeholder the client navigated to — it is
         // the only id `codex fork` accepts.
         forkFromId: target.historyId,
@@ -1161,6 +1162,20 @@ export class SessionHandlers {
     session.forkedFromConversationId = target.historyId;
     this.sessionStore.addManaged(session);
     this.registryBoot.recordSessionSpawn(session);
+
+    if (target.provider === GROK_BUILD_PROVIDER) {
+      this.sessionWatchers.watchForGrokTranscript(session.id, target.projectPath);
+      const current = this.sessionStore.get(session.id, this.deps.ptyAttachedIds()) ?? session;
+      if (idempotencyKey) {
+        this.idempotency.set(sessionId, idempotencyKey, {
+          status: 200,
+          body: { session: current },
+        });
+      }
+      this.deps.broadcastOrUnicastSessionList(req);
+      json(res, 200, { session: current });
+      return;
+    }
 
     const { outcome, session: settled } = await this.deps.waitForStartupOutcome(
       session.id,
@@ -1407,7 +1422,9 @@ export class SessionHandlers {
       ...(historyId !== sessionId && { resumeId: historyId }),
       claudeFlags: this.claudeFlags,
       claudeExtraArgs: this.claudeExtraArgs,
-      ...(provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
+      ...(provider !== COPILOT_PROVIDER &&
+        provider !== GROK_BUILD_PROVIDER &&
+        this.deps.spawnFlagOverrides()),
     });
     // Carry the binding onto the live session before it is recorded:
     // recordSpawn writes `bound_conversation_id` from this field, so leaving it
@@ -1452,6 +1469,9 @@ export class SessionHandlers {
 
     // Watch the conversation's JSONL file for structured events
     void this.sessionWatchers.watchConversationFile(sessionId, historyId);
+    if (provider === GROK_BUILD_PROVIDER) {
+      this.sessionWatchers.watchForGrokTranscript(sessionId, projectPath);
+    }
 
     // Enrich session metadata and update DB (best-effort bookkeeping; the
     // conversation history is already in the JSONL). Now runs just before the
@@ -3893,7 +3913,9 @@ export class SessionHandlers {
       ...(owner.resumeId != null && { resumeId: owner.resumeId }),
       claudeFlags: this.claudeFlags,
       claudeExtraArgs: this.claudeExtraArgs,
-      ...(owner.provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
+      ...(owner.provider !== COPILOT_PROVIDER &&
+        owner.provider !== GROK_BUILD_PROVIDER &&
+        this.deps.spawnFlagOverrides()),
     };
     // The owner is already gone, so a transient spawn error (EMFILE, EAGAIN)
     // gets one retry before the conversation is left for a manual resume.
@@ -3912,6 +3934,9 @@ export class SessionHandlers {
     this.sessionStore.addManaged(session);
     this.registryBoot.recordSessionSpawn(session);
     void this.sessionWatchers.watchConversationFile(session.id);
+    if (owner.provider === GROK_BUILD_PROVIDER) {
+      this.sessionWatchers.watchForGrokTranscript(session.id, owner.projectPath);
+    }
 
     this.wsHub.broadcast({
       type: "session_list",
@@ -4312,7 +4337,9 @@ export class SessionHandlers {
         ...(includeSystemPrompt && { systemPrompt: systemPromptParts.join("\n") }),
         claudeFlags: this.claudeFlags,
         claudeExtraArgs: this.claudeExtraArgs,
-        ...(provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
+        ...(provider !== COPILOT_PROVIDER &&
+          provider !== GROK_BUILD_PROVIDER &&
+          this.deps.spawnFlagOverrides()),
       });
 
       this.sessionStore.addManaged(session);
@@ -4329,7 +4356,12 @@ export class SessionHandlers {
       // Live-v1 Copilot has no verified TUI readiness detector. The PTY is
       // attachable now (including its trust prompt); do not strand mobile on
       // a pending screen waiting for a session_ready event we cannot emit.
-      if (provider === COPILOT_PROVIDER) {
+      // Live-v1 Grok Build has no captured TUI readiness detector. The PTY is
+      // attachable now; do not strand mobile waiting for session_ready.
+      if (provider === COPILOT_PROVIDER || provider === GROK_BUILD_PROVIDER) {
+        if (provider === GROK_BUILD_PROVIDER) {
+          this.sessionWatchers.watchForGrokTranscript(session.id, resolvedPath);
+        }
         const started = this.sessionStore.get(session.id, this.deps.ptyAttachedIds()) ?? session;
         if (idempotencyKey) {
           this.idempotency.set(START_IDEMPOTENCY_SCOPE, idempotencyKey, {

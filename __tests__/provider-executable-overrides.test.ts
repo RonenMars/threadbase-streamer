@@ -25,6 +25,7 @@ const providers = [
   ["codex-cli", "codex_executable", "resolveCodexExe"],
   ["copilot", "copilot_executable", "resolveCopilotExe"],
   ["cursor", "cursor_executable", "resolveCursorExe"],
+  ["grok-build", "grok_build_executable", "resolveGrokBuildExe"],
 ] as const;
 
 let root: string;

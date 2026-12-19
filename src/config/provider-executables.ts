@@ -8,6 +8,7 @@ const CONFIG_KEYS: Record<ProviderName, string> = {
   "codex-cli": "codex_executable",
   copilot: "copilot_executable",
   cursor: "cursor_executable",
+  "grok-build": "grok_build_executable",
 };
 
 export class ProviderExecutableError extends Error {

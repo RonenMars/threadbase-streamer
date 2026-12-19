@@ -1,6 +1,7 @@
 import { CodexPtyRunner } from "../src/codex-pty-runner";
 import { CopilotPtyRunner } from "../src/copilot-pty-runner";
 import { CursorPtyRunner } from "../src/cursor-pty-runner";
+import { GrokBuildPtyRunner } from "../src/grok-build-pty-runner";
 import { PTYManager } from "../src/pty-manager";
 
 const spawned = vi.hoisted(() => [] as FakeProc[]);
@@ -54,6 +55,7 @@ const runners = [
   ["codex", () => new CodexPtyRunner({})],
   ["cursor", () => new CursorPtyRunner({})],
   ["copilot", () => new CopilotPtyRunner({})],
+  ["grok-build", () => new GrokBuildPtyRunner({})],
 ] as const;
 
 describe.each(runners)("%s runner — ending a PTY", (_name, make) => {
