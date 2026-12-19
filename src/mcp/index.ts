@@ -12,7 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getVersion } from "../version";
 import { StreamerClient, type StreamerClientOptions, type StreamerTool } from "./client";
-import { handoffTools } from "./handoff";
+import { handoffTools, remoteHandoffTools } from "./handoff";
 import { listProjectsTools } from "./list-projects";
 import { listSessionsTools } from "./list-sessions";
 import { readConversationTools } from "./read-conversation";
@@ -29,13 +29,13 @@ const TOOLS: StreamerTool[] = [
   ...searchConversationsTools,
   ...listProjectsTools,
   ...waitForTurnTools,
-  ...handoffTools,
 ];
 
 export function createMcpServer(opts: StreamerClientOptions): McpServer {
   const client = new StreamerClient(opts);
   const server = new McpServer({ name: "threadbase", version: getVersion() });
-  for (const tool of TOOLS) {
+  // The handoff differs by transport: only on stdio can the caller be found by walking up from here.
+  for (const tool of [...TOOLS, ...(opts.ownListener ? remoteHandoffTools : handoffTools)]) {
     server.registerTool(
       tool.name,
       {
@@ -47,6 +47,8 @@ export function createMcpServer(opts: StreamerClientOptions): McpServer {
       (args, extra) => tool.handler(args, client, extra.signal),
     );
   }
+  // The prompt says "this session", which only stdio can resolve.
+  if (opts.ownListener) return server;
   // Claude Code lists an MCP prompt as `/mcp__threadbase__handoff_to_threadbase`.
   server.registerPrompt(
     "handoff_to_threadbase",

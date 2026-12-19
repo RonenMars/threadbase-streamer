@@ -130,6 +130,7 @@ import {
 } from "../../services/sessions/conversationBusy";
 import type { IdempotencyStore } from "../../services/sessions/idempotency";
 import { readIdempotencyKey } from "../../services/sessions/idempotency";
+import { readClaudeSessionRegistry } from "../../services/sessions/processSessionIds";
 import {
   listSessionDir,
   OutsideBrowseRootError,
@@ -137,7 +138,6 @@ import {
   resolveSessionDir,
   searchSessionFiles,
 } from "../../session-files";
-import { readClaudeSessionRegistry } from "../../services/sessions/processSessionIds";
 import type { SessionRegistryBoot } from "../../session-registry-boot";
 import type { SessionStore } from "../../session-store";
 import type { SessionWatchers } from "../../session-watchers";
@@ -291,10 +291,14 @@ type TurnEndOutcome = "idle" | "turn_ceiling" | "owner_gone" | "aborted";
  * Wait until a Claude registry entry reports the turn over: `status` reads
  * `idle`, written after `since`, and stays that way for `holdMs`. Only an
  * explicit `idle` counts — while a question card is open Claude writes
- * `waiting`, which the parser drops, so a missing status keeps waiting.
+ * `waiting`, which keeps waiting, as does a missing status.
+ *
+ * `acceptIdle` also takes an `idle` written before `since`, for a request made
+ * from outside the turn. One made from inside it would be reading a stale entry.
  */
 export async function waitForTurnEnd(opts: {
   since: number;
+  acceptIdle?: boolean;
   read: () => Promise<{ status?: string; statusUpdatedAt?: number } | null>;
   isAlive: () => boolean;
   signal: AbortSignal;
@@ -304,6 +308,7 @@ export async function waitForTurnEnd(opts: {
 }): Promise<TurnEndOutcome> {
   const {
     since,
+    acceptIdle = false,
     read,
     isAlive,
     signal,
@@ -317,7 +322,7 @@ export async function waitForTurnEnd(opts: {
     if (!isAlive()) return "owner_gone";
     const entry = await read().catch(() => null);
     const now = Date.now();
-    if (entry?.status === "idle" && (entry.statusUpdatedAt ?? 0) > since) {
+    if (entry?.status === "idle" && (acceptIdle || (entry.statusUpdatedAt ?? 0) > since)) {
       idleSince ??= now;
       if (now - idleSince >= holdMs) return "idle";
     } else {
@@ -3917,9 +3922,11 @@ export class SessionHandlers {
   }
 
   /**
-   * Take over a terminal Claude session after its current turn ends, at that
-   * session's own request (the MCP `handoff_to_threadbase` tool). Answers 202
-   * at once, so the agent can tell the user before its process is killed.
+   * Take over a terminal Claude session after its current turn ends, for the
+   * MCP `handoff_to_threadbase` tool. Answers 202 at once, so a session that
+   * asked for its own takeover can tell the user before its process is killed.
+   * `acceptIdle` is for a request from outside the session, which may already
+   * be idle (see `waitForTurnEnd`).
    *
    * Every refusal is checked before scheduling and carries a `code`, so the
    * caller can tell a refusal from an older streamer without this route (a
@@ -3934,6 +3941,14 @@ export class SessionHandlers {
     const pid = body?.pid;
     if (!Number.isInteger(pid) || pid <= 0) {
       json(res, 400, { error: "pid must be a positive integer", code: "HANDOFF_INVALID_PID" });
+      return;
+    }
+    const acceptIdle = body.acceptIdle ?? false;
+    if (typeof acceptIdle !== "boolean") {
+      json(res, 400, {
+        error: "acceptIdle must be a boolean",
+        code: "HANDOFF_INVALID_ACCEPT_IDLE",
+      });
       return;
     }
 
@@ -4000,7 +4015,7 @@ export class SessionHandlers {
       sessionId,
       pid,
     });
-    void this.runDeferredAdopt(sessionId, pid, Date.now(), abort.signal);
+    void this.runDeferredAdopt(sessionId, pid, Date.now(), abort.signal, acceptIdle);
     json(res, 202, { scheduled: true, sessionId, ceilingMs: HANDOFF_CEILING_MS });
   }
 
@@ -4009,6 +4024,7 @@ export class SessionHandlers {
     pid: number,
     since: number,
     signal: AbortSignal,
+    acceptIdle: boolean,
   ): Promise<void> {
     const dropped = (reason: string) =>
       this.log.warn(`[adopt] dropped after-turn takeover of pid ${pid}: ${reason}`, {
@@ -4020,6 +4036,7 @@ export class SessionHandlers {
     try {
       const outcome = await waitForTurnEnd({
         since,
+        acceptIdle,
         read: () => readClaudeSessionRegistry(pid),
         isAlive: () => isPidAlive(pid),
         signal,

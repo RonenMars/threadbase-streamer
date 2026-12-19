@@ -166,8 +166,9 @@ export const FEATURE_FLAGS = {
   },
   remoteMcp: {
     description:
-      "Serve the read-only MCP tools of `tb-streamer mcp` over HTTP at /mcp, behind the same key " +
-      "as the rest of the API, so an agent on another machine can read this streamer's sessions. " +
+      "Serve the MCP tools of `tb-streamer mcp` over HTTP at /mcp, behind the same key as the rest " +
+      "of the API, so an agent on another machine can read this streamer's sessions and hand a " +
+      "terminal Claude Code session over to it. " +
       "Off by default: it is one more way to read conversation and terminal content, unredacted, " +
       "over whatever network this server is exposed on.",
     default: false,

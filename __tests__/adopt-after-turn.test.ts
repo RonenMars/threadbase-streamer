@@ -8,6 +8,8 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { vi } from "vitest";
 
 vi.mock("../src/process-discovery", () => ({
@@ -45,6 +47,8 @@ vi.mock("node-pty", () => {
 
 import { spawn as nodePtySpawn } from "node-pty";
 import { waitForTurnEnd } from "../src/api/handlers/sessions.handlers";
+import { DevicesRepository } from "../src/db/repositories/devices.repository";
+import { RuntimeStore } from "../src/db/runtime-store";
 import { discoverClaudeProcesses } from "../src/process-discovery";
 import { StreamerServer } from "../src/server";
 import { readClaudeSessionRegistry } from "../src/services/sessions/processSessionIds";
@@ -95,6 +99,33 @@ describe("waitForTurnEnd", () => {
     const outcome = await waitForTurnEnd({
       since,
       read: async () => ({ status: "idle", statusUpdatedAt: since - 1 }),
+      isAlive: () => true,
+      signal: new AbortController().signal,
+      ...fast,
+    });
+    expect(outcome).toBe("turn_ceiling");
+  });
+
+  it("takes an idle from before the request when told to, still held for the hold window", async () => {
+    const since = Date.now();
+    const outcome = await waitForTurnEnd({
+      since,
+      acceptIdle: true,
+      read: async () => ({ status: "idle", statusUpdatedAt: since - 60_000 }),
+      isAlive: () => true,
+      signal: new AbortController().signal,
+      ...fast,
+    });
+    expect(outcome).toBe("idle");
+    expect(Date.now() - since).toBeGreaterThanOrEqual(fast.holdMs);
+  });
+
+  it.each(["busy", "shell", "waiting"])("acceptIdle still waits out %s", async (status) => {
+    const since = Date.now();
+    const outcome = await waitForTurnEnd({
+      since,
+      acceptIdle: true,
+      read: async () => ({ status, statusUpdatedAt: since - 60_000 }),
       isAlive: () => true,
       signal: new AbortController().signal,
       ...fast,
@@ -191,6 +222,7 @@ describe("POST /api/sessions/:id/adopt-after-turn", () => {
       scanProfiles: [{ id: "test", label: "Test", configDir, enabled: true, emoji: "🧪" }],
       codexRoots: [],
       scannerPersistent: false,
+      featureFlags: { remoteMcp: true },
     });
     await server.listen(0);
     baseUrl = `http://localhost:${server.port}`;
@@ -295,6 +327,76 @@ describe("POST /api/sessions/:id/adopt-after-turn", () => {
   // Any signal other than the liveness probe (0) is a kill.
   const killSignals = (spy: ReturnType<typeof killableOwner>["spy"]) =>
     spy.mock.calls.filter(([, sig]) => sig !== 0);
+
+  it("takes over a session that was already idle only when asked to accept that", async () => {
+    discover();
+    const owner = killableOwner();
+    const before = Date.now() - 60_000;
+    registry.mockImplementation(async () => entry({ status: "idle", statusUpdatedAt: before }));
+    const run = vi.spyOn(handlers(), "runDeferredAdopt");
+
+    // From inside a turn, an idle that predates the request is a stale read.
+    expect((await post("adopt-after-turn", { pid: PID })).status).toBe(202);
+    await new Promise((r) => setTimeout(r, 3_000));
+    expect(owner.killed()).toBe(false);
+    handlers().cancelDeferredAdopts();
+    await run.mock.results[0].value;
+
+    expect((await post("adopt-after-turn", { pid: PID, acceptIdle: true })).status).toBe(202);
+    await run.mock.results[1].value;
+    expect(owner.killed()).toBe(true);
+    expect(ptySpawn).toHaveBeenCalledTimes(1);
+  }, 15_000);
+
+  it("rejects an acceptIdle that is not a boolean", async () => {
+    await expectRefusal(
+      await post("adopt-after-turn", { pid: PID, acceptIdle: "yes" }),
+      400,
+      "HANDOFF_INVALID_ACCEPT_IDLE",
+    );
+  });
+
+  // The tool call runs under the caller's own token, so the device's scope decides.
+  it.each([
+    ["full", true],
+    ["read-only", false],
+  ] as const)(
+    "over /mcp, a %s device may hand a session over: %s",
+    async (preset, allowed) => {
+      discover();
+      const owner = killableOwner();
+      const idle = Date.now() - 60_000;
+      registry.mockImplementation(async () => entry({ status: "idle", statusUpdatedAt: idle }));
+      const store = RuntimeStore.open(join(tmpBase, "devices.db"));
+      const client = new Client({ name: "handoff-http-test", version: "0.0.0" });
+      try {
+        const devices = new DevicesRepository(store.getDatabase());
+        (server as unknown as { devicesRepo: DevicesRepository }).devicesRepo = devices;
+        const { deviceToken } = devices.register({ publicKey: "pk", name: preset, preset });
+        const run = vi.spyOn(handlers(), "runDeferredAdopt");
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), {
+            requestInit: { headers: { Authorization: `Bearer ${deviceToken}` } },
+          }),
+        );
+        const res = await client.callTool({
+          name: "handoff_to_threadbase",
+          arguments: { sessionId: CONV_ID },
+        });
+        const text = (res.content as Array<{ text: string }>)[0].text;
+        expect(res.isError === true, text).toBe(!allowed);
+        expect(run).toHaveBeenCalledTimes(allowed ? 1 : 0);
+        if (allowed) await run.mock.results[0].value;
+        else expect(text).toMatch(/read-only/);
+        expect(owner.killed()).toBe(allowed);
+        expect(ptySpawn).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      } finally {
+        await client.close();
+        store.close();
+      }
+    },
+    15_000,
+  );
 
   it("does not kill when the CLI the respawn needs is missing", async () => {
     discover();

@@ -107,8 +107,6 @@ export class StreamerClient {
     } catch {
       throw new Error(NOT_RUNNING);
     }
-    if (res.status === 401 || res.status === 403)
-      throw new StreamerHttpError(res.status, KEY_REJECTED);
     const body = (await res.json().catch(() => null)) as
       | T
       | { error?: string; code?: string }
@@ -116,11 +114,14 @@ export class StreamerClient {
     if (!res.ok) {
       const err =
         body && typeof body === "object" ? (body as { error?: string; code?: string }) : {};
+      const rejected = res.status === 401 || res.status === 403;
       throw new StreamerHttpError(
         res.status,
-        this.redact(
-          `The streamer answered HTTP ${res.status}${err.error ? `: ${err.error}` : ""}.`,
-        ),
+        rejected
+          ? KEY_REJECTED
+          : this.redact(
+              `The streamer answered HTTP ${res.status}${err.error ? `: ${err.error}` : ""}.`,
+            ),
         typeof err.code === "string" ? err.code : undefined,
       );
     }

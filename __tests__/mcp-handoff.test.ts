@@ -13,6 +13,7 @@ import {
   findOwnSession,
   makeHandoffTools,
   NOT_CLAUDE,
+  remoteHandoffTools,
   SCHEDULED,
   TOO_OLD,
 } from "../src/mcp/handoff";
@@ -97,6 +98,86 @@ describe("handoff_to_threadbase handler", () => {
     ).rejects.toThrow(/HTTP 400.*keeps running/);
   });
 });
+
+describe("handoff_to_threadbase over /mcp", () => {
+  const [tool] = remoteHandoffTools;
+  const external = { id: SESSION, ownership: "external", provider: "claude-code", pid: 321 };
+
+  /** A streamer that answers the session read with `session` and logs every call in order. */
+  function fake(session: unknown, post = async (): Promise<unknown> => ({ scheduled: true })) {
+    const calls: unknown[][] = [];
+    const client = {
+      get: async (path: string) => {
+        calls.push(["GET", path]);
+        if (session instanceof Error && !path.startsWith("/api/sessions?")) throw session;
+        return path.startsWith("/api/sessions?") ? { sessions: [] } : session;
+      },
+      post: async (path: string, body: unknown) => {
+        calls.push(["POST", path, body]);
+        return post();
+      },
+    };
+    return { calls, run: () => tool.handler({ sessionId: SESSION }, client as never) };
+  }
+
+  it("refreshes discovery, then asks for the named session and accepts an idle one", async () => {
+    const { calls, run } = fake(external);
+    const res = await run();
+    expect(calls).toEqual([
+      ["GET", "/api/sessions?limit=1"],
+      ["GET", `/api/sessions/${SESSION}`],
+      ["POST", `/api/sessions/${SESSION}/adopt-after-turn`, { pid: 321, acceptIdle: true }],
+    ]);
+    const body = JSON.parse((res.content[0] as { text: string }).text);
+    expect(body).toMatchObject({ scheduled: true, sessionId: SESSION });
+    // It is not the caller's own terminal that closes, so the stdio wording would mislead.
+    expect(body.instruction).not.toBe(SCHEDULED);
+  });
+
+  it.each([
+    ["managed", { ...external, ownership: "managed" }, /already managed by Threadbase/],
+    ["past", { ...external, ownership: "historical" }, /not running in a terminal/],
+    ["pid-less", { ...external, pid: undefined }, /not running in a terminal/],
+    ["Codex", { ...external, provider: "codex" }, /Only a Claude Code session/],
+    ["unknown", new StreamerHttpError(404, "The streamer answered HTTP 404."), /Session not found/],
+  ])("refuses a %s session without asking for a handoff", async (_label, session, message) => {
+    const { calls, run } = fake(session);
+    await expect(run()).rejects.toThrow(message);
+    expect(calls.filter(([method]) => method === "POST")).toEqual([]);
+  });
+
+  it("maps the streamer's refusals as the stdio tool does", async () => {
+    const { run } = fake(external, async () => {
+      throw new StreamerHttpError(409, "The streamer answered HTTP 409.", "HANDOFF_NO_TURN_STATE");
+    });
+    await expect(run()).rejects.toThrow(/turn state/);
+  });
+
+  it("says a read-only connection lacks permission, not that its key is wrong", async () => {
+    const fetchFn: typeof fetch = async (_url, init) =>
+      init?.method === "POST"
+        ? new Response(JSON.stringify({ error: "Forbidden", code: "MISSING_CAPABILITY" }), {
+            status: 403,
+          })
+        : new Response(JSON.stringify(external));
+    const { StreamerClient } = await import("../src/mcp/client");
+    const client = new StreamerClient({ baseUrl: "http://127.0.0.1:1", apiKey: KEY, fetchFn });
+    const run = tool.handler({ sessionId: SESSION }, client);
+    await expect(run).rejects.toThrow(/read-only/);
+    await expect(run).rejects.not.toThrow(/API key/);
+  });
+});
+
+it.each([401, 403])(
+  "a bare %i still reads as a rejected key, without the server's text",
+  async (status) => {
+    const { KEY_REJECTED, StreamerClient } = await import("../src/mcp/client");
+    const fetchFn: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: "server text" }), { status });
+    const client = new StreamerClient({ baseUrl: "http://127.0.0.1:1", apiKey: KEY, fetchFn });
+    await expect(client.get("/x")).rejects.toThrow(KEY_REJECTED);
+  },
+);
 
 describe("handoff tool over MCP", () => {
   const json = (body: unknown, status = 200) =>
