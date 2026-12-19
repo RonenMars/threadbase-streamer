@@ -141,6 +141,7 @@ import type { SessionWatchers } from "../../session-watchers";
 import type {
   AskQuestion,
   DiscoveredProcess,
+  ExternalTurn,
   ManagedSession,
   PermissionOption,
   ServerWarmupState,
@@ -216,6 +217,17 @@ const FORM_ROWS = 100;
  * enough because the key is a client-minted UUID, unique per tap.
  */
 const START_IDEMPOTENCY_SCOPE = "session-start";
+
+/**
+ * What makes two sweeps' readings the same turn state. The evidence time counts,
+ * so a turn that ended and another that started between sweeps is a change; a
+ * reading dated by the sweep itself (a screen, an `unknown`) moves every time
+ * and is not.
+ */
+function turnKey(turn: ExternalTurn | null): string {
+  if (!turn) return "none";
+  return `${turn.state}:${turn.updatedAt === turn.observedAt ? "" : turn.updatedAt}`;
+}
 
 const RawKeySchema = z.object({
   action: z.enum(["escape", "up", "down", "left", "right", "tab", "shift_tab", "enter"]),
@@ -793,25 +805,27 @@ export class SessionHandlers {
 
   private livenessBaselined = false;
 
-  private liveExternalConversationIds(): Set<string> {
-    const ids = new Set<string>();
-    for (const d of this.sessionStore.externalProcesses()) {
-      if (d.conversationId) ids.add(d.conversationId);
-    }
-    return ids;
-  }
-
   /**
-   * Discovery only runs on request, so nothing else tells a client that an
-   * external conversation's process started or exited. Compare each sweep with
-   * the previous one and push the difference. The first sweep has no previous
-   * one, so it announces nothing.
+   * Store a sweep's result and push what changed since the previous one, since
+   * nothing else tells a client that an external process started, exited or
+   * moved to another turn state. Every sweep must come through here: one that
+   * only stored its result would swallow the changes it saw. The first sweep
+   * has nothing to compare against, so it announces nothing.
    */
-  private announceLivenessChanges(before: Set<string>): void {
-    const after = this.liveExternalConversationIds();
+  private applyDiscovery(discovered: DiscoveredProcess[]): void {
+    const before = this.sessionStore.externalTurns();
+    this.sessionStore.setDiscovered(discovered);
+    const after = this.sessionStore.externalTurns();
     if (this.livenessBaselined) {
-      for (const id of after) if (!before.has(id)) this.broadcastLiveness(id, "alive");
-      for (const id of before) if (!after.has(id)) this.broadcastLiveness(id, "gone");
+      for (const [conversationId, externalTurn] of after) {
+        const previous = before.get(conversationId);
+        if (previous === undefined) {
+          this.broadcastLiveness(conversationId, "alive");
+        } else if (turnKey(previous) !== turnKey(externalTurn)) {
+          this.wsHub.broadcast({ type: "external_turn_changed", conversationId, externalTurn });
+        }
+      }
+      for (const id of before.keys()) if (!after.has(id)) this.broadcastLiveness(id, "gone");
     }
     this.livenessBaselined = true;
   }
@@ -845,9 +859,7 @@ export class SessionHandlers {
     flight = (async (): Promise<DiscoveredProcess[]> => {
       try {
         const discovered = await this.discoverExternalProcesses();
-        const before = this.liveExternalConversationIds();
-        this.sessionStore.setDiscovered(discovered);
-        this.announceLivenessChanges(before);
+        this.applyDiscovery(discovered);
         this.discoveryCache = { entries: discovered, fetchedAt: Date.now() };
         return discovered;
       } catch (err) {
@@ -3490,7 +3502,7 @@ export class SessionHandlers {
     action: ExternalAction,
   ): Promise<OwnerResolution> {
     const discovered = await this.discoverExternalProcesses();
-    this.sessionStore.setDiscovered(discovered);
+    this.applyDiscovery(discovered);
     this.discoveryCache = null;
 
     const discSession = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());

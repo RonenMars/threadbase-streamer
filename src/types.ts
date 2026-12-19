@@ -436,6 +436,15 @@ export type WSMessage =
       // Absent on a line-driven push. Additive — old clients ignore it.
       processLiveness?: "alive" | "gone";
     }
+  // What an external session says about its own turn changed between two
+  // discovery sweeps. Same value as the session row's `externalTurn`; `null`
+  // means the evidence is gone. Not sent when the process appears or exits:
+  // `conversation_updated` covers that. Additive — old clients ignore it.
+  | {
+      type: "external_turn_changed";
+      conversationId: string;
+      externalTurn: ExternalTurn | null;
+    }
   // A parent conversation's sub-agent count, or how many still run, changed.
   // Both are always full counts (never a delta) so a missed frame is corrected
   // by the next. `total` is the `total` of `GET /api/conversations?parent=<parentId>`

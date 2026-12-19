@@ -74,6 +74,120 @@ describe("conversation liveness transitions", () => {
   });
 });
 
+describe("external turn transitions", () => {
+  let server: StreamerServer;
+  let broadcast: ReturnType<typeof vi.spyOn>;
+
+  const T0 = new Date("2026-01-01T10:00:00.000Z");
+  const T1 = new Date("2026-01-01T10:00:15.000Z");
+  type Turn = DiscoveredProcess["turnState"];
+
+  const sweep = async (...turns: Turn[]) => {
+    vi.mocked(discoverClaudeProcesses).mockResolvedValue(
+      turns.map((turnState, i) => ({ ...proc(CONV), pid: 4242 + i, turnState })),
+    );
+    (server as any).discoveryCache = null;
+    await (server as any).sessionHandlers.refreshDiscovery();
+  };
+  const frames = () =>
+    broadcast.mock.calls
+      .map(([m]) => m as { type: string })
+      .filter((m) => m.type === "external_turn_changed");
+
+  beforeEach(async () => {
+    server = new StreamerServer({ port: 0, apiKey: "tb_test_ext_turn", localNoAuth: false });
+    await server.listen(0, { awaitReady: true });
+    broadcast = vi.spyOn((server as any).wsHub, "broadcast");
+    broadcast.mockClear();
+  });
+
+  afterEach(async () => {
+    await server.close();
+  });
+
+  it("pushes the new state, in the shape the session row carries", async () => {
+    await sweep({ state: "busy", updatedAt: T0 });
+    await sweep({ state: "idle", updatedAt: T1 });
+    const externalTurn = {
+      state: "idle",
+      updatedAt: T1.toISOString(),
+      source: "claude-registry",
+      confidence: "inferred",
+    };
+    expect(frames()).toEqual([
+      { type: "external_turn_changed", conversationId: CONV, externalTurn },
+    ]);
+    expect((server as any).sessionStore.get(CONV, new Set()).externalTurn).toEqual(externalTurn);
+  });
+
+  it("stays quiet on the first sweep and while nothing changes", async () => {
+    await sweep({ state: "busy", updatedAt: T0 });
+    await sweep({ state: "busy", updatedAt: T0 });
+    expect(frames()).toEqual([]);
+  });
+
+  it("leaves a process that appeared or exited to the liveness frame", async () => {
+    await sweep();
+    await sweep({ state: "busy", updatedAt: T0 });
+    await sweep();
+    expect(frames()).toEqual([]);
+  });
+
+  it("pushes null when the evidence is lost, and the state when it comes back", async () => {
+    await sweep({ state: "busy", updatedAt: T0 });
+    await sweep(undefined);
+    await sweep({ state: "busy", updatedAt: T0 });
+    expect(frames()).toEqual([
+      expect.objectContaining({ externalTurn: null }),
+      expect.objectContaining({ externalTurn: expect.objectContaining({ state: "busy" }) }),
+    ]);
+  });
+
+  it("pushes a turn that ended and another that started between two sweeps", async () => {
+    await sweep({ state: "busy", updatedAt: T0 });
+    await sweep({ state: "busy", updatedAt: T1 });
+    expect(frames()).toEqual([
+      expect.objectContaining({
+        externalTurn: expect.objectContaining({ state: "busy", updatedAt: T1.toISOString() }),
+      }),
+    ]);
+  });
+
+  it("stays quiet when only the time of reading moved", async () => {
+    await sweep({ state: "unknown", updatedAt: T0, observedAt: T0 });
+    await sweep({ state: "unknown", updatedAt: T1, observedAt: T1 });
+    expect(frames()).toEqual([]);
+  });
+
+  it("pushes a state change between two readings dated by the sweep", async () => {
+    await sweep({ state: "waiting", updatedAt: T0, observedAt: T0, source: "codex-screen" });
+    await sweep({ state: "busy", updatedAt: T1, observedAt: T1, source: "codex-screen" });
+    expect(frames()).toEqual([
+      expect.objectContaining({ externalTurn: expect.objectContaining({ state: "busy" }) }),
+    ]);
+  });
+
+  it("pushes a change first seen by the scan terminate and adopt make", async () => {
+    await sweep({ state: "busy", updatedAt: T0 });
+    vi.mocked(discoverClaudeProcesses).mockResolvedValue([
+      { ...proc(CONV), turnState: { state: "idle", updatedAt: T1 } },
+    ]);
+    await (server as any).sessionHandlers.resolveExternalOwner("some-other-session", "terminate");
+    expect(frames()).toEqual([
+      expect.objectContaining({ externalTurn: expect.objectContaining({ state: "idle" }) }),
+    ]);
+  });
+
+  it("reads the first process when two run the same conversation, as the list does", async () => {
+    const idle: Turn = { state: "idle", updatedAt: T0 };
+    await sweep({ state: "busy", updatedAt: T0 }, idle);
+    await sweep({ state: "waiting", updatedAt: T1 }, idle);
+    expect(frames()).toEqual([
+      expect.objectContaining({ externalTurn: expect.objectContaining({ state: "waiting" }) }),
+    ]);
+  });
+});
+
 describe("discovery sweep while clients are connected", () => {
   let server: StreamerServer;
 

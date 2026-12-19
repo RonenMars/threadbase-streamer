@@ -2,6 +2,7 @@ import { createProgressDedupeLRU } from "./agent/dedupe";
 import { CLAUDE_CODE_PROVIDER, CODEX_CLI_PROVIDER } from "./providers";
 import type {
   DiscoveredProcess,
+  ExternalTurn,
   ManagedSession,
   SessionCursor,
   SessionListPage,
@@ -149,6 +150,17 @@ export class SessionStore {
     return [...this.discovered.values()].filter(
       (d) => d.conversationId == null || !this.ownsConversation(d.conversationId),
     );
+  }
+
+  /** Each external conversation's turn, from the process its session row is built from. */
+  externalTurns(): Map<string, ExternalTurn | null> {
+    const turns = new Map<string, ExternalTurn | null>();
+    for (const d of this.externalProcesses()) {
+      if (d.conversationId && !turns.has(d.conversationId)) {
+        turns.set(d.conversationId, toExternalTurn(d));
+      }
+    }
+    return turns;
   }
 
   /**
@@ -612,17 +624,20 @@ function discoveredToResponse(
     ...(lastActivityAt && { lastActivityAt: lastActivityAt.toISOString() }),
     ...(projectId != null && { projectId }),
     ...(sessionName && { sessionName }),
-    externalTurn: d.turnState
-      ? {
-          state: d.turnState.state,
-          updatedAt: d.turnState.updatedAt.toISOString(),
-          ...(d.turnState.observedAt && { observedAt: d.turnState.observedAt.toISOString() }),
-          source:
-            d.turnState.source ??
-            (d.provider === CODEX_CLI_PROVIDER ? "codex-rollout" : "claude-registry"),
-          confidence: "inferred",
-        }
-      : null,
+    externalTurn: toExternalTurn(d),
+  };
+}
+
+function toExternalTurn(d: DiscoveredProcess): ExternalTurn | null {
+  if (!d.turnState) return null;
+  return {
+    state: d.turnState.state,
+    updatedAt: d.turnState.updatedAt.toISOString(),
+    ...(d.turnState.observedAt && { observedAt: d.turnState.observedAt.toISOString() }),
+    source:
+      d.turnState.source ??
+      (d.provider === CODEX_CLI_PROVIDER ? "codex-rollout" : "claude-registry"),
+    confidence: "inferred",
   };
 }
 
