@@ -436,11 +436,18 @@ export type WSMessage =
       // Absent on a line-driven push. Additive — old clients ignore it.
       processLiveness?: "alive" | "gone";
     }
-  // A parent conversation's sub-agent count changed. `total` is always the full
-  // count (never a delta) so a missed frame is corrected by the next. Same rows
-  // `GET /api/conversations?parent=<parentId>` reports as `total`. Additive —
-  // old clients ignore it.
-  | { type: "subagents_changed"; parentId: string; total: number; updatedAt: string }
+  // A parent conversation's sub-agent count, or how many still run, changed.
+  // Both are always full counts (never a delta) so a missed frame is corrected
+  // by the next. `total` is the `total` of `GET /api/conversations?parent=<parentId>`
+  // and `active` its rows with `subagentActive: true`; a drop in `active` means
+  // stopped, not succeeded. Additive — old clients ignore it.
+  | {
+      type: "subagents_changed";
+      parentId: string;
+      total: number;
+      active: number;
+      updatedAt: string;
+    }
   // Structured interactive prompt (AskUserQuestion). Old clients ignore it.
   | { type: "question"; sessionId: string; toolUseId: string; questions: AskQuestion[] }
   | { type: "question_cancelled"; sessionId: string; toolUseId: string }

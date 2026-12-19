@@ -126,6 +126,17 @@ async function codexRolloutHasNoMessageYet(filePath: string): Promise<boolean> {
   }
 }
 
+const SUBAGENT_TITLE_MAX = 200;
+
+/** A sub-agent's title is its whole prompt, which was most of a 100-row response. */
+function listTitle(isSubagent: boolean | null | undefined, title: string): string {
+  if (!isSubagent || title.length <= SUBAGENT_TITLE_MAX) return title;
+  // By code point, so an emoji at the cut is not split in half.
+  const chars = [...title];
+  if (chars.length <= SUBAGENT_TITLE_MAX) return title;
+  return `${chars.slice(0, SUBAGENT_TITLE_MAX - 1).join("")}…`;
+}
+
 function externalTag(external: Set<string>, id: string) {
   return external.has(id)
     ? { ownership: "external" as const, processLiveness: "alive" as const }
@@ -178,6 +189,8 @@ export type ConversationHandlersDeps = {
   findLiveSessionFilePath: (uuid: string) => string | null;
   isBoundConversationLive: (boundId: string) => boolean;
   attachSubagentTail?: (filePath: string) => void;
+  /** A sub-agent was just reported as running, so its finish must be pushed. */
+  onActiveSubagent?: (parentId: string) => void;
   /** A multi-agent session's turns; empty for every other id. */
   readAgentTurns?: (id: string) => Promise<AgentTurn[]>;
   /** The flow the conversation's latest multi-agent run used, if it had one. */
@@ -454,6 +467,10 @@ export class ConversationHandlers {
           if (subagentInfo[i]?.subagentActive) this.deps.attachSubagentTail?.(c.filePath);
         });
       }
+      conversations.forEach((c, i) => {
+        if (subagentInfo[i]?.subagentActive && c.parentConversationId)
+          this.deps.onActiveSubagent?.(c.parentConversationId);
+      });
       const adapted = conversations.map((c, i) => ({
         id: c.id,
         isSubagent: c.isSubagent,
@@ -465,12 +482,15 @@ export class ConversationHandlers {
             }
           : {}),
         ...subagentInfo[i],
-        title: deriveProjectChatTitle({
-          title: c.title,
-          projectName: c.projectName,
-          projectPath: c.projectPath,
-          id: c.id,
-        }),
+        title: listTitle(
+          c.isSubagent,
+          deriveProjectChatTitle({
+            title: c.title,
+            projectName: c.projectName,
+            projectPath: c.projectPath,
+            id: c.id,
+          }),
+        ),
         sessionName: undefined as string | undefined,
         filePath: c.filePath,
         projectPath: c.projectPath,
@@ -528,12 +548,15 @@ export class ConversationHandlers {
         id,
         isSubagent: c.isSubagent,
         parentConversationId: c.parentSessionId ?? undefined,
-        title: deriveProjectChatTitle({
-          title: c.sessionName,
-          projectName: c.projectName,
-          projectPath: c.projectPath,
-          id,
-        }),
+        title: listTitle(
+          c.isSubagent,
+          deriveProjectChatTitle({
+            title: c.sessionName,
+            projectName: c.projectName,
+            projectPath: c.projectPath,
+            id,
+          }),
+        ),
         sessionName: c.sessionName || undefined,
         filePath: c.filePath,
         projectPath: c.projectPath,

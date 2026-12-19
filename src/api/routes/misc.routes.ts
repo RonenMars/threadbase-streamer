@@ -468,6 +468,10 @@ export const createMiscRoutes = (
       // { other }. Absent on older servers, where the same bodies are refused or
       // decline the question, so mobile hides both rows.
       questionOther: true,
+      // `subagents_changed` carries `active` and is also sent when a sub-agent
+      // stops running. Absent on older servers, where only `total` changes are
+      // pushed, so a client must keep polling to notice a finish.
+      subagentsActive: true,
       // Delivery capability, not endpoint support: whether this server can
       // actually send a push, so mobile can hide an affordance instead of
       // registering tokens nothing will ever send to. Absent on older servers,
