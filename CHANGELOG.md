@@ -1,3 +1,9 @@
+## [1.172.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.1...v1.172.2) (2026-12-19)
+
+### Bug Fixes
+
+* **pty-host:** refuse to start when the host cannot be attached ([#1326](https://github.com/RonenMars/threadbase-streamer/issues/1326)) ([81b708a](https://github.com/RonenMars/threadbase-streamer/commit/81b708a444ea14fe19746ad8de3b9a589309f177))
+
 ## [1.172.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.0...v1.172.1) (2026-12-19)
 
 ### Bug Fixes
