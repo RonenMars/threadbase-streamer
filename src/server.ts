@@ -115,6 +115,11 @@ import {
   type ResolvedFeatureFlags,
   resolveFeatureFlags,
 } from "./feature-flags";
+import {
+  defaultGrokRoots,
+  findGrokTranscriptFile,
+  listGrokTranscriptWatchDirs,
+} from "./grok-transcript-watch";
 import { getInstanceId } from "./instance-id";
 import { LiveSessionManager } from "./live-session-manager";
 import { getLogger } from "./logger";
@@ -126,6 +131,7 @@ import {
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
   coerceProviderForRunner,
+  GROK_BUILD_PROVIDER,
   PROVIDER_NAMES,
   type ProviderName,
 } from "./providers";
@@ -628,6 +634,7 @@ export class StreamerServer {
   private codexRoots: string[];
   private cursorRoots: string[];
   private copilotRoots: string[];
+  private grokRoots: string[];
   private includeAgents: boolean;
   private agentEntrypoints: ReadonlySet<string>;
   private honoApp: Hono<AppEnv>;
@@ -663,6 +670,7 @@ export class StreamerServer {
     this.copilotRoots = config.copilotRoots ?? [
       join(process.env.COPILOT_HOME || join(homedir(), ".copilot"), "session-state"),
     ];
+    this.grokRoots = config.grokRoots ?? defaultGrokRoots();
     this.ptyGracePeriodMs = config.ptyGracePeriodMs ?? DEFAULT_PTY_GRACE_PERIOD_MS;
     this.defaultSystemPrompt = config.defaultSystemPrompt ?? DEFAULT_SYSTEM_PROMPT;
     // env > CLI > server.yaml > registry default, then the legacy explicit
@@ -711,6 +719,7 @@ export class StreamerServer {
       codexRoots: this.codexRoots,
       cursorRoots: this.cursorRoots,
       copilotRoots: this.copilotRoots,
+      grokRoots: this.grokRoots,
       directoryDebounceMs: this.directoryDebounceMs,
       persistenceDisabled: config.scannerPersistent === false,
       // Thunks, not values: these are opened during listen() and rebound by
@@ -929,6 +938,7 @@ export class StreamerServer {
       scannerManager: this.scannerManager,
       codexRoots: this.codexRoots,
       cursorRoots: this.cursorRoots,
+      grokRoots: this.grokRoots,
       // Thunks, not values: these are opened during listen() and rebound by
       // the integrity monitor's reset-and-rescan.
       cache: () => this.cache,
@@ -2210,6 +2220,11 @@ export class StreamerServer {
         // sessions invalidate the scanner the same way Codex rollouts do.
         for (const dir of this.copilotRoots) {
           if (!existsSync(dir)) continue;
+          this.fileWatcher.watchDirectory(dir);
+        }
+        // Grok Build 2.x transcripts and leftover 1.x sessions. Watch only
+        // those folders — recursive ~/.grok also sees session.sqlite blobs.
+        for (const dir of listGrokTranscriptWatchDirs(this.grokRoots)) {
           this.fileWatcher.watchDirectory(dir);
         }
       } catch (err) {
@@ -3604,12 +3619,17 @@ export class StreamerServer {
           )
           .find((path) => existsSync(path)) ?? null)
       : null;
+    const grokHistoryPath =
+      coerceProviderForRunner(managedProvider) === GROK_BUILD_PROVIDER
+        ? findGrokTranscriptFile(this.grokRoots, historyId)
+        : null;
     const jsonlCwd = jsonlPath ? await this.conversationHandlers.readCwdFromJsonl(jsonlPath) : null;
     const projectPath: string =
       jsonlCwd ??
       (conv as any)?.projectPath ??
       (cachedCodexPath ? cachedConvMeta?.projectPath : null) ??
       (cursorHistoryPath ? cursorWorkspace : null) ??
+      (grokHistoryPath ? (row?.project_path ?? liveSession?.projectPath) : null) ??
       // Copilot owns an explicit native ID. Live-v1 has no scanner index, but
       // the managed registry is authoritative for the workspace we spawned.
       (managedProvider === COPILOT_PROVIDER

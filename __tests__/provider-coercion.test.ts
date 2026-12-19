@@ -18,6 +18,7 @@ describe("coerceProviderForRunner", () => {
     expect(coerceProviderForRunner(CODEX_CLI_PROVIDER)).toBe(CODEX_CLI_PROVIDER);
     expect(coerceProviderForRunner("cursor")).toBe("cursor");
     expect(coerceProviderForRunner("cursor-cli")).toBe("cursor");
+    expect(coerceProviderForRunner("grok-build")).toBe("grok-build");
   });
 
   it("coerces the legacy 'threadbase' default to claude-code (the 501 fix)", () => {

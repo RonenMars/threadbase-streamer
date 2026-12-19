@@ -649,7 +649,11 @@ To pin one binary, set an absolute path in `server.yaml` and restart the streame
 cursor_executable: /absolute/path/to/cursor-agent
 ```
 
-`claude_executable` and `codex_executable` are the same knob for the other providers.
+`claude_executable`, `codex_executable` and `grok_build_executable` are the same knob for the other providers.
+
+A PATH `grok` that is `@vibe-kit/grok-cli` (Node, `--version` like `1.0.1`) is **not** Grok Build.
+Discovery skips shebang Node scripts and `grok-cli/dist` paths so an explicit `provider: "grok-build"` start does not spawn that CLI with Grok Build flags.
+Install or pin the native Grok Build binary (`grok 2.x … [unified]`).
 A missing key keeps automatic discovery.
 A relative path, a missing file, a non-executable file, or a path with arguments fails that provider with 503 `PROVIDER_EXECUTABLE_INVALID` and does not fall back to another binary.
 The value is the executable only.

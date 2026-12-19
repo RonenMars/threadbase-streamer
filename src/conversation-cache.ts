@@ -6,6 +6,7 @@ import {
   type JsonlParseState,
   parseCopilotJsonlLine,
   parseCursorJsonlLine,
+  parseGrokJsonlLine,
   parseJsonlLine,
 } from "@threadbase-sh/scanner";
 import Database from "better-sqlite3";
@@ -15,6 +16,7 @@ import { basename, dirname } from "path";
 import { setImmediate as yieldToEventLoop } from "timers/promises";
 import { instrumentDatabase, labelStatements } from "./db/query-timing";
 import { runSqliteMigrations } from "./db/sqlite-migrate";
+import { isGrokHistoryPath } from "./grok-transcript-watch";
 import { getLogger } from "./logger";
 import {
   CLAUDE_CODE_PROVIDER,
@@ -22,6 +24,7 @@ import {
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
   canonicalizeProviderName,
+  GROK_BUILD_PROVIDER,
   LEGACY_CURSOR_PROVIDER,
   type ProviderName,
 } from "./providers";
@@ -767,9 +770,10 @@ export class ConversationCache {
     // classifier updates conversation_meta.provider. Match the classifier's
     // path rule here so that the first append cannot consume Cursor lines with
     // Claude's reducer and advance the offset past them.
-    const provider =
-      (row.provider == null || row.provider === CLAUDE_CODE_PROVIDER) &&
-      /[/\\]agent-transcripts[/\\]/.test(filePath)
+    const provider = isGrokHistoryPath(filePath)
+      ? GROK_BUILD_PROVIDER
+      : (row.provider == null || row.provider === CLAUDE_CODE_PROVIDER) &&
+          /[/\\]agent-transcripts[/\\]/.test(filePath)
         ? CURSOR_PROVIDER
         : (row.provider ?? CLAUDE_CODE_PROVIDER);
     if (provider === CODEX_CLI_PROVIDER) {
@@ -800,6 +804,12 @@ export class ConversationCache {
     // Copilot has no injected preamble, so like Claude it ignores `index`.
     if (provider === COPILOT_PROVIDER) {
       return { parse: (text) => parseCopilotJsonlLine(text), state: null };
+    }
+    if (provider === GROK_BUILD_PROVIDER) {
+      return {
+        parse: (text, index) => parseGrokJsonlLine(text, index),
+        state: null,
+      };
     }
     if (provider !== CLAUDE_CODE_PROVIDER) return null;
     // `state` is returned so the incremental writer can persist it per file:

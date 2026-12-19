@@ -3,6 +3,7 @@ import { CodexAppServerRunner } from "./codex-app-server-runner";
 import { CodexPtyRunner } from "./codex-pty-runner";
 import { CopilotPtyRunner } from "./copilot-pty-runner";
 import { CursorPtyRunner } from "./cursor-pty-runner";
+import { GrokBuildPtyRunner } from "./grok-build-pty-runner";
 import { locateProviderExe } from "./platform";
 import { readGitBranch } from "./process-discovery";
 import {
@@ -11,6 +12,7 @@ import {
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
   commandNameForProvider,
+  GROK_BUILD_PROVIDER,
   type ProviderName,
 } from "./providers";
 import type { HostHeartbeatState, HostTransport } from "./pty-host/protocol";
@@ -60,6 +62,7 @@ export class LiveSessionManager {
       ],
       [CURSOR_PROVIDER, new CursorPtyRunner(options)],
       [COPILOT_PROVIDER, new CopilotPtyRunner(options)],
+      [GROK_BUILD_PROVIDER, new GrokBuildPtyRunner(options)],
     ]);
   }
 
@@ -109,10 +112,10 @@ export class LiveSessionManager {
   }
 
   /**
-   * Fork an existing conversation into a new session. Codex-only: `codex fork`
-   * has no Claude Code equivalent, and there is no safe generic fallback — a
-   * silent downgrade to resume would attach to the very writer the caller is
-   * trying to leave alone.
+   * Fork an existing conversation into a new session. Only runners that
+   * implement a native fork verb (Codex `fork`, Grok Build `--fork`) answer;
+   * there is no safe generic fallback — a silent downgrade to resume would
+   * attach to the very writer the caller is trying to leave alone.
    */
   async startFork(
     options: StartForkSessionOptions & { provider?: ProviderName },
@@ -120,7 +123,8 @@ export class LiveSessionManager {
     this.assertNotDisposed();
     const provider = options.provider ?? CODEX_CLI_PROVIDER;
     const runner = this.remoteRunner ?? this.runners.get(provider);
-    if (!(runner instanceof CodexPtyRunner)) {
+    const startFork = runner && "startFork" in runner ? runner.startFork : undefined;
+    if (!startFork) {
       const err = new Error(
         this.remoteRunner
           ? "Forking is not supported while sessions are hosted by the pty-host"
@@ -130,7 +134,7 @@ export class LiveSessionManager {
       throw err;
     }
     this.assertProviderInstalled(provider);
-    return runner.startFork(await withGitBranch(options));
+    return startFork.call(runner, await withGitBranch(options));
   }
 
   sendInput(sessionId: string, input: string): number {

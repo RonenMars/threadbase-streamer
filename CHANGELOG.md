@@ -1,3 +1,11 @@
+## [1.176.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.175.1...v1.176.0) (2026-12-19)
+
+### Features
+
+* **providers:** add grok-build live sessions and history ([7a9edfc](https://github.com/RonenMars/threadbase-streamer/commit/7a9edfc41281d4aad5fa26b7741a5221a54009ba)), closes [#153](https://github.com/RonenMars/threadbase-streamer/issues/153) [RonenMars/threadbase-scanner#153](https://github.com/RonenMars/threadbase-scanner/issues/153)
+
+## [1.175.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.175.0...v1.175.1) (2026-12-19)
+
 ## [1.175.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.174.0...v1.175.0) (2026-12-19)
 
 ### Features
