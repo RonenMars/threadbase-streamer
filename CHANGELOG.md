@@ -1,3 +1,9 @@
+## [1.171.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.170.0...v1.171.0) (2026-12-19)
+
+### Features
+
+* **conversations:** push when a sub-agent stops and cap sub-agent titles ([#1476](https://github.com/RonenMars/threadbase-streamer/issues/1476)) ([a7f2819](https://github.com/RonenMars/threadbase-streamer/commit/a7f2819e3e4d0a97ba56abf6374bbc955514d467)), closes [#1475](https://github.com/RonenMars/threadbase-streamer/issues/1475)
+
 ## [1.170.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.10...v1.170.0) (2026-12-18)
 
 ### Features
