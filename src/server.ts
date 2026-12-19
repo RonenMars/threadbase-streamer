@@ -156,6 +156,7 @@ import { parseAgentEntrypointsEnv } from "./services/conversations/isAgentConver
 import { pruneAgentConversations } from "./services/conversations/pruneAgentConversations";
 import { refreshConversationCache } from "./services/conversations/refreshConversationCache";
 import { createSubagentCountNotifier } from "./services/conversations/subagentCountNotifier";
+import { countActiveSubagents } from "./services/conversations/subagentInfo";
 import { startRuntimeDiagnostics } from "./services/diagnostics/runtimeDiagnostics";
 import {
   createHostPressureMonitor,
@@ -564,6 +565,13 @@ export class StreamerServer {
   private subagentCounts = createSubagentCountNotifier({
     count: (parentId) =>
       this.cache?.listConversations({ parent: parentId, limit: 0, offset: 0 }).total ?? 0,
+    active: (parentId) =>
+      countActiveSubagents(
+        // SQLite reads a negative LIMIT as "all rows".
+        this.cache?.listConversations({ parent: parentId, limit: -1, offset: 0 }).conversations ??
+          [],
+      ),
+    hasClients: () => this.wsHub.connectionCount > 0,
     broadcast: (msg) => this.wsHub.broadcast(msg),
   });
   private cacheMonitor: CacheIntegrityMonitor | null = null;
@@ -987,6 +995,7 @@ export class StreamerServer {
       findLiveSessionFilePath: (uuid) => this.findLiveSessionFilePath(uuid),
       isBoundConversationLive: (boundId) => this.isBoundConversationLive(boundId),
       attachSubagentTail: (filePath) => this.externalTailManager.attachSubagentTail(filePath),
+      onActiveSubagent: (parentId) => this.subagentCounts.poke(parentId),
       refreshDiscovery: () => this.sessionHandlers.refreshDiscovery(),
       readAgentTurns: async (id) => (await conversationWriter?.readTurns(id)) ?? [],
       latestFlow: (id) => {
