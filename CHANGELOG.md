@@ -1,3 +1,9 @@
+## [1.172.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.2...v1.172.3) (2026-12-19)
+
+### Bug Fixes
+
+* **sessions:** report an external Claude session that is waiting on the user ([#1478](https://github.com/RonenMars/threadbase-streamer/issues/1478)) ([da57878](https://github.com/RonenMars/threadbase-streamer/commit/da57878b92f60b42e8c8f13bc83bb85ef03cd35c)), closes [#1052](https://github.com/RonenMars/threadbase-streamer/issues/1052)
+
 ## [1.172.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.1...v1.172.2) (2026-12-19)
 
 ### Bug Fixes
