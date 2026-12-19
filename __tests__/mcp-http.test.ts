@@ -34,6 +34,7 @@ const TOOL_NAMES = [
   "list_projects",
   "wait_for_turn",
 ];
+const HANDOFF = "handoff_to_threadbase";
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
 // The streamer is in-process, so real discovery would list this host's agents.
@@ -158,13 +159,30 @@ describe("/mcp with the remoteMcp flag on", () => {
     expect(await res.text()).toBe(await api.text());
   });
 
-  it("lists exactly the stdio shim's read-only tools", async () => {
+  it("lists exactly the stdio shim's read-only tools, and the handoff", async () => {
     const { client } = await connectRemote(baseUrl);
     const local = await connectLocal(port);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(TOOL_NAMES);
-    for (const tool of tools) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
-    expect(tools).toEqual((await local.listTools()).tools);
+    expect(tools.map((t) => t.name)).toEqual([...TOOL_NAMES, HANDOFF]);
+    const readOnly = tools.filter((t) => t.name !== HANDOFF);
+    for (const tool of readOnly) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
+    const localTools = (await local.listTools()).tools;
+    expect(readOnly).toEqual(localTools.filter((t) => t.name !== HANDOFF));
+  });
+
+  // Here the server is not below the caller's agent, so "this session" means nothing.
+  it("takes the handoff's session as an argument, and offers no prompt for it", async () => {
+    const { client } = await connectRemote(baseUrl);
+    const local = await connectLocal(port);
+    const handoff = async (c: Client) =>
+      (await c.listTools()).tools.find((t) => t.name === HANDOFF);
+    const remote = await handoff(client);
+    expect(remote?.inputSchema.required).toEqual(["sessionId"]);
+    expect(remote?.annotations).toEqual((await handoff(local))?.annotations);
+    expect(remote?.annotations?.destructiveHint).toBe(true);
+    expect((await handoff(local))?.inputSchema.required).toBeUndefined();
+    expect(client.getServerCapabilities()?.prompts).toBeUndefined();
+    expect(local.getServerCapabilities()?.prompts).toBeDefined();
   });
 
   it.each([

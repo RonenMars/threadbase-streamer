@@ -31,7 +31,7 @@ This repository registers no marketplace or plugin itself; the shared skills abo
 
 ## Threadbase MCP server
 
-`tb-streamer mcp` runs a read-only MCP server over stdio, so an agent can see the sessions on this machine.
+`tb-streamer mcp` runs an MCP server over stdio, so an agent can see the sessions on this machine, and a Claude Code session can hand itself over to Threadbase.
 It is a separate process the MCP client launches; it calls the streamer that is already running, over loopback, with the local API key.
 Start the streamer first (`tb-streamer serve`); the other REST endpoints it wraps are in [docs/api-reference.md](../api-reference.md).
 
@@ -68,6 +68,7 @@ To pass it, add `--port <n>` after `mcp`, or set the variable in the client's `e
 ### From another machine
 
 The streamer can serve the same tools over HTTP at `/mcp`, so an agent on another machine can use them without `tb-streamer` installed there.
+Only [`handoff_to_threadbase`](#tools) works differently there: it takes the session's id.
 It is off by default.
 Turn it on with `THREADBASE_FEATURE_REMOTE_MCP=1`, `--feature remoteMcp=true`, or `feature_flags: {"remoteMcp":true}` in `server.yaml`, then restart the streamer.
 
@@ -114,6 +115,7 @@ How it behaves:
 
 - It is stateless Streamable HTTP: `POST` only, no session id, and `GET` and `DELETE` answer 405.
 - A paired device's token works in place of the API key, and each tool call then runs under that device's own permissions.
+  A device paired as read-only can use every tool but `handoff_to_threadbase`, which needs `session:control`.
   A device that has paired with end-to-end encryption is refused in the clear with 426, here as everywhere else, so use the API key.
 - It is not served over the end-to-end-encrypted envelope (501 `MCP_E2EE_UNSUPPORTED`), and so not through the Threadbase relay either: no MCP client speaks that envelope.
 - A login page in front of the tunnel (Cloudflare Access) refuses the request before it reaches the streamer, so the client must also get past that gate.
@@ -143,7 +145,7 @@ Copilot in VS Code names the top-level key `servers`, as in [Setup](#setup).
 - The streamer's machine can run Windows: this was tested against Windows OpenSSH Server with PowerShell as its default shell.
 - The connection carries the MCP protocol on stdout, so a remote shell profile that prints at login breaks it; SSH's own warnings go to stderr and do no harm.
 - The tools are the ones the remote `tb-streamer` version has, which can be fewer than the list below.
-- The SSH key usually gives the client a full shell on the streamer's machine, not only these read-only tools, so use `/mcp` when the client should only read.
+- The SSH key usually gives the client a full shell on the streamer's machine, not only these tools, so use `/mcp` with a read-only device's token when the client should only read.
 
 ### Tools
 
@@ -187,11 +189,24 @@ Every tool returns JSON except `tail_terminal`, which returns the terminal lines
   - An External session's `status` is always `idle`, so the tool reads the turn state its own CLI reports instead, which can be about 15 s old.
     `unknown` means that state cannot be seen (Cursor and Copilot never report one); it is returned at once, because waiting would not change it.
   - It polls `GET /api/sessions/:id` once a second (every 5 s for an External session) and stops when the client cancels the call. An unknown id is the error `Session not found.`
+- `handoff_to_threadbase`: hands the calling Claude Code session over to Threadbase, to continue it on the phone.
+  - Over stdio it has no inputs: the session identifies itself by walking up from the MCP server to the first process with a `~/.claude/sessions/<pid>.json` entry.
+    Anything else (another agent, Windows) is refused before any request.
+  - Over `/mcp` it takes `sessionId` (string, required), because the server there is the streamer and cannot tell which session is calling.
+    It hands over any External Claude Code session on the streamer's machine, Windows included, and refuses every other session.
+    It sends `acceptIdle: true` as well, so a session that is already idle is taken over within seconds.
+  - It calls `POST /api/sessions/:id/adopt-after-turn` with `{ pid }` and returns `{ scheduled: true, sessionId, instruction }` at once.
+    The streamer waits until that registry entry reads `idle` after the request, for 2 s, then adopts it: the terminal `claude` is terminated and the same conversation resumes as a Threadbase session.
+    A question card keeps the wait going, a turn that has not ended in 10 minutes drops the job, and either way the terminal keeps running.
+  - The adopted session is resumed with the server's own Claude flags, not the terminal's CLI flags or `--add-dir` directories.
+  - Refusals (already managed, no turn state in this Claude Code version, not yet discovered, project directory gone) come back as one-line tool errors; a streamer without the route says it is too old.
+  - It is the only tool that is not read-only (`destructiveHint: true`), so Claude Code asks for permission before running it, except in auto or bypass permission mode.
+  - Claude Code also lists it as the slash command `/mcp__threadbase__handoff_to_threadbase`, an MCP prompt that asks the agent to call the tool. Only the stdio server offers that prompt.
 
 ### Notes
 
-- Every tool is read-only.
-  None can send input to, start or stop a session.
+- Every tool but `handoff_to_threadbase` is read-only.
+  None can send input to or start a session, and the handoff stops only one terminal session: over stdio the one that calls it, over `/mcp` the one it names.
 - Results carry conversation and terminal content unredacted, so the MCP client sees whatever your sessions contain.
 - The stdio server reads the key from the existing local config and never creates one; if it is missing, run `tb-streamer set-key`.
 - Sessions Threadbase did not start are "External".
