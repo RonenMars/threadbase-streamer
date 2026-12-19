@@ -1,3 +1,9 @@
+## [1.172.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.0...v1.172.1) (2026-12-19)
+
+### Bug Fixes
+
+* **pty:** kill held sessions on Windows and ignore replaced processes ([#1347](https://github.com/RonenMars/threadbase-streamer/issues/1347)) ([1ec5375](https://github.com/RonenMars/threadbase-streamer/commit/1ec53750f5c8e3fa81d3064e5f90cbc251181bca)), closes [#1341](https://github.com/RonenMars/threadbase-streamer/issues/1341) [#1346](https://github.com/RonenMars/threadbase-streamer/issues/1346) [#1341](https://github.com/RonenMars/threadbase-streamer/issues/1341)
+
 ## [1.172.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.171.0...v1.172.0) (2026-12-19)
 
 ### Features
