@@ -1,3 +1,9 @@
+## [1.172.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.171.0...v1.172.0) (2026-12-19)
+
+### Features
+
+* **mcp:** serve the read-only MCP tools over HTTP at /mcp ([#1477](https://github.com/RonenMars/threadbase-streamer/issues/1477)) ([09f5e5b](https://github.com/RonenMars/threadbase-streamer/commit/09f5e5ba2ff0cf6a4fbd977269d88cad44b15153)), closes [#1176](https://github.com/RonenMars/threadbase-streamer/issues/1176)
+
 ## [1.171.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.170.0...v1.171.0) (2026-12-19)
 
 ### Features
