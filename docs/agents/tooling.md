@@ -121,16 +121,28 @@ How it behaves:
 #### Over SSH instead
 
 If you already have SSH access to the streamer's machine, you can skip `/mcp` and run the stdio server there through SSH.
-Use `ssh <host> tb-streamer mcp` wherever a client on this page takes the command:
+Use `ssh <host> tb-streamer mcp` wherever a client on this page takes the command.
+Add it on the machine the agent runs on, not on the streamer's machine:
 
 ```sh
 claude mcp add --scope user threadbase-remote -- ssh myserver tb-streamer mcp
 codex mcp add threadbase-remote -- ssh myserver tb-streamer mcp
 ```
 
+In a JSON config (Cursor, Copilot), each word is its own argument:
+
+```json
+{ "mcpServers": { "threadbase-remote": { "type": "stdio", "command": "ssh", "args": ["myserver", "tb-streamer", "mcp"] } } }
+```
+
+Copilot in VS Code names the top-level key `servers`, as in [Setup](#setup).
+
 - It needs no feature flag and no API key on the client machine, and it works with a streamer that listens only on loopback.
 - SSH must connect without prompting, so accept the host key once by hand and load a passphrase-protected key into your SSH agent.
 - A non-interactive SSH session can have a shorter `PATH` than your shell, so use the full path to `tb-streamer` if it is not found.
+- The streamer's machine can run Windows: this was tested against Windows OpenSSH Server with PowerShell as its default shell.
+- The connection carries the MCP protocol on stdout, so a remote shell profile that prints at login breaks it; SSH's own warnings go to stderr and do no harm.
+- The tools are the ones the remote `tb-streamer` version has, which can be fewer than the list below.
 - The SSH key usually gives the client a full shell on the streamer's machine, not only these read-only tools, so use `/mcp` when the client should only read.
 
 ### Tools
