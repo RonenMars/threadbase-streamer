@@ -65,6 +65,59 @@ The server finds the streamer on `--port`, then `THREADBASE_PORT`, then 8766.
 To pass it, add `--port <n>` after `mcp`, or set the variable in the client's `env`.
 `--host` defaults to `127.0.0.1` and only accepts a loopback address.
 
+### From another machine
+
+The streamer can serve the same four tools over HTTP at `/mcp`, so an agent on another machine can use them without `tb-streamer` installed there.
+It is off by default.
+Turn it on with `THREADBASE_FEATURE_REMOTE_MCP=1`, `--feature remoteMcp=true`, or `feature_flags: {"remoteMcp":true}` in `server.yaml`, then restart the streamer.
+
+The URL is the streamer's own address plus `/mcp`: `http://<lan-ip>:8766/mcp` on the LAN or a tailnet, or `https://tb.example.com/mcp` behind a tunnel ([remote access](../guides/remote-access/README.md)).
+Plain `http` sends the key in the clear, so use it only on a network you trust.
+Every request needs `Authorization: Bearer <api-key>`, the same key as the rest of the API; without it the answer is 401.
+
+Put the key in an environment variable on the client machine (`THREADBASE_API_KEY` below; any name works) so it stays out of the config file.
+
+- **Claude Code:** in `.mcp.json` (project):
+  ```json
+  {
+    "mcpServers": {
+      "threadbase": {
+        "type": "http",
+        "url": "https://tb.example.com/mcp",
+        "headers": { "Authorization": "Bearer ${THREADBASE_API_KEY}" }
+      }
+    }
+  }
+  ```
+  Claude Code asks you to approve a project server the first time.
+  Or for every project, which stores the key itself in your user config:
+  `claude mcp add --scope user --transport http threadbase https://tb.example.com/mcp --header "Authorization: Bearer <api-key>"`
+- **Codex:** `codex mcp add threadbase --url https://tb.example.com/mcp --bearer-token-env-var THREADBASE_API_KEY`, or in `~/.codex/config.toml`:
+  ```toml
+  [mcp_servers.threadbase]
+  url = "https://tb.example.com/mcp"
+  bearer_token_env_var = "THREADBASE_API_KEY"
+  ```
+- **Cursor:** in `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project):
+  ```json
+  {
+    "mcpServers": {
+      "threadbase": {
+        "url": "https://tb.example.com/mcp",
+        "headers": { "Authorization": "Bearer ${env:THREADBASE_API_KEY}" }
+      }
+    }
+  }
+  ```
+
+How it behaves:
+
+- It is stateless Streamable HTTP: `POST` only, no session id, and `GET` and `DELETE` answer 405.
+- A paired device's token works in place of the API key, and each tool call then runs under that device's own permissions.
+  A device that has paired with end-to-end encryption is refused in the clear with 426, here as everywhere else, so use the API key.
+- It is not served over the end-to-end-encrypted envelope (501 `MCP_E2EE_UNSUPPORTED`), and so not through the Threadbase relay either: no MCP client speaks that envelope.
+- A login page in front of the tunnel (Cloudflare Access) refuses the request before it reaches the streamer, so the client must also get past that gate.
+
 ### Tools
 
 Every result is one text block.
@@ -98,7 +151,7 @@ The first three tools return JSON; `tail_terminal` returns the terminal lines as
 - Every tool is read-only.
   None can send input to, start or stop a session.
 - Results carry conversation and terminal content unredacted, so the MCP client sees whatever your sessions contain.
-- The shim reads the key from the existing local config and never creates one; if it is missing, run `tb-streamer set-key`.
+- The stdio server reads the key from the existing local config and never creates one; if it is missing, run `tb-streamer set-key`.
 - Sessions Threadbase did not start are "External".
 - A provider with no live control is "View only".
 - Errors (streamer not running, key missing or rejected, unknown session) come back as one-line tool errors; a session that is not live is a normal `tail_terminal` result.

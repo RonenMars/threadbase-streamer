@@ -717,7 +717,7 @@ program
   )
   .option("--host <address>", "Loopback address the streamer listens on", "127.0.0.1")
   .action(async (opts) => {
-    const { resolvePort, runMcp } = await import("./mcp");
+    const { resolvePort, runMcp } = await import("../src/mcp");
     try {
       const port = resolvePort(opts.port, process.env.THREADBASE_PORT);
       await runMcp({ host: opts.host, port, apiKey: loadApiKey() });

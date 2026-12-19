@@ -1,15 +1,16 @@
 /**
- * `tb-streamer mcp`: a read-only MCP server over stdio for the streamer already
- * running on this machine (#1176 phase 1). Loaded lazily by the CLI action so
+ * The read-only MCP server (#1176), on two transports: stdio for
+ * `tb-streamer mcp`, and HTTP at `/mcp` inside the streamer
+ * (`api/routes/mcp.routes.ts`, `remoteMcp` flag). Both load it lazily so
  * `serve` never pays for the SDK.
  *
  * Adding a tool (#1178-#1180): one file exporting a `StreamerTool[]`, one import
- * here, one entry in `TOOLS`. No `console.log` anywhere this module imports:
- * stdout is the protocol.
+ * here, one entry in `TOOLS`; both transports then serve it. No `console.log`
+ * anywhere this module imports: on stdio, stdout is the protocol.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { getVersion } from "../../src/version";
+import { getVersion } from "../version";
 import { StreamerClient, type StreamerClientOptions, type StreamerTool } from "./client";
 import { listSessionsTools } from "./list-sessions";
 import { readConversationTools } from "./read-conversation";

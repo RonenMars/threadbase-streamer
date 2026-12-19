@@ -21,6 +21,7 @@ import { createE2eeRoutes } from "./routes/e2ee.routes";
 import { createFlowsRoutes } from "./routes/flows.routes";
 import { createHealthRoutes } from "./routes/health.routes";
 import { createLogsRoutes } from "./routes/logs.routes";
+import { createMcpRoutes } from "./routes/mcp.routes";
 import { createMiscRoutes } from "./routes/misc.routes";
 import { createPairRoutes } from "./routes/pair.routes";
 import { createPinnedDirsRoutes } from "./routes/pinned-dirs.routes";
@@ -213,6 +214,7 @@ export const createHonoApp = (deps: ApiDeps, upgradeWebSocket?: UpgradeWebSocket
   app.route("/", createScannerRoutes(deps));
   app.route("/internal", createProgressRoutes(deps));
   app.route("/api/logs", createLogsRoutes());
+  if (deps.mcpSelfUrl) app.route("/mcp", createMcpRoutes(deps, deps.mcpSelfUrl));
 
   if (upgradeWebSocket) {
     app.route("/", createWsRoutes(deps, upgradeWebSocket));

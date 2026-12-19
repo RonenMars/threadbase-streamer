@@ -109,6 +109,8 @@ export type ApiDeps = {
   sessionVerdicts: () => Map<string, ReconcileVerdict>;
   /** The relay connector's state. Optional so focused test harnesses need not supply it. */
   relayState?: () => RelayState;
+  /** This server's own base URL, for `/mcp` to call back on. Absent when `remoteMcp` is off, which leaves `/mcp` unmounted. */
+  mcpSelfUrl?: () => string;
   ptyAttachedIds: () => Set<string>;
   // Session handler delegates — called by Hono handlers, implemented by StreamerServer
   handleListSessions: (url: URL, res: ServerResponse) => Promise<void>;

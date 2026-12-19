@@ -756,6 +756,7 @@ export type ApiDepsWiring = {
   managedSessionsRepo: () => ManagedSessionsRepository | null;
   sessionVerdicts: () => Map<string, ReconcileVerdict>;
   relayState: () => RelayState;
+  mcpSelfUrl: ApiDeps["mcpSelfUrl"];
   log: () => Logger;
   ptyAttachedIds: () => Set<string>;
   withReconciledLifecycle: (sessions: readonly SessionResponse[]) => readonly SessionResponse[];
@@ -836,6 +837,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     managedSessionsRepo: () => deps.managedSessionsRepo(),
     sessionVerdicts: () => deps.sessionVerdicts(),
     relayState: () => deps.relayState(),
+    mcpSelfUrl: deps.mcpSelfUrl,
     ptyAttachedIds: () => deps.ptyAttachedIds(),
     handleListSessions: (url, res) => deps.sessionHandlers.handleListSessions(url, res),
     handleSessionsCount: (res) => deps.handleSessionsCount(res),

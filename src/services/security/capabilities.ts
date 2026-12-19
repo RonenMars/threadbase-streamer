@@ -153,6 +153,9 @@ const ROUTE_CAPABILITIES: ReadonlyArray<[prefix: string, capability: Capability]
   // routes, which carry their own capability check, so a read-only device can
   // watch a session stream without being able to drive it.
   ["/ws", "history:read"],
+  // Remote MCP. Reaching the endpoint is a read; each tool call then passes
+  // the check of the REST route it maps to, under the caller's own credential.
+  ["/mcp", "history:read"],
   // Progress webhook (multi-agent). Authenticated by HMAC in the handler and
   // already skipped by the middleware; classified so a stray request is denied
   // by rule rather than as "unclassified".
