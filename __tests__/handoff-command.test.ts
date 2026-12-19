@@ -54,4 +54,15 @@ describe("handoffArgv", () => {
       "gpt-5",
     ]);
   });
+
+  it("grok-build: --cwd --resume, extra dirs as --add-dir, never --workspace/--trust", () => {
+    expect(handoffArgv({ ...base, provider: "grok-build" }, "g1", undefined)).toEqual([
+      "--cwd",
+      "/work/app",
+      "--resume",
+      "g1",
+      "--add-dir",
+      "/work/lib",
+    ]);
+  });
 });

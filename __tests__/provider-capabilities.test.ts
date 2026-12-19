@@ -8,6 +8,7 @@ import {
   CURSOR_CLI_CAPABILITIES,
   capabilitiesFor,
   GENERIC_TERMINAL_CAPABILITIES,
+  GROK_BUILD_CAPABILITIES,
 } from "../src/services/providers/capabilities";
 
 const SRC = join(__dirname, "..", "src");
@@ -123,6 +124,38 @@ describe("declared capabilities match runner behaviour", () => {
     });
   });
 
+  describe("grok-build", () => {
+    it("declares explicit session ids, and the runner passes --session-id", () => {
+      expect(GROK_BUILD_CAPABILITIES.freshSessionId).toBe("explicit");
+      expect(spawnArgsFrom("grok-build-pty-runner.ts")).toContain("--session-id");
+      const handlers = read("api/handlers/sessions.handlers.ts");
+      expect(handlers.split("watchForGrokTranscript").length - 1).toBeGreaterThanOrEqual(4);
+      expect(read("session-watchers.ts")).toContain("watchForGrokTranscript");
+    });
+
+    it("declares native resume, and the runner passes --resume", () => {
+      expect(GROK_BUILD_CAPABILITIES.resume).toBe("native");
+      expect(spawnArgsFrom("grok-build-pty-runner.ts")).toContain("--resume");
+    });
+
+    it("declares a system-prompt flag, and the runner passes --system-prompt", () => {
+      expect(GROK_BUILD_CAPABILITIES.systemPrompt).toBe("flag");
+      expect(spawnArgsFrom("grok-build-pty-runner.ts")).toContain("--system-prompt");
+    });
+
+    it("declares live control without gates or structured questions", () => {
+      expect(GROK_BUILD_CAPABILITIES.liveControl).toBe(true);
+      expect(GROK_BUILD_CAPABILITIES.permissionGates).toBe(false);
+      expect(GROK_BUILD_CAPABILITIES.structuredQuestions).toBe(false);
+    });
+
+    it("does not reuse Cursor spawn flags", () => {
+      expect(spawnArgsFrom("grok-build-pty-runner.ts")).not.toContain("--workspace");
+      expect(spawnArgsFrom("grok-build-pty-runner.ts")).not.toContain("--trust");
+      expect(spawnArgsFrom("grok-build-pty-runner.ts")).not.toContain("--always-approve");
+    });
+  });
+
   describe("copilot", () => {
     it("declares permission gates, and the runner raises its cards", () => {
       expect(COPILOT_CAPABILITIES.permissionGates).toBe(true);
@@ -144,6 +177,8 @@ describe("declared capabilities match runner behaviour", () => {
       expect(read("pty-manager.ts")).toContain("withAdditionalDirs");
       expect(CODEX_CLI_CAPABILITIES.multiDirectory).toBe(true);
       expect(codexSpawnArgs()).toContain('"--add-dir"');
+      expect(GROK_BUILD_CAPABILITIES.multiDirectory).toBe(true);
+      expect(spawnArgsFrom("grok-build-pty-runner.ts")).toContain("--add-dir");
     });
 
     it("is not declared for Cursor, Copilot or the generic fallback", () => {

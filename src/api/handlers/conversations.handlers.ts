@@ -11,7 +11,7 @@ import {
 } from "@threadbase-sh/scanner";
 import { createReadStream, existsSync, readdirSync, statSync } from "fs";
 import type { IncomingMessage, ServerResponse } from "http";
-import { basename, join } from "path";
+import { basename, dirname, join } from "path";
 import { createInterface } from "readline";
 import type { AgentTurn } from "../../agent/conversation-writer";
 import { ConversationCache } from "../../conversation-cache";
@@ -817,6 +817,11 @@ export class ConversationHandlers {
     if (!existsSync(filePath)) return false;
     const stem = basename(filePath).replace(/\.jsonl$/, "");
     if (stem === requestedId || stem.includes(requestedId)) return true;
+    // Grok 1.x leftover: `$GROK_HOME/sessions/<cwd>/<id>/updates.jsonl`.
+    // The stem is always `updates`; the session id is the parent directory.
+    if (stem.toLowerCase() === "updates" && basename(dirname(filePath)) === requestedId) {
+      return true;
+    }
 
     const first = await this.readFirstJsonlEntry(filePath);
     if (!first || first.isSidechain === true) return false;

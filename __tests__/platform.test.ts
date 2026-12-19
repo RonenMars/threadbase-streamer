@@ -20,7 +20,8 @@ vi.mock("fs", async () => {
       p === "/opt/homebrew/bin/claude" ||
       p === "/opt/homebrew/bin/codex" ||
       p === "/opt/homebrew/bin/agent" ||
-      p === "/opt/homebrew/bin/copilot",
+      p === "/opt/homebrew/bin/copilot" ||
+      p === "/opt/homebrew/bin/grok",
   };
 });
 
@@ -43,6 +44,24 @@ describe("resolveCursorExe (macOS fallback)", () => {
     vi.resetModules();
     const { resolveCursorExe } = await import("../src/platform");
     expect(resolveCursorExe()).toBe("/opt/homebrew/bin/agent");
+  });
+});
+
+describe("resolveGrokBuildExe (macOS fallback)", () => {
+  it("returns the Homebrew grok path when which fails but the binary exists", async () => {
+    vi.resetModules();
+    const { resolveGrokBuildExe } = await import("../src/platform");
+    expect(resolveGrokBuildExe()).toBe("/opt/homebrew/bin/grok");
+  });
+
+  it("rejects a vibe-kit grok-cli path", async () => {
+    vi.resetModules();
+    const { isGrokBuildCliPath } = await import("../src/platform");
+    expect(
+      isGrokBuildCliPath(
+        "/Users/x/.nvm/versions/node/v24.15.0/lib/node_modules/@vibe-kit/grok-cli/dist/index.js",
+      ),
+    ).toBe(false);
   });
 });
 

@@ -2,6 +2,7 @@ import {
   type Conversation,
   createJsonlParseState,
   parseCursorJsonlLine,
+  parseGrokJsonlLine,
   parseJsonlLine,
 } from "@threadbase-sh/scanner";
 import { existsSync, watch as fsWatch, readdirSync, readFileSync, statSync } from "fs";
@@ -14,9 +15,15 @@ import type { ConversationsRepository } from "./db/repositories/conversations.re
 import type { ManagedSessionsRepository } from "./db/repositories/managed-sessions.repository";
 import type { ProjectsRepository } from "./db/repositories/projects.repository";
 import type { SessionsRepository } from "./db/repositories/sessions.repository";
+import { findGrokTranscriptFile } from "./grok-transcript-watch";
 import type { LiveSessionManager } from "./live-session-manager";
 import { getLogger } from "./logger";
-import { CLAUDE_CODE_PROVIDER, CODEX_CLI_PROVIDER, CURSOR_PROVIDER } from "./providers";
+import {
+  CLAUDE_CODE_PROVIDER,
+  CODEX_CLI_PROVIDER,
+  CURSOR_PROVIDER,
+  GROK_BUILD_PROVIDER,
+} from "./providers";
 import type { ScannerManager } from "./scanner-manager";
 import type { ConversationWatcher } from "./services/conversations/conversationWatcher";
 import { projectFolderName } from "./services/sessions/processSessionIds";
@@ -61,6 +68,8 @@ export type SessionWatchersDeps = {
   codexRoots: string[];
   /** Cursor project roots (`~/.cursor/projects`); empty disables Cursor binding. */
   cursorRoots: string[];
+  /** Grok Build homes (`GROK_HOME` / `~/.grok`); empty disables Grok binding. */
+  grokRoots?: string[];
   cache: () => ConversationCache | null;
   projectsRepo: () => ProjectsRepository | null;
   conversationsRepo: () => ConversationsRepository | null;
@@ -739,6 +748,104 @@ export class SessionWatchers {
     if (!intervalHandle) {
       const alreadyBound =
         this.deps.sessionStore.getManaged(sessionId)?.boundConversationId != null;
+      if (!alreadyBound) {
+        intervalHandle = setInterval(tryWire, 250);
+      }
+    }
+  }
+
+  /**
+   * Grok Build writes `--session-id` as the transcript stem under
+   * `$GROK_HOME/agent-host/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`.
+   * Look up that id across grokRoots; do not walk Cursor `cursorRoots`.
+   */
+  watchForGrokTranscript(sessionId: string, projectPath: string): void {
+    const grokRoots = this.deps.grokRoots ?? [];
+    if (grokRoots.length === 0) return;
+
+    let deadline = Date.now() + TRANSCRIPT_WATCH_DEADLINE_MS;
+    let seenPrompts = 0;
+
+    let intervalHandle: ReturnType<typeof setInterval> | null = null;
+    const cleanup = () => {
+      if (intervalHandle) clearInterval(intervalHandle);
+      intervalHandle = null;
+    };
+
+    const tryWire = () => {
+      if (!this.deps.ptyManager.hasSession(sessionId)) {
+        cleanup();
+        return;
+      }
+      const prompts = this.deps.sessionStore.getManaged(sessionId)?.promptCount ?? 0;
+      if (prompts > seenPrompts) {
+        seenPrompts = prompts;
+        deadline = Date.now() + TRANSCRIPT_WATCH_DEADLINE_MS;
+      }
+      if (prompts === 0) return;
+      if (Date.now() > deadline) {
+        this.log.warn(
+          `[startFresh] gave up watching for the Grok Build transcript of ${sessionId}`,
+          {
+            event: "session.transcript_watch_expired",
+            sessionId,
+            provider: GROK_BUILD_PROVIDER,
+            projectPath,
+            promptCount: prompts,
+          },
+          "pino",
+        );
+        cleanup();
+        return;
+      }
+
+      const filePath = findGrokTranscriptFile(grokRoots, sessionId);
+      if (!filePath) return;
+
+      cleanup();
+      this.deps.sessionStore.updateManaged(sessionId, { boundConversationId: sessionId });
+      try {
+        this.deps.managedSessionsRepo()?.recordBinding(sessionId, sessionId);
+      } catch (err) {
+        this.log.warn("[registry] failed to record Grok Build transcript binding", {
+          event: "registry.binding_write_failed",
+          sessionId,
+          err,
+        });
+      }
+      this.deps.sessionFileMap.set(sessionId, filePath);
+      this.deps.fileWatcher.watch(filePath);
+      try {
+        const existing = readFileSync(filePath, "utf8").split("\n").filter(Boolean);
+        if (existing.length > 0) {
+          let next = 0;
+          const seqs = existing.map((l) => (parseGrokJsonlLine(l) ? next++ : null));
+          this.deps.broadcastConversationLines(sessionId, existing, seqs);
+        }
+      } catch {
+        /* watcher will catch later writes */
+      }
+      this.deps.scannerManager.markStaleOrDrop();
+      this.linkSessionToProject(sessionId, projectPath, filePath);
+      this.deps.cache()?.markAsStreamer(sessionId);
+      const resp = this.deps.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
+      if (resp) {
+        this.deps.wsHub.broadcast({ type: "session_update", session: resp });
+      }
+      this.log.info(
+        `[startFresh] bound Grok Build transcript for ${sessionId}`,
+        {
+          event: "session.grok_transcript_bound",
+          sessionId,
+          filePath,
+        },
+        "pino",
+      );
+    };
+
+    tryWire();
+    if (!intervalHandle) {
+      const alreadyBound = this.deps.sessionFileMap.has(sessionId);
       if (!alreadyBound) {
         intervalHandle = setInterval(tryWire, 250);
       }

@@ -1,0 +1,10 @@
+{
+  "provider": "grok-build",
+  "providerVersion": null,
+  "capturedAt": null,
+  "sanitized": true,
+  "synthetic": true,
+  "source": "https://docs.grok.com/build/settings/reference",
+  "envelopeTypes": [],
+  "note": "Live-v1 fixture only. History lives under GROK_HOME (default ~/.grok) and is a later scanner slice. Not a live TUI or transcript capture; VERIFIED_AGAINST.captured stays empty."
+}

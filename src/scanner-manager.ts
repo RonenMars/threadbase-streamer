@@ -17,6 +17,7 @@ import {
   CODEX_CLI_PROVIDER,
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
+  GROK_BUILD_PROVIDER,
 } from "./providers";
 import { setCacheMetadata } from "./services/cache/cacheMetadata";
 import type { CacheIntegrityMonitor } from "./services/cache-integrity/cacheIntegrityMonitor";
@@ -117,6 +118,8 @@ export type ScannerManagerDeps = {
   codexRoots: string[];
   cursorRoots: string[];
   copilotRoots?: string[];
+  /** Absolute Grok Build homes (`GROK_HOME` / `~/.grok`). Empty disables. */
+  grokRoots?: string[];
   directoryDebounceMs: number;
   persistenceDisabled: boolean;
   cache: () => ConversationCache | null;
@@ -322,10 +325,17 @@ export class ScannerManager {
   // Empty *Roots disables that provider (safe no-op per scanner contract).
   codexScanOpts() {
     return {
-      providers: [CLAUDE_CODE_PROVIDER, CODEX_CLI_PROVIDER, CURSOR_PROVIDER, COPILOT_PROVIDER],
+      providers: [
+        CLAUDE_CODE_PROVIDER,
+        CODEX_CLI_PROVIDER,
+        CURSOR_PROVIDER,
+        COPILOT_PROVIDER,
+        GROK_BUILD_PROVIDER,
+      ],
       codexRoots: this.deps.codexRoots,
       cursorRoots: this.deps.cursorRoots,
       copilotRoots: this.deps.copilotRoots ?? [],
+      grokRoots: this.deps.grokRoots ?? [],
     };
   }
 
