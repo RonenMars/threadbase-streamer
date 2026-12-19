@@ -223,7 +223,10 @@ export class ConversationHandlers {
     const row = id ? this.cache?.getMetaById(id) : null;
     if (row) return this.cache?.isVisible(row.id) ? { ...meta, sessionId: row.id } : null;
     try {
-      const classification = classifyConversationFile(meta.filePath, meta.provider);
+      const classification = classifyConversationFile(
+        meta.filePath,
+        canonicalizeProviderName(meta.provider),
+      );
       const showSubagents =
         include === "all" ||
         include === "subagents" ||
