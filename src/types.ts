@@ -799,8 +799,9 @@ export interface SessionResponse {
  * additive: `status` stays `idle`, because `running` changes what a client lets
  * the user do with a session this streamer does not own.
  *
- * `claude-registry`: Claude's session registry (`idle` / `busy` / `shell`). A
- * `busy` was seen 6.7 h old, so a client must weigh `updatedAt`.
+ * `claude-registry`: Claude's session registry (`idle` / `busy` / `shell`, and
+ * `waiting` when stopped on the user). A `busy` was seen 6.7 h old, so a client
+ * must weigh `updatedAt`.
  * `codex-rollout`: the root `task_started` / `task_complete` / `turn_aborted`
  * lines of the rollout the pid holds open (`idle` / `busy` / `unknown`); a start
  * with no end and a rollout silent past `CODEX_TURN_STALE_MS` is `unknown`.

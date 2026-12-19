@@ -30,11 +30,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // error: discovery falls back to argv exactly as before.
 
 /** The `status` values seen in the registry; anything else is dropped. */
-export type ClaudeRegistryStatus = "idle" | "busy" | "shell";
+export type ClaudeRegistryStatus = "idle" | "busy" | "shell" | "waiting";
 const REGISTRY_STATUSES: ReadonlySet<unknown> = new Set<ClaudeRegistryStatus>([
   "idle",
   "busy",
   "shell",
+  "waiting",
 ]);
 
 export interface ClaudeRegistryEntry {
