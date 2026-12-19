@@ -17,7 +17,27 @@ Each sweep is compared with the previous one and the difference is pushed; the f
 While at least one WebSocket client is connected, `StreamerServer` runs a sweep every `DISCOVERY_SWEEP_MS` (15 s) so an exit is pushed even when no client asks.
 With no client connected the timer does no work.
 
+## How a plain `cursor-agent` is identified
+
+A `cursor-agent` started without `--resume <id>` names no conversation in argv.
+Cursor keeps no per-session record, so discovery asks `lsof` which chat database the pid holds open: `~/.cursor/chats/<md5 of cwd>/<chat id>/store.db` (`services/sessions/cursorChatProbe.ts`).
+The chat id is also the transcript name under `~/.cursor/projects`, which is the conversation id the scanner indexes.
+An id in argv wins over the open database.
+The files under `~/.local/share/cursor-agent/versions/<version>/.running/` are not read: they hold a command name and a start time, and no chat id.
+
+Verified on cursor-agent 2026.12.04 on macOS.
+The database was held from the first prompt through idle, and at once on `--resume <id>` or `--continue`.
+`/new-chat` closed it, and `kill -9` left nothing to read because the lookup only asks about live processes.
+
+Not covered:
+
+- A fresh chat (a new session, or after `/new-chat`) has no database until its first prompt, so the process is not listed.
+- Two chat databases open in one process give no id.
+- Windows has no `lsof`, so only an id in argv works there; Linux is untested.
+- A process started with `--resume <id>` that switches chats inside the TUI is still reported under the argv id.
+- Cursor's layout is undocumented, so another version may need this checked again.
+
 ## What it does not cover
 
-A process found only by command line (Cursor and Copilot without an id in argv) has no conversation id, so it never produces a frame.
-Provider session records for those agents are tracked in issue 1052.
+A process with no conversation id never produces a frame: Cursor in the cases above, and Copilot without an id in argv.
+Provider session records for Copilot are tracked in issue 1052.
