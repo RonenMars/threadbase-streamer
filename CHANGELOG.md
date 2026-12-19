@@ -1,3 +1,9 @@
+## [1.177.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.176.0...v1.177.0) (2026-12-19)
+
+### Features
+
+* **sessions:** push external turn state changes over websocket ([521165a](https://github.com/RonenMars/threadbase-streamer/commit/521165aa1263d2d72585b850a1f5043669c445d2)), closes [#1052](https://github.com/RonenMars/threadbase-streamer/issues/1052)
+
 ## [1.176.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.175.1...v1.176.0) (2026-12-19)
 
 ### Features
