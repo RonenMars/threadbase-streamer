@@ -1,3 +1,9 @@
+## [1.172.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.3...v1.172.4) (2026-12-19)
+
+### Bug Fixes
+
+* **agent:** send the conversation so far with every multi-agent turn ([#1481](https://github.com/RonenMars/threadbase-streamer/issues/1481)) ([ef52eca](https://github.com/RonenMars/threadbase-streamer/commit/ef52eca573d36dfa0378b7562e802a6fe10f5709))
+
 ## [1.172.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.2...v1.172.3) (2026-12-19)
 
 ### Bug Fixes
