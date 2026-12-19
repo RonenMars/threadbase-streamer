@@ -118,6 +118,21 @@ How it behaves:
 - It is not served over the end-to-end-encrypted envelope (501 `MCP_E2EE_UNSUPPORTED`), and so not through the Threadbase relay either: no MCP client speaks that envelope.
 - A login page in front of the tunnel (Cloudflare Access) refuses the request before it reaches the streamer, so the client must also get past that gate.
 
+#### Over SSH instead
+
+If you already have SSH access to the streamer's machine, you can skip `/mcp` and run the stdio server there through SSH.
+Use `ssh <host> tb-streamer mcp` wherever a client on this page takes the command:
+
+```sh
+claude mcp add --scope user threadbase-remote -- ssh myserver tb-streamer mcp
+codex mcp add threadbase-remote -- ssh myserver tb-streamer mcp
+```
+
+- It needs no feature flag and no API key on the client machine, and it works with a streamer that listens only on loopback.
+- SSH must connect without prompting, so accept the host key once by hand and load a passphrase-protected key into your SSH agent.
+- A non-interactive SSH session can have a shorter `PATH` than your shell, so use the full path to `tb-streamer` if it is not found.
+- The SSH key usually gives the client a full shell on the streamer's machine, not only these read-only tools, so use `/mcp` when the client should only read.
+
 ### Tools
 
 Every result is one text block.
