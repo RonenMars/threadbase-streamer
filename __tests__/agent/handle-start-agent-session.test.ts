@@ -45,9 +45,12 @@ function makeDeps() {
       (key: string) => [...rows.values()].find((r) => r.retryKey === key) ?? null,
     ),
     remove: vi.fn((id: string) => void rows.delete(id)),
+    get: vi.fn((id: string) => rows.get(id) ?? null),
   };
-  const cache = { getConversationTail: vi.fn(() => []) };
-  const conversationWriter = { appendUserTurn: vi.fn(async () => undefined) };
+  const conversationWriter = {
+    appendUserTurn: vi.fn(async () => undefined),
+    readTurns: vi.fn(async () => []),
+  };
   const flowCatalogue = {
     read: vi.fn(async () => ({
       flows: ["default", "build-feature", "fix-website"].map((name) => ({ name, steps: [] })),
@@ -62,7 +65,6 @@ function makeDeps() {
     agentConfig,
     resolveProjectPath,
     agentRuns,
-    cache,
     conversationWriter,
   };
 }
