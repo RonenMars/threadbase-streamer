@@ -804,17 +804,24 @@ export class SessionHandlers {
   }
 
   private livenessBaselined = false;
+  private lastScan = 0;
+  private appliedScan = 0;
 
   /**
-   * Store a sweep's result and push what changed since the previous one, since
-   * nothing else tells a client that an external process started, exited or
-   * moved to another turn state. Every sweep must come through here: one that
-   * only stored its result would swallow the changes it saw. The first sweep
-   * has nothing to compare against, so it announces nothing.
+   * Change the discovered processes and push what that changed, since nothing
+   * else tells a client that an external process started, exited or moved to
+   * another turn state. Every change must come through here: one made directly
+   * on the store would be swallowed. The first sweep has nothing to compare
+   * against, so it announces nothing.
+   *
+   * `scan` is the `++lastScan` taken when the reading began. Scans overlap, so
+   * one that a later reading has overtaken is dropped, and this returns false.
    */
-  private applyDiscovery(discovered: DiscoveredProcess[]): void {
+  private applyDiscovery(scan: number, change: () => void): boolean {
+    if (scan < this.appliedScan) return false;
+    this.appliedScan = scan;
     const before = this.sessionStore.externalTurns();
-    this.sessionStore.setDiscovered(discovered);
+    change();
     const after = this.sessionStore.externalTurns();
     if (this.livenessBaselined) {
       for (const [conversationId, externalTurn] of after) {
@@ -828,6 +835,7 @@ export class SessionHandlers {
       for (const id of before.keys()) if (!after.has(id)) this.broadcastLiveness(id, "gone");
     }
     this.livenessBaselined = true;
+    return true;
   }
 
   private broadcastLiveness(conversationId: string, processLiveness: "alive" | "gone"): void {
@@ -858,8 +866,11 @@ export class SessionHandlers {
     let flight!: Promise<DiscoveredProcess[]>;
     flight = (async (): Promise<DiscoveredProcess[]> => {
       try {
+        const scan = ++this.lastScan;
         const discovered = await this.discoverExternalProcesses();
-        this.applyDiscovery(discovered);
+        if (!this.applyDiscovery(scan, () => this.sessionStore.setDiscovered(discovered))) {
+          return this.sessionStore.externalProcesses();
+        }
         this.discoveryCache = { entries: discovered, fetchedAt: Date.now() };
         return discovered;
       } catch (err) {
@@ -3501,8 +3512,9 @@ export class SessionHandlers {
     sessionId: string,
     action: ExternalAction,
   ): Promise<OwnerResolution> {
+    const scan = ++this.lastScan;
     const discovered = await this.discoverExternalProcesses();
-    this.applyDiscovery(discovered);
+    this.applyDiscovery(scan, () => this.sessionStore.setDiscovered(discovered));
     this.discoveryCache = null;
 
     const discSession = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
@@ -3745,8 +3757,9 @@ export class SessionHandlers {
     }
 
     // Drop the row now rather than waiting for the next discovery pass, so
-    // every client's list loses the session as soon as it is gone.
-    this.sessionStore.dropDiscovered(pid);
+    // every client's list loses the session as soon as it is gone. Numbered as
+    // a scan, so a sweep that began while the process was alive cannot undo it.
+    this.applyDiscovery(++this.lastScan, () => this.sessionStore.dropDiscovered(pid));
     this.discoveryCache = null;
     this.wsHub.broadcast({
       type: "session_list",

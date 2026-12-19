@@ -178,6 +178,80 @@ describe("external turn transitions", () => {
     ]);
   });
 
+  /** Start a sweep whose process scan finishes only when `finish` is called. */
+  const slowSweep = (...turns: Turn[]) => {
+    let finish!: () => void;
+    vi.mocked(discoverClaudeProcesses).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () =>
+          resolve(turns.map((turnState, i) => ({ ...proc(CONV), pid: 4242 + i, turnState })));
+      }),
+    );
+    (server as any).discoveryCache = null;
+    const done = (server as any).sessionHandlers.refreshDiscovery() as Promise<DiscoveredProcess[]>;
+    return { finish, done };
+  };
+  const terminate = async (duringKill?: () => void) => {
+    const handlers = (server as any).sessionHandlers;
+    vi.spyOn(handlers, "terminateExternalOwner").mockImplementation(async () => {
+      duringKill?.();
+      return true;
+    });
+    const res = { writeHead: vi.fn(), end: vi.fn(), setHeader: vi.fn() };
+    await handlers.handleTerminate(CONV, res);
+    expect(res.writeHead.mock.calls[0]?.[0]).toBe(200);
+  };
+  const liveness = () =>
+    broadcast.mock.calls
+      .map(([m]) => m as { type: string; processLiveness?: string })
+      .filter((m) => m.type === "conversation_updated")
+      .map((m) => m.processLiveness);
+
+  it("ignores a sweep that a later-started scan has overtaken", async () => {
+    await sweep({ state: "busy", updatedAt: T0 });
+    const slow = slowSweep({ state: "busy", updatedAt: T0 });
+    vi.mocked(discoverClaudeProcesses).mockResolvedValue([
+      { ...proc(CONV), turnState: { state: "idle", updatedAt: T1 } },
+    ]);
+    await (server as any).sessionHandlers.resolveExternalOwner("some-other-session", "terminate");
+    slow.finish();
+    const returned = await slow.done;
+
+    expect(frames()).toEqual([
+      expect.objectContaining({ externalTurn: expect.objectContaining({ state: "idle" }) }),
+    ]);
+    expect((server as any).sessionStore.get(CONV, new Set()).externalTurn.state).toBe("idle");
+    expect(returned.map((d) => d.turnState?.state)).toEqual(["idle"]);
+    expect((server as any).discoveryCache).toBeNull();
+  });
+
+  it("announces a terminated session as gone", async () => {
+    await sweep({ state: "busy", updatedAt: T0 });
+    await terminate();
+    expect(liveness()).toEqual(["gone"]);
+  });
+
+  it("does not call a terminated conversation gone while another process runs it", async () => {
+    await sweep({ state: "busy", updatedAt: T0 }, { state: "idle", updatedAt: T0 });
+    await terminate();
+    expect(liveness()).toEqual([]);
+    expect(frames()).toEqual([
+      expect.objectContaining({ externalTurn: expect.objectContaining({ state: "idle" }) }),
+    ]);
+  });
+
+  it("does not bring a terminated session back from a sweep that saw it alive", async () => {
+    await sweep({ state: "busy", updatedAt: T0 });
+    let slow!: ReturnType<typeof slowSweep>;
+    await terminate(() => {
+      slow = slowSweep({ state: "busy", updatedAt: T0 });
+    });
+    slow.finish();
+    await slow.done;
+    expect(liveness()).toEqual(["gone"]);
+    expect((server as any).sessionStore.get(CONV, new Set())).toBeNull();
+  });
+
   it("reads the first process when two run the same conversation, as the list does", async () => {
     const idle: Turn = { state: "idle", updatedAt: T0 };
     await sweep({ state: "busy", updatedAt: T0 }, idle);
