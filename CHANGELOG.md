@@ -1,3 +1,9 @@
+## [1.174.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.173.0...v1.174.0) (2026-12-19)
+
+### Features
+
+* **mcp:** add search_conversations, list_projects and wait_for_turn ([#1317](https://github.com/RonenMars/threadbase-streamer/issues/1317)) ([f2f6480](https://github.com/RonenMars/threadbase-streamer/commit/f2f6480e4b987c8595ed1703b8b05735d9b6e722))
+
 ## [1.173.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.4...v1.173.0) (2026-12-19)
 
 ### Features
