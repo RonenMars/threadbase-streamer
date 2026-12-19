@@ -1,5 +1,5 @@
 /**
- * The read-only MCP server (#1176), on two transports: stdio for
+ * The MCP server (#1176), on two transports: stdio for
  * `tb-streamer mcp`, and HTTP at `/mcp` inside the streamer
  * (`api/routes/mcp.routes.ts`, `remoteMcp` flag). Both load it lazily so
  * `serve` never pays for the SDK.
@@ -12,33 +12,59 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getVersion } from "../version";
 import { StreamerClient, type StreamerClientOptions, type StreamerTool } from "./client";
+import { handoffTools, remoteHandoffTools } from "./handoff";
+import { listProjectsTools } from "./list-projects";
 import { listSessionsTools } from "./list-sessions";
 import { readConversationTools } from "./read-conversation";
+import { searchConversationsTools } from "./search-conversations";
 import { streamerInfoTools } from "./streamer-info";
 import { tailTerminalTools } from "./tail-terminal";
+import { waitForTurnTools } from "./wait-for-turn";
 
 const TOOLS: StreamerTool[] = [
   ...streamerInfoTools,
   ...readConversationTools,
   ...listSessionsTools,
   ...tailTerminalTools,
+  ...searchConversationsTools,
+  ...listProjectsTools,
+  ...waitForTurnTools,
 ];
 
 export function createMcpServer(opts: StreamerClientOptions): McpServer {
   const client = new StreamerClient(opts);
   const server = new McpServer({ name: "threadbase", version: getVersion() });
-  for (const tool of TOOLS) {
+  // The handoff differs by transport: only on stdio can the caller be found by walking up from here.
+  for (const tool of [...TOOLS, ...(opts.ownListener ? remoteHandoffTools : handoffTools)]) {
     server.registerTool(
       tool.name,
       {
         description: tool.description,
         inputSchema: tool.inputSchema,
-        annotations: { readOnlyHint: true },
+        annotations: tool.annotations ?? { readOnlyHint: true },
       },
       // A thrown Error becomes an `isError` result with its message as the text.
-      (args) => tool.handler(args, client),
+      (args, extra) => tool.handler(args, client, extra.signal),
     );
   }
+  // The prompt says "this session", which only stdio can resolve.
+  if (opts.ownListener) return server;
+  // Claude Code lists an MCP prompt as `/mcp__threadbase__handoff_to_threadbase`.
+  server.registerPrompt(
+    "handoff_to_threadbase",
+    { description: "Move this Claude Code session to Threadbase, to continue it on the phone." },
+    () => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: "Call the `handoff_to_threadbase` tool now. If it succeeds, tell me in one line that this terminal will close and the session continues in Threadbase, then end your turn. If it fails, tell me its message.",
+          },
+        },
+      ],
+    }),
+  );
   return server;
 }
 

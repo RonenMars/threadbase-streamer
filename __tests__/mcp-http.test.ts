@@ -21,16 +21,27 @@ import {
   legacyPrincipal,
   type Principal,
 } from "../src/services/security/capabilities";
+import type { DiscoveredProcess } from "../src/types";
 import { createTestServer, FIXTURES_DIR, TEST_API_KEY } from "./contracts/test-helpers";
 
 const FIXTURE_DIR = join(FIXTURES_DIR, "contract-projects");
-const TOOL_NAMES = ["streamer_info", "read_conversation", "list_sessions", "tail_terminal"];
+const TOOL_NAMES = [
+  "streamer_info",
+  "read_conversation",
+  "list_sessions",
+  "tail_terminal",
+  "search_conversations",
+  "list_projects",
+  "wait_for_turn",
+];
+const HANDOFF = "handoff_to_threadbase";
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
 // The streamer is in-process, so real discovery would list this host's agents.
+const discovered: DiscoveredProcess[] = [];
 vi.mock("../src/process-discovery", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/process-discovery")>()),
-  discoverClaudeProcesses: async () => [],
+  discoverClaudeProcesses: async () => [...discovered],
 }));
 
 interface Remote {
@@ -148,13 +159,30 @@ describe("/mcp with the remoteMcp flag on", () => {
     expect(await res.text()).toBe(await api.text());
   });
 
-  it("lists exactly the stdio shim's four read-only tools", async () => {
+  it("lists exactly the stdio shim's read-only tools, and the handoff", async () => {
     const { client } = await connectRemote(baseUrl);
     const local = await connectLocal(port);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(TOOL_NAMES);
-    for (const tool of tools) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
-    expect(tools).toEqual((await local.listTools()).tools);
+    expect(tools.map((t) => t.name)).toEqual([...TOOL_NAMES, HANDOFF]);
+    const readOnly = tools.filter((t) => t.name !== HANDOFF);
+    for (const tool of readOnly) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
+    const localTools = (await local.listTools()).tools;
+    expect(readOnly).toEqual(localTools.filter((t) => t.name !== HANDOFF));
+  });
+
+  // Here the server is not below the caller's agent, so "this session" means nothing.
+  it("takes the handoff's session as an argument, and offers no prompt for it", async () => {
+    const { client } = await connectRemote(baseUrl);
+    const local = await connectLocal(port);
+    const handoff = async (c: Client) =>
+      (await c.listTools()).tools.find((t) => t.name === HANDOFF);
+    const remote = await handoff(client);
+    expect(remote?.inputSchema.required).toEqual(["sessionId"]);
+    expect(remote?.annotations).toEqual((await handoff(local))?.annotations);
+    expect(remote?.annotations?.destructiveHint).toBe(true);
+    expect((await handoff(local))?.inputSchema.required).toBeUndefined();
+    expect(client.getServerCapabilities()?.prompts).toBeUndefined();
+    expect(local.getServerCapabilities()?.prompts).toBeDefined();
   });
 
   it.each([
@@ -163,6 +191,8 @@ describe("/mcp with the remoteMcp flag on", () => {
     ["list_sessions", { provider: "claude-code", limit: 1 }],
     ["read_conversation", { id: "sess-contract-tools", limit: 2 }],
     ["tail_terminal", { sessionId: SESSION_ID }],
+    ["search_conversations", { q: "contract", limit: 2 }],
+    ["list_projects", { limit: 2 }],
   ])("answers %s %j with what the stdio shim answers", async (name, args) => {
     const { client } = await connectRemote(baseUrl);
     const remote = await callText(client, name, args);
@@ -185,6 +215,7 @@ describe("/mcp with the remoteMcp flag on", () => {
   it.each([
     ["read_conversation", { id: "no-such-session" }],
     ["tail_terminal", { sessionId: "no-such-session" }],
+    ["wait_for_turn", { sessionId: "no-such-session", timeoutSeconds: 1 }],
   ])("%s turns an unknown session id into a tool error and keeps serving", async (name, args) => {
     const { client } = await connectRemote(baseUrl);
     const { isError, text } = await callText(client, name, args);
@@ -256,6 +287,45 @@ describe("/mcp with the remoteMcp flag on", () => {
       await own.server.close();
     }
   });
+});
+
+// No app is connected, so nothing but the tool itself makes the streamer look again.
+it("wait_for_turn sees an External session's state change with no app connected", async () => {
+  const id = "00000000-0000-4000-8000-0000000000e1";
+  const turn = (state: "idle" | "busy"): DiscoveredProcess => ({
+    pid: 999_999,
+    provider: "claude-code",
+    projectPath: join(FIXTURE_DIR, "alpha"),
+    projectName: "alpha",
+    branch: "",
+    conversationId: id,
+    startedAt: new Date(Date.UTC(2026, 10, 1)),
+    turnState: { state, updatedAt: new Date() },
+  });
+  discovered.splice(0, Infinity, turn("idle"));
+  const { server, baseUrl } = await createTestServer(FIXTURE_DIR, {
+    featureFlags: { remoteMcp: true },
+  });
+  try {
+    const { client } = await connectRemote(baseUrl);
+    const outcome = async () => {
+      const { isError, text } = await callText(client, "wait_for_turn", {
+        sessionId: id,
+        timeoutSeconds: 1,
+      });
+      expect(isError, text).toBe(false);
+      return JSON.parse(text).outcome;
+    };
+    await callText(client, "list_sessions");
+    expect(await outcome()).toBe("idle");
+
+    discovered.splice(0, Infinity, turn("busy"));
+    (server as any).discoveryCache.fetchedAt = 0; // the 15 s reuse window has passed
+    expect(await outcome()).toBe("timeout");
+  } finally {
+    discovered.length = 0;
+    await server.close();
+  }
 });
 
 // `serve --host <tailscale or LAN address>` leaves nothing listening on 127.0.0.1.

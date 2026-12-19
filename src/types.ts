@@ -909,6 +909,7 @@ export interface ServerConfig {
   codexRoots?: string[]; // paths to codex sessions dirs; empty array disables codex scanning
   cursorRoots?: string[]; // paths to Cursor project dirs; empty array disables cursor scanning
   copilotRoots?: string[]; // paths to Copilot session-state dirs (or the Copilot home above); empty array disables copilot scanning
+  grokRoots?: string[]; // Grok Build homes (`GROK_HOME` / ~/.grok); empty array disables grok-build scanning
   // false forces every ConversationScanner to run in-memory (persistent: false)
   // instead of the scanner package's shared default SQLite index at
   // ~/.config/threadbase-scanner/index.db. That index isn't scoped by
@@ -1093,6 +1094,12 @@ export interface StartFreshSessionOptions {
 export interface SessionRunner {
   start(sessionId: string, options: StartSessionOptions): Promise<ManagedSession>;
   startFresh(options: StartFreshSessionOptions): Promise<ManagedSession>;
+  /**
+   * Start an independent continuation of `forkFromId`. Optional: a runner
+   * without a native fork verb 501s at LiveSessionManager rather than silently
+   * resuming the source.
+   */
+  startFork?(options: StartForkSessionOptions): Promise<ManagedSession>;
   sendInput(sessionId: string, input: string): number;
   sendKeys(sessionId: string, keys: string): void;
   sendRawKeys(sessionId: string, keys: string): void;

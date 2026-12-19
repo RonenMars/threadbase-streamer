@@ -15,7 +15,7 @@ export const streamerInfoTools: StreamerTool[] = [
     name: "streamer_info",
     description:
       "Version and providers of the Threadbase streamer on this machine. " +
-      "Each provider (claude-code, codex-cli, cursor, copilot) carries `available` (its CLI is installed) and `version`. " +
+      "Each provider (claude-code, codex-cli, cursor, copilot, grok-build) carries `available` (its CLI is installed) and `version`. " +
       "Fails with a one-line error when the streamer is not running or the API key is missing or rejected.",
     inputSchema: {},
     handler: async (_args, client) => {

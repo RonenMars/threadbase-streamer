@@ -708,9 +708,7 @@ program
 
 program
   .command("mcp")
-  .description(
-    "Run the Threadbase MCP server over stdio against the streamer on this machine (read-only)",
-  )
+  .description("Run the Threadbase MCP server over stdio against the streamer on this machine")
   .option(
     "-p, --port <number>",
     "Port the streamer listens on (default: $THREADBASE_PORT, then 8766)",

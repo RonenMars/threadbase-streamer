@@ -3,19 +3,32 @@ import {
   parseCodexJsonlLine,
   parseCopilotJsonlLine,
   parseCursorJsonlLine,
+  parseGrokJsonlLine,
   parseJsonlLine,
 } from "@threadbase-sh/scanner";
 import { closeSync, openSync, readSync } from "fs";
 import { StringDecoder } from "string_decoder";
 import { z } from "zod";
+import { isGrokHistoryPath } from "../../grok-transcript-watch";
 import {
   CLAUDE_CODE_PROVIDER,
   CODEX_CLI_PROVIDER,
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
+  GROK_BUILD_PROVIDER,
   type ProviderName,
 } from "../../providers";
 import { isCodexInjectedContext } from "../../utils/codexConversationLine";
+
+const GROK_ACP_METHODS = new Set(["session/update", "_x.ai/session/update"]);
+const GROK_ACP_CHAT = new Set(["user_message_chunk", "agent_message_chunk"]);
+
+function grokAcpHasChatChunk(value: object): boolean {
+  const entry = value as { method?: unknown; params?: { update?: { sessionUpdate?: unknown } } };
+  if (typeof entry.method !== "string" || !GROK_ACP_METHODS.has(entry.method)) return false;
+  const kind = entry.params?.update?.sessionUpdate;
+  return typeof kind === "string" && GROK_ACP_CHAT.has(kind);
+}
 
 const identityRecord = z.object({
   type: z.string().optional(),
@@ -67,7 +80,15 @@ export class ConversationClassifier {
         ?.replace(/\.jsonl$/, "") ?? filePath;
     this.fileStem = this.id;
     this.provider = provider;
-    if (this.provider === CLAUDE_CODE_PROVIDER && /[/\\]agent-transcripts[/\\]/.test(filePath)) {
+    // Grok 2.x uses the Cursor envelope under agent-host/…/agent-transcripts.
+    // Classify it before the Cursor path rule or a cache miss stores Cursor.
+    if (isGrokHistoryPath(filePath)) {
+      this.provider = GROK_BUILD_PROVIDER;
+      this.sawIdentity = true;
+    } else if (
+      this.provider === CLAUDE_CODE_PROVIDER &&
+      /[/\\]agent-transcripts[/\\]/.test(filePath)
+    ) {
       this.provider = CURSOR_PROVIDER;
     }
     // Copilot's `<root>/<sessionId>/events.jsonl` names no provider on its lines
@@ -103,7 +124,7 @@ export class ConversationClassifier {
         // Copies under agent-transcripts stay cursor; native Codex rollouts
         // still flip here. Overwriting would store imported Cursor history as
         // provider=codex-cli and drop isImportedFromCodex on the list row.
-        if (this.provider !== CURSOR_PROVIDER) {
+        if (this.provider !== CURSOR_PROVIDER && this.provider !== GROK_BUILD_PROVIDER) {
           this.provider = "codex-cli";
         }
         this.sawIdentity = true;
@@ -114,7 +135,7 @@ export class ConversationClassifier {
         // values as ordinary top-level history and showed them to the user.
         // A string source ("cli", "vscode", "exec", …) is never a subagent.
         // Cursor path-based subagent identity wins over Codex source on imports.
-        if (this.provider !== CURSOR_PROVIDER) {
+        if (this.provider !== CURSOR_PROVIDER && this.provider !== GROK_BUILD_PROVIDER) {
           const source = entry.payload.source;
           this.isSubagent = typeof source === "object" && source !== null && "subagent" in source;
           const spawn = spawnSource.safeParse(source);
@@ -153,9 +174,14 @@ export class ConversationClassifier {
           ? parseCursorJsonlLine(raw)
           : this.provider === COPILOT_PROVIDER
             ? parseCopilotJsonlLine(raw)
-            : parseJsonlLine(raw, this.state);
+            : this.provider === GROK_BUILD_PROVIDER
+              ? parseGrokJsonlLine(raw)
+              : parseJsonlLine(raw, this.state);
     if (message?.role === "user" && isCodexInjectedContext(message.text ?? "")) return null;
     if (message) this.hasMessages = true;
+    else if (this.provider === GROK_BUILD_PROVIDER && grokAcpHasChatChunk(value)) {
+      this.hasMessages = true;
+    }
     return message;
   }
 }

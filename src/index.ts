@@ -26,6 +26,7 @@ export {
   CURSOR_PROVIDER,
   canonicalizeProviderName,
   commandNameForProvider,
+  GROK_BUILD_PROVIDER,
   isProviderName,
   isProviderResumable,
   LEGACY_CURSOR_PROVIDER,

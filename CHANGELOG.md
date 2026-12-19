@@ -1,3 +1,23 @@
+## [1.176.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.175.1...v1.176.0) (2026-12-19)
+
+### Features
+
+* **providers:** add grok-build live sessions and history ([7a9edfc](https://github.com/RonenMars/threadbase-streamer/commit/7a9edfc41281d4aad5fa26b7741a5221a54009ba)), closes [#153](https://github.com/RonenMars/threadbase-streamer/issues/153) [RonenMars/threadbase-scanner#153](https://github.com/RonenMars/threadbase-scanner/issues/153)
+
+## [1.175.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.175.0...v1.175.1) (2026-12-19)
+
+## [1.175.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.174.0...v1.175.0) (2026-12-19)
+
+### Features
+
+* **mcp:** let a terminal Claude session hand itself over to Threadbase ([#1320](https://github.com/RonenMars/threadbase-streamer/issues/1320)) ([d166822](https://github.com/RonenMars/threadbase-streamer/commit/d16682211683a7ec51b77559a435e118615d3e8c))
+
+## [1.174.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.173.0...v1.174.0) (2026-12-19)
+
+### Features
+
+* **mcp:** add search_conversations, list_projects and wait_for_turn ([#1317](https://github.com/RonenMars/threadbase-streamer/issues/1317)) ([f2f6480](https://github.com/RonenMars/threadbase-streamer/commit/f2f6480e4b987c8595ed1703b8b05735d9b6e722))
+
 ## [1.173.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.4...v1.173.0) (2026-12-19)
 
 ### Features

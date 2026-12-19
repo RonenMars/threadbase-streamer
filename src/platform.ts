@@ -1,5 +1,5 @@
 import { execFileSync } from "child_process";
-import { accessSync, constants, existsSync, lstatSync, statSync } from "fs";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, statSync } from "fs";
 import { homedir, platform } from "os";
 import { delimiter, join } from "path";
 import { loadProviderExecutable, ProviderExecutableError } from "./config/provider-executables";
@@ -8,6 +8,8 @@ import {
   CODEX_CLI_PROVIDER,
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
+  canonicalizeProviderName,
+  GROK_BUILD_PROVIDER,
   type ProviderName,
 } from "./providers";
 
@@ -311,6 +313,63 @@ export function resolveCopilotExe(): string {
   return _copilotExe;
 }
 
+// ─── Grok Build executable resolution ────────────────────────────────────────
+// `grok` on PATH is often @vibe-kit/grok-cli (a Node script), not Grok Build.
+// Homebrew / ~/.local / ~/.grok/bin/agent-host are native agent-host binaries.
+// Cursor keeps `cursor-agent`/`agent`; this resolver never returns those.
+
+let _grokBuildExe: string | undefined;
+
+export function clearGrokBuildExeCache(): void {
+  _grokBuildExe = undefined;
+}
+
+/** True when `path` is the Grok Build native CLI, not vibe-kit's Node `grok`. */
+export function isGrokBuildCliPath(path: string): boolean {
+  const normalized = path.replace(/\\/g, "/").toLowerCase();
+  if (normalized.includes("@vibe-kit/grok-cli") || normalized.includes("/grok-cli/dist/")) {
+    return false;
+  }
+  try {
+    const head = readFileSync(path, { encoding: "utf8" }).slice(0, 80);
+    if (head.startsWith("#!") && /\bnode\b/i.test(head)) return false;
+  } catch {
+    // Unreadable is not evidence of vibe-kit; callers still stat-check.
+  }
+  return true;
+}
+
+export function resolveGrokBuildExe(): string {
+  if (_grokBuildExe !== undefined) return _grokBuildExe;
+  const override = resolveProviderExecutableOverride(GROK_BUILD_PROVIDER);
+  if (override !== undefined) {
+    _grokBuildExe = override;
+    return _grokBuildExe;
+  }
+
+  const preferred = [
+    `/opt/homebrew/bin/grok`,
+    `/usr/local/bin/grok`,
+    join(homedir(), ".local", "bin", "grok"),
+    join(homedir(), ".grok", "bin", "agent-host"),
+  ];
+  for (const p of preferred) {
+    if (existsSync(p) && isGrokBuildCliPath(p)) {
+      _grokBuildExe = p;
+      return _grokBuildExe;
+    }
+  }
+
+  const fromPath = resolveNamedAgentCommand("grok");
+  if (fromPath && isGrokBuildCliPath(fromPath)) {
+    _grokBuildExe = fromPath;
+    return _grokBuildExe;
+  }
+
+  _grokBuildExe = "grok";
+  return _grokBuildExe;
+}
+
 // ─── Is the provider actually installed? ──────────────────────────────────────
 // Without an override, each resolver exhausts its lookups and then returns
 // the bare command name, which is handed to execvp/CreateProcess to try its own
@@ -393,22 +452,26 @@ export function locateExecutable(exe: string): string | null {
 
 /** Where this provider's CLI lives on this machine, or null if it is absent. */
 export function locateProviderExe(provider: ProviderName): string | null {
+  const name = canonicalizeProviderName(provider) ?? provider;
   const resolved =
-    provider === CODEX_CLI_PROVIDER
+    name === CODEX_CLI_PROVIDER
       ? resolveCodexExe()
-      : provider === CURSOR_PROVIDER
+      : name === CURSOR_PROVIDER
         ? resolveCursorExe()
-        : provider === COPILOT_PROVIDER
+        : name === COPILOT_PROVIDER
           ? resolveCopilotExe()
-          : resolveClaudeExe();
+          : name === GROK_BUILD_PROVIDER
+            ? resolveGrokBuildExe()
+            : resolveClaudeExe();
   const found = locateExecutable(resolved);
   if (found === null) {
     // Resolution is memoized for the process lifetime, so a path that has since
     // been uninstalled would otherwise keep answering "missing" until the next
     // restart — including after the user reinstalls to fix exactly this.
-    if (provider === CODEX_CLI_PROVIDER) clearCodexExeCache();
-    else if (provider === CURSOR_PROVIDER) clearCursorExeCache();
-    else if (provider === COPILOT_PROVIDER) clearCopilotExeCache();
+    if (name === CODEX_CLI_PROVIDER) clearCodexExeCache();
+    else if (name === CURSOR_PROVIDER) clearCursorExeCache();
+    else if (name === COPILOT_PROVIDER) clearCopilotExeCache();
+    else if (name === GROK_BUILD_PROVIDER) clearGrokBuildExeCache();
     else clearClaudeExeCache();
   }
   return found;

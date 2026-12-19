@@ -28,13 +28,33 @@ const inputSchema = {
   cursor: z.string().optional().describe("`nextCursor` from the previous page."),
 };
 
+/** Threadbase sees its own sessions' prompts; an External one only says it is `waiting`. */
+export function needsUser(s: SessionResponse): boolean {
+  return s.hasOpenPrompt || s.externalTurn?.state === "waiting";
+}
+
+/** The session shape every MCP tool returns; `wait_for_turn` reuses it. */
+export function toMcpSession(s: SessionResponse) {
+  return {
+    id: s.id,
+    name: s.sessionName ?? null,
+    provider: s.provider ?? null,
+    projectName: s.projectName,
+    projectPath: s.projectPath,
+    status: s.status,
+    needsYou: needsUser(s),
+    ownership: s.ownership === "external" ? "external" : "threadbase",
+    lastActivityAt: s.lastActivityAt ?? null,
+  };
+}
+
 export const listSessionsTools: StreamerTool[] = [
   {
     name: "list_sessions",
     description:
       "Sessions the Threadbase streamer on this machine knows about, Threadbase-owned and External alike, newest started first. " +
       "Returns `{ sessions, nextCursor }`; pass `nextCursor` back as `cursor` for the next page (null when there is none; a page can be empty while `nextCursor` is still set). " +
-      "Each session: `id`, `name` (null when unnamed), `provider` (claude-code, codex-cli, cursor, copilot), `projectName`, `projectPath`, " +
+      "Each session: `id`, `name` (null when unnamed), `provider` (claude-code, codex-cli, cursor, copilot, grok-build), `projectName`, `projectPath`, " +
       "`status` (`running` the agent is working, `waiting_input` it finished its turn, `idle` no live process or not observable), " +
       "`needsYou` (a question or permission prompt is waiting on the user), " +
       "`ownership` (`threadbase` when Threadbase started it, `external` when it was started outside Threadbase and is view only), " +
@@ -51,7 +71,7 @@ export const listSessionsTools: StreamerTool[] = [
           s.projectName === project ||
           canonicalizeProjectPath(s.projectPath) === wanted) &&
         (provider === undefined || s.provider === provider) &&
-        (needsYou === undefined || s.hasOpenPrompt === needsYou);
+        (needsYou === undefined || needsUser(s) === needsYou);
 
       // Each REST page asks for exactly the rows still missing and is consumed
       // whole, so the REST cursor is always the exact resume point and is passed
@@ -73,17 +93,7 @@ export const listSessionsTools: StreamerTool[] = [
       } while (next && out.length < limit);
 
       return textResult({
-        sessions: out.map((s) => ({
-          id: s.id,
-          name: s.sessionName ?? null,
-          provider: s.provider ?? null,
-          projectName: s.projectName,
-          projectPath: s.projectPath,
-          status: s.status,
-          needsYou: s.hasOpenPrompt,
-          ownership: s.ownership === "external" ? "external" : "threadbase",
-          lastActivityAt: s.lastActivityAt ?? null,
-        })),
+        sessions: out.map(toMcpSession),
         nextCursor: next,
       });
     },

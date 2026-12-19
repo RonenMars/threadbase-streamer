@@ -68,6 +68,7 @@ const FIXTURE_PROFILES = [
 const HOST_ISOLATION = {
   codexRoots: [] as string[],
   cursorRoots: [] as string[],
+  grokRoots: [] as string[],
   scannerPersistent: false,
 };
 
@@ -3345,6 +3346,7 @@ describe("StreamerServer", () => {
         "codex-cli",
         "copilot",
         "cursor",
+        "grok-build",
       ]);
 
       for (const p of body.providers) {
