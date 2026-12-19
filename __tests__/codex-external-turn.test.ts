@@ -149,6 +149,7 @@ describe("resolveSessionIds for an external Codex process", () => {
     codex,
     codexTurn: (p) => new CodexTurnTracker().read(p),
     codexScreen,
+    cursor: async () => null,
     teammate: async () => null,
   });
 

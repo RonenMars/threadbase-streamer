@@ -7,8 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { sendGateAnswer } = vi.hoisted(() => ({
+const { sendGateAnswer, getRunState } = vi.hoisted(() => ({
   sendGateAnswer: vi.fn(async (_turnId: string, _payload: unknown) => undefined),
+  getRunState: vi.fn(async (_turnId: string): Promise<any> => {
+    throw new Error("not set");
+  }),
 }));
 
 vi.mock("../../src/agent/agent-client", () => ({
@@ -18,6 +21,8 @@ vi.mock("../../src/agent/agent-client", () => ({
     sendGateAnswer,
     endSession: async () => undefined,
     getSessionStage: async () => "done",
+    getRunState,
+    getAttemptOutput: async () => "the diff",
   }),
 }));
 vi.mock("../../src/process-discovery", () => ({
@@ -87,7 +92,7 @@ describe("multi-agent sign-off gates as prompts", () => {
 
   /** A started session with one running turn. */
   const startTurn = async (): Promise<{ id: string; turnId: string }> => {
-    const started = await api("/api/sessions/start", {});
+    const started = await api("/api/sessions/start", { flow: "default" });
     expect(started.status).toBeLessThan(300);
     const id: string = started.body.sessionId ?? started.body.id;
     const input = await api(`/api/sessions/${id}/input`, { text: "question" });
@@ -137,7 +142,7 @@ describe("multi-agent sign-off gates as prompts", () => {
       cacheDir: join(tmpBase, "cache"),
       scanProfiles: [{ id: "test", label: "Test", configDir: tmpBase, enabled: true, emoji: "🧪" }],
     });
-    await server.listen(0);
+    await server.listen(0, { awaitReady: true });
     baseUrl = `http://localhost:${server.port}`;
     registry = (server as any).promptRegistry;
     // Every test starts its own session; the per-IP start limit is not under test.
@@ -190,6 +195,38 @@ describe("multi-agent sign-off gates as prompts", () => {
     ]);
   });
 
+  it("a card only the run route saw is registered and its answer reaches the run", async () => {
+    const { id, turnId } = await startTurn();
+    getRunState.mockResolvedValueOnce({
+      flow: { name: "default", version: "1" },
+      steps: [{ id: "review", kind: "decision" }],
+      attempts: [],
+      overruled: [],
+      card: {
+        step: "review",
+        attempt: 1,
+        gateId: "gate_9",
+        question: "Ship it?",
+        options: OPTIONS,
+      },
+    });
+
+    const run = await api(`/api/sessions/${id}/run`);
+    expect(run.status).toBe(200);
+    expect(run.body.run).toMatchObject({ turnId, stale: false, card: { gateId: "gate_9" } });
+    expect(getRunState).toHaveBeenCalledWith(turnId);
+
+    const res = await contractAnswer(id, await openPrompt(id), 1);
+    expect(res.status).toBe(200);
+    expect(sendGateAnswer).toHaveBeenCalledWith(turnId, { gateId: "gate_9", optionIndex: 1 });
+
+    const attempt = await api(`/api/sessions/${id}/run/attempts/review/1`);
+    expect(attempt).toEqual({
+      status: 200,
+      body: { turnId, step: "review", attempt: 1, output: "the diff" },
+    });
+  });
+
   it("prompt/answer signals the gate answer and ends the prompt resolved", async () => {
     const { id, turnId } = await startTurn();
     await progress(id, turnId, gateOpen("gate_1"));
@@ -204,6 +241,117 @@ describe("multi-agent sign-off gates as prompts", () => {
       terminalReason: "answered",
     });
     expect(await pendingPrompts(id)).toEqual([]);
+  });
+
+  describe("a note beside an option that tries again (KTD17)", () => {
+    // "Request changes" sends the work back, so it takes a note; Approve and Stop do not.
+    const notedGate = (gateId: string) => ({
+      ...gateOpen(gateId),
+      payload: { ...gateOpen(gateId).payload, noteOptions: [1] },
+    });
+    const noted = (id: string, prompt: any, response: object) =>
+      api(`/api/sessions/${id}/prompt/answer`, {
+        promptId: prompt.promptId,
+        revision: prompt.revision,
+        responses: [{ questionId: prompt.questions[0].questionId, ...response }],
+        idempotencyKey: crypto.randomUUID(),
+      });
+
+    it("marks the option on the prompt and on the legacy card", async () => {
+      const { id, turnId } = await startTurn();
+      broadcast.mockClear();
+      await progress(id, turnId, notedGate("gate_1"));
+
+      const prompt = await openPrompt(id);
+      expect(prompt.questions[0].options.map((o: any) => o.acceptsNote ?? false)).toEqual([
+        false,
+        true,
+        false,
+      ]);
+      const card = broadcast.mock.calls.map((c) => c[0]).find((m: any) => m.type === "permission");
+      expect(card.options).toEqual([
+        { index: 1, label: "Approve" },
+        { index: 2, label: "Request changes", acceptsNote: true },
+        { index: 3, label: "Stop" },
+      ]);
+    });
+
+    it("AE10: Request changes with the note 'shorter' reaches the orchestrator as its index and the text", async () => {
+      const { id, turnId } = await startTurn();
+      await progress(id, turnId, notedGate("gate_1"));
+      const prompt = await openPrompt(id);
+
+      const res = await noted(id, prompt, {
+        optionIds: [prompt.questions[0].options[1].optionId],
+        text: "shorter",
+      });
+      expect(res.status).toBe(200);
+      expect(sendGateAnswer).toHaveBeenCalledWith(turnId, {
+        gateId: "gate_1",
+        optionIndex: 1,
+        text: "shorter",
+      });
+    });
+
+    it("the legacy route forwards the note too", async () => {
+      const { id, turnId } = await startTurn();
+      await progress(id, turnId, notedGate("gate_1"));
+
+      const res = await api(`/api/sessions/${id}/permission/answer`, {
+        gateId: "gate_1",
+        optionIndex: 1,
+        text: "shorter",
+      });
+      expect(res).toEqual({ status: 200, body: { ok: true } });
+      expect(sendGateAnswer).toHaveBeenCalledWith(turnId, {
+        gateId: "gate_1",
+        optionIndex: 1,
+        text: "shorter",
+      });
+    });
+
+    it("refuses a note with Approve or Stop on both routes, and sends nothing", async () => {
+      const { id, turnId } = await startTurn();
+      await progress(id, turnId, notedGate("gate_1"));
+      const prompt = await openPrompt(id);
+
+      for (const position of [0, 2]) {
+        const contract = await noted(id, prompt, {
+          optionIds: [prompt.questions[0].options[position].optionId],
+          text: "shorter",
+        });
+        expect(contract.status).toBe(400);
+        expect(contract.body).toMatchObject({ ok: false, code: "note_not_accepted" });
+        const legacy = await api(`/api/sessions/${id}/permission/answer`, {
+          gateId: "gate_1",
+          optionIndex: position,
+          text: "shorter",
+        });
+        expect(legacy).toEqual({ status: 400, body: { ok: false, reason: "note_not_accepted" } });
+      }
+      expect(sendGateAnswer).not.toHaveBeenCalled();
+      expect(registry.get(prompt.promptId).state).toBe("open");
+    });
+
+    it("refuses text alone on a decision (R6)", async () => {
+      const { id, turnId } = await startTurn();
+      await progress(id, turnId, notedGate("gate_1"));
+      const prompt = await openPrompt(id);
+
+      const res = await noted(id, prompt, { text: "shorter" });
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ ok: false, code: "incomplete_answer" });
+      expect(sendGateAnswer).not.toHaveBeenCalled();
+    });
+
+    it("an answer from a notification action, which carries no text, still works", async () => {
+      const { id, turnId } = await startTurn();
+      await progress(id, turnId, notedGate("gate_1"));
+
+      const res = await legacyAnswer(id, "gate_1", 1);
+      expect(res).toEqual({ status: 200, body: { ok: true } });
+      expect(sendGateAnswer).toHaveBeenCalledWith(turnId, { gateId: "gate_1", optionIndex: 1 });
+    });
   });
 
   it("a failed signal leaves the prompt open, and a retry can still answer it", async () => {

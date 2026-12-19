@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { basename } from "path";
 import { getLogger, type Logger } from "./logger";
-import { clearCopilotExeCache, resolveCopilotExe } from "./platform";
+import { clearCopilotExeCache, killPty, resolveCopilotExe } from "./platform";
 import { COPILOT_PROVIDER } from "./providers";
 import {
   createScreen,
@@ -366,7 +366,7 @@ export class CopilotPtyRunner implements SessionRunner {
     // Remove before kill so a synchronous/late exit cannot finalize it twice.
     this.finish(session, "shutdown");
     try {
-      session.process.kill(signal);
+      killPty(session.process, signal);
     } catch {
       /* Already gone. */
     }

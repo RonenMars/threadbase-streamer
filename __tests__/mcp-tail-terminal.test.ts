@@ -1,5 +1,5 @@
-import { StreamerHttpError } from "../cli/mcp/client";
-import { tailTerminalTools } from "../cli/mcp/tail-terminal";
+import { StreamerHttpError } from "../src/mcp/client";
+import { tailTerminalTools } from "../src/mcp/tail-terminal";
 
 describe("tail_terminal handler", () => {
   const tool = tailTerminalTools[0];

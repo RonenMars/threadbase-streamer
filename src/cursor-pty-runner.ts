@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { existsSync } from "fs";
 import { basename } from "path";
 import { getLogger, type Logger } from "./logger";
-import { clearCursorExeCache, resolveCursorExe } from "./platform";
+import { clearCursorExeCache, killPty, resolveCursorExe } from "./platform";
 import { CURSOR_PROVIDER } from "./providers";
 import {
   createScreen,
@@ -199,9 +199,12 @@ export class CursorPtyRunner implements SessionRunner {
     this.armReadyFallback(sessionId);
 
     proc.onData((data: string) => {
+      // A held process can still emit after a new one has taken its session id.
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.handleOutput(sessionId, data);
     });
     proc.onExit(({ exitCode }: { exitCode: number }) => {
+      if (this.sessions.get(sessionId)?.process !== proc) return;
       this.pendingReady.delete(sessionId);
       this.handleExit(sessionId, exitCode);
     });
@@ -414,7 +417,7 @@ export class CursorPtyRunner implements SessionRunner {
     this.queuedInputs.delete(sessionId);
     this.clearSessionDetectors(sessionId);
     try {
-      session.process.kill(signal);
+      killPty(session.process, signal);
     } catch {
       // already dead
     }

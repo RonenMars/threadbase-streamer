@@ -708,16 +708,14 @@ program
 
 program
   .command("mcp")
-  .description(
-    "Run the Threadbase MCP server over stdio against the streamer on this machine (read-only)",
-  )
+  .description("Run the Threadbase MCP server over stdio against the streamer on this machine")
   .option(
     "-p, --port <number>",
     "Port the streamer listens on (default: $THREADBASE_PORT, then 8766)",
   )
   .option("--host <address>", "Loopback address the streamer listens on", "127.0.0.1")
   .action(async (opts) => {
-    const { resolvePort, runMcp } = await import("./mcp");
+    const { resolvePort, runMcp } = await import("../src/mcp");
     try {
       const port = resolvePort(opts.port, process.env.THREADBASE_PORT);
       await runMcp({ host: opts.host, port, apiKey: loadApiKey() });

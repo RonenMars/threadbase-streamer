@@ -126,6 +126,17 @@ async function codexRolloutHasNoMessageYet(filePath: string): Promise<boolean> {
   }
 }
 
+const SUBAGENT_TITLE_MAX = 200;
+
+/** A sub-agent's title is its whole prompt, which was most of a 100-row response. */
+function listTitle(isSubagent: boolean | null | undefined, title: string): string {
+  if (!isSubagent || title.length <= SUBAGENT_TITLE_MAX) return title;
+  // By code point, so an emoji at the cut is not split in half.
+  const chars = [...title];
+  if (chars.length <= SUBAGENT_TITLE_MAX) return title;
+  return `${chars.slice(0, SUBAGENT_TITLE_MAX - 1).join("")}…`;
+}
+
 function externalTag(external: Set<string>, id: string) {
   return external.has(id)
     ? { ownership: "external" as const, processLiveness: "alive" as const }
@@ -178,8 +189,12 @@ export type ConversationHandlersDeps = {
   findLiveSessionFilePath: (uuid: string) => string | null;
   isBoundConversationLive: (boundId: string) => boolean;
   attachSubagentTail?: (filePath: string) => void;
+  /** A sub-agent was just reported as running, so its finish must be pushed. */
+  onActiveSubagent?: (parentId: string) => void;
   /** A multi-agent session's turns; empty for every other id. */
   readAgentTurns?: (id: string) => Promise<AgentTurn[]>;
+  /** The flow the conversation's latest multi-agent run used, if it had one. */
+  latestFlow?: (conversationId: string) => { name: string; version: string | null } | null;
   /** Refreshes the discovered-process list (TTL-cached, single-flight). */
   refreshDiscovery?: () => Promise<unknown>;
 };
@@ -452,6 +467,10 @@ export class ConversationHandlers {
           if (subagentInfo[i]?.subagentActive) this.deps.attachSubagentTail?.(c.filePath);
         });
       }
+      conversations.forEach((c, i) => {
+        if (subagentInfo[i]?.subagentActive && c.parentConversationId)
+          this.deps.onActiveSubagent?.(c.parentConversationId);
+      });
       const adapted = conversations.map((c, i) => ({
         id: c.id,
         isSubagent: c.isSubagent,
@@ -463,12 +482,15 @@ export class ConversationHandlers {
             }
           : {}),
         ...subagentInfo[i],
-        title: deriveProjectChatTitle({
-          title: c.title,
-          projectName: c.projectName,
-          projectPath: c.projectPath,
-          id: c.id,
-        }),
+        title: listTitle(
+          c.isSubagent,
+          deriveProjectChatTitle({
+            title: c.title,
+            projectName: c.projectName,
+            projectPath: c.projectPath,
+            id: c.id,
+          }),
+        ),
         sessionName: undefined as string | undefined,
         filePath: c.filePath,
         projectPath: c.projectPath,
@@ -526,12 +548,15 @@ export class ConversationHandlers {
         id,
         isSubagent: c.isSubagent,
         parentConversationId: c.parentSessionId ?? undefined,
-        title: deriveProjectChatTitle({
-          title: c.sessionName,
-          projectName: c.projectName,
-          projectPath: c.projectPath,
-          id,
-        }),
+        title: listTitle(
+          c.isSubagent,
+          deriveProjectChatTitle({
+            title: c.sessionName,
+            projectName: c.projectName,
+            projectPath: c.projectPath,
+            id,
+          }),
+        ),
         sessionName: c.sessionName || undefined,
         filePath: c.filePath,
         projectPath: c.projectPath,
@@ -1656,6 +1681,9 @@ export class ConversationHandlers {
           : null;
       // A bounded read never consults the index window, so its "miss" is the
       // index lagging the scanner's total — the backfill still has to run.
+      // An empty window (a client that is already up to date) reads nothing, so
+      // it says nothing about the index: a backfill there rebuilt a healthy one
+      // from byte 0 on every poll.
       if (
         !servesInheritedPrefix &&
         indexFilePath &&
@@ -1665,7 +1693,7 @@ export class ConversationHandlers {
           ? this.cache.getIndexedMessageCount(
               ConversationCache.conversationIdForFile(indexFilePath),
             ) < total
-          : !indexWindow)
+          : scanLimit > 0 && !indexWindow)
       ) {
         // The one line that separates a fast fetch from a slow one. A miss
         // means this request falls through to the scanner and re-parses the
@@ -1686,7 +1714,7 @@ export class ConversationHandlers {
         // background (tracked so close() awaits it) for next time. The current
         // request is served by the scanner path below.
         this.deps.trackCacheWrite(
-          this.cache.backfillIndex(indexFilePath).catch((err) => {
+          this.cache.backfillIndex(indexFilePath, "request-miss").catch((err) => {
             this.log.warn("offset-index.backfill_failed", {
               event: "offset_index.backfill_failed",
               conversationId: id,
@@ -1886,6 +1914,7 @@ export class ConversationHandlers {
       indexTotal != null && indexTotal > conv.messageCount
         ? (slice.at(-1)?.timestamp ?? conv.timestamp)
         : conv.timestamp;
+    const flow = this.deps.latestFlow?.(id) ?? null;
     const body: Record<string, unknown> = {
       meta: withCamelMetaAliases({
         id,
@@ -1907,6 +1936,7 @@ export class ConversationHandlers {
         }),
         // Additive: an older client ignores it and simply sees a longer
         // conversation, which is still the fix. A newer one draws the seam.
+        ...(flow && { flow }),
         ...(inherited && {
           inherited_history: {
             source_id: inherited.sourceId,

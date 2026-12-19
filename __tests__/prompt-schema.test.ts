@@ -87,7 +87,8 @@ describe("PromptAnswerSchema", () => {
     expect(PromptAnswerSchema.parse(body)).toEqual(body);
   });
 
-  it("rejects a response carrying both text and option ids", () => {
+  // A note beside an option: the registry decides whether the option takes one.
+  it("parses a response carrying both text and option ids", () => {
     const result = PromptAnswerSchema.safeParse({
       promptId: "prompt-1",
       revision: 1,
@@ -95,7 +96,7 @@ describe("PromptAnswerSchema", () => {
       idempotencyKey: "retry-1",
     });
 
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
   });
 
   it("requires a client idempotency key", () => {

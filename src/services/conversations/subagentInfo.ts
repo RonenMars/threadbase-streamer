@@ -159,3 +159,21 @@ export async function readSubagentInfo(
       : "quiet";
   return { ...info, subagentStatus };
 }
+
+/**
+ * How many of these rows `readSubagentInfo` reports as active. A row quiet for
+ * SUBAGENT_BG_WAIT_MAX_MS, the longest of its limits, is never active, so a
+ * parent with hundreds of old sub-agents costs no file reads for them.
+ */
+export async function countActiveSubagents(
+  rows: { filePath: string; lastActivity: string }[],
+  now = Date.now(),
+): Promise<number> {
+  const recent = rows.filter(
+    (r) => now - new Date(r.lastActivity).getTime() < SUBAGENT_BG_WAIT_MAX_MS,
+  );
+  const infos = await Promise.all(
+    recent.map((r) => readSubagentInfo(r.filePath, r.lastActivity, now)),
+  );
+  return infos.filter((i) => i.subagentActive).length;
+}

@@ -164,6 +164,16 @@ export const FEATURE_FLAGS = {
     default: false,
     env: "THREADBASE_FEATURE_UNRESTRICTED_BROWSE",
   },
+  remoteMcp: {
+    description:
+      "Serve the MCP tools of `tb-streamer mcp` over HTTP at /mcp, behind the same key as the rest " +
+      "of the API, so an agent on another machine can read this streamer's sessions and hand a " +
+      "terminal Claude Code session over to it. " +
+      "Off by default: it is one more way to read conversation and terminal content, unredacted, " +
+      "over whatever network this server is exposed on.",
+    default: false,
+    env: "THREADBASE_FEATURE_REMOTE_MCP",
+  },
   ptyHost: {
     description:
       "Keep live PTYs in a separate host process so a streamer restart can reconnect without " +

@@ -30,7 +30,14 @@ describe("ScannerManager.refreshSubagentsOf", () => {
     writeFileSync(parent, "{}\n");
     mkdirSync(join(dir, "parent", "subagents"), { recursive: true });
     stats = new Map();
-    const cache = { getFileStats: () => stats, isAgentFileFiltered: () => false };
+    const cache = {
+      getFileStat: (p: string) => stats.get(p),
+      // Polled every 15 s per open screen: reading every row's stats is the cost this avoids.
+      getFileStats: () => {
+        throw new Error("refreshSubagentsOf must not read every row's stats");
+      },
+      isAgentFileFiltered: () => false,
+    };
     manager = new ScannerManager({
       scanProfiles: [],
       codexRoots: [],

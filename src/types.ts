@@ -1,4 +1,4 @@
-import type { Stage } from "@threadbase-sh/agent-types";
+import type { FlowRef, RunEnding, Stage, StepRef } from "@threadbase-sh/agent-types";
 import type { ProgressDedupeLRU } from "./agent/dedupe";
 import type { ClaudeFlagValues, EffortLevel, PermissionMode } from "./claude-flags";
 import type { FeatureFlagValues } from "./feature-flags";
@@ -232,6 +232,15 @@ export interface ManagedSession {
    */
   currentTurnId?: string | null;
 
+  /** Multi-agent: the flow, step and ending of the latest event that named them. */
+  flow?: FlowRef;
+  step?: StepRef;
+  ending?: RunEnding;
+  /** Multi-agent: the turn the latest progress event belonged to; a turn without one has not reported. */
+  eventTurnId?: string;
+  /** Multi-agent: the turn a cancel stopped; its later events are dropped when the streamer ended it. */
+  stoppedTurnId?: string;
+
   /**
    * Multi-agent resume: stable identity of the underlying conversation
    * (the JSONL filename), distinct from `id` which is per-orchestrator-instance.
@@ -309,6 +318,8 @@ export interface PermissionOption {
   // The line(s) the provider prints under the option, e.g. Codex's picker rows
   // (#1042). Display only. Additive — old clients ignore it and show the label.
   description?: string;
+  // A multi-agent option whose answer may carry a note (it sends the work back).
+  acceptsNote?: boolean;
 }
 
 // A user message the streamer submitted to the PTY. `ts` is epoch ms recorded
@@ -347,7 +358,7 @@ export type WSMessage =
   // delivered after a reconnect/replay race (seq not > its last-seen seq for
   // this session) instead of trusting raw WS arrival order.
   | { type: "terminal_output"; sessionId: string; data: string; seq?: number }
-  | {
+  | ({
       type: "session_update";
       session?: SessionResponse;
       sessionId?: string;
@@ -356,7 +367,7 @@ export type WSMessage =
       stage?: Stage | string;
       stalledSinceMs?: number;
       reworkAttempt?: number;
-    }
+    } & RunRelay)
   /**
    * Agent phase changed within a running turn. Scoped to that session's
    * subscribers, like terminal_output and user_message.
@@ -425,17 +436,24 @@ export type WSMessage =
       // Absent on a line-driven push. Additive — old clients ignore it.
       processLiveness?: "alive" | "gone";
     }
-  // A parent conversation's sub-agent count changed. `total` is always the full
-  // count (never a delta) so a missed frame is corrected by the next. Same rows
-  // `GET /api/conversations?parent=<parentId>` reports as `total`. Additive —
-  // old clients ignore it.
-  | { type: "subagents_changed"; parentId: string; total: number; updatedAt: string }
+  // A parent conversation's sub-agent count, or how many still run, changed.
+  // Both are always full counts (never a delta) so a missed frame is corrected
+  // by the next. `total` is the `total` of `GET /api/conversations?parent=<parentId>`
+  // and `active` its rows with `subagentActive: true`; a drop in `active` means
+  // stopped, not succeeded. Additive — old clients ignore it.
+  | {
+      type: "subagents_changed";
+      parentId: string;
+      total: number;
+      active: number;
+      updatedAt: string;
+    }
   // Structured interactive prompt (AskUserQuestion). Old clients ignore it.
   | { type: "question"; sessionId: string; toolUseId: string; questions: AskQuestion[] }
   | { type: "question_cancelled"; sessionId: string; toolUseId: string }
   // Permission gate (OSC 777). Additive; old clients ignore it. `options`/`cursor`
   // are scraped from the rendered screen and may be absent if not yet painted.
-  | {
+  | ({
       type: "permission";
       sessionId: string;
       prompt?: string;
@@ -457,7 +475,7 @@ export type WSMessage =
        * that omit it fall back to contentKey-only identity.
        */
       gateId: string;
-    }
+    } & RunRelay)
   | { type: "permission_cancelled"; sessionId: string }
   // Unicast reply to a client's `hold_session` frame, echoed to the requesting
   // socket only (not broadcast). `applied` distinguishes an immediate hold
@@ -507,23 +525,24 @@ export type WSMessage =
   | { type: "terminal_resize"; sessionId: string; cols: number; rows: number }
   | { type: "session_ready"; session: SessionResponse }
   // Multi-agent additive variants. Old clients ignore unknown types.
-  | {
+  | ({
       type: "agent_output";
       sessionId: string;
       turnId: string;
-      role: "worker" | "reviewer" | "signoff";
+      /** The step's role when the event names one; otherwise worker, reviewer or signoff. */
+      role: string;
       content: string;
       partial?: boolean;
       reviewerOverruled?: boolean;
       stage?: Stage | string;
       reworkAttempt?: number;
-    }
-  | {
+    } & RunRelay)
+  | ({
       type: "turn_failure";
       sessionId: string;
       turnId: string;
       reason: string;
-    }
+    } & RunRelay)
   | { type: "cache_ready" }
   | { type: "scan_progress"; scanned: number; total: number }
   // Cache-integrity drift alert (server-level, no sessionId). Broadcast on
@@ -577,6 +596,12 @@ export interface ServerWarmingUpResponse {
   warmupState: ServerWarmupState;
 }
 
+/**
+ * What a multi-agent frame relays from the worker's event, field for field,
+ * when the event carries it. The streamer holds no step vocabulary of its own.
+ */
+export type RunRelay = { flow?: FlowRef; step?: StepRef; ending?: RunEnding };
+
 export interface InputNotSubmitted {
   promptCount: number;
   /** ISO time the streamer gave up on the submit. */
@@ -591,6 +616,10 @@ export interface SessionResponse {
    * Set while a sign-off card is up too, when the status is waiting_input.
    */
   currentTurnId?: string | null;
+  /** Multi-agent only: the latest flow, step and ending the worker named. */
+  flow?: FlowRef;
+  step?: StepRef;
+  ending?: RunEnding;
   isSubagent?: boolean;
   parentConversationId?: string | null;
   id: string; // JSONL UUID
@@ -770,8 +799,9 @@ export interface SessionResponse {
  * additive: `status` stays `idle`, because `running` changes what a client lets
  * the user do with a session this streamer does not own.
  *
- * `claude-registry`: Claude's session registry (`idle` / `busy` / `shell`). A
- * `busy` was seen 6.7 h old, so a client must weigh `updatedAt`.
+ * `claude-registry`: Claude's session registry (`idle` / `busy` / `shell`, and
+ * `waiting` when stopped on the user). A `busy` was seen 6.7 h old, so a client
+ * must weigh `updatedAt`.
  * `codex-rollout`: the root `task_started` / `task_complete` / `turn_aborted`
  * lines of the rollout the pid holds open (`idle` / `busy` / `unknown`); a start
  * with no end and a rollout silent past `CODEX_TURN_STALE_MS` is `unknown`.

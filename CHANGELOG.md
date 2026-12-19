@@ -1,3 +1,97 @@
+## [1.175.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.174.0...v1.175.0) (2026-12-19)
+
+### Features
+
+* **mcp:** let a terminal Claude session hand itself over to Threadbase ([#1320](https://github.com/RonenMars/threadbase-streamer/issues/1320)) ([d166822](https://github.com/RonenMars/threadbase-streamer/commit/d16682211683a7ec51b77559a435e118615d3e8c))
+
+## [1.174.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.173.0...v1.174.0) (2026-12-19)
+
+### Features
+
+* **mcp:** add search_conversations, list_projects and wait_for_turn ([#1317](https://github.com/RonenMars/threadbase-streamer/issues/1317)) ([f2f6480](https://github.com/RonenMars/threadbase-streamer/commit/f2f6480e4b987c8595ed1703b8b05735d9b6e722))
+
+## [1.173.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.4...v1.173.0) (2026-12-19)
+
+### Features
+
+* **discovery:** bind a plain cursor-agent to its open chat ([#1444](https://github.com/RonenMars/threadbase-streamer/issues/1444)) ([5fb19b0](https://github.com/RonenMars/threadbase-streamer/commit/5fb19b0791a134b93461f6ecb8a3fea6100b183f))
+
+## [1.172.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.3...v1.172.4) (2026-12-19)
+
+### Bug Fixes
+
+* **agent:** send the conversation so far with every multi-agent turn ([#1481](https://github.com/RonenMars/threadbase-streamer/issues/1481)) ([ef52eca](https://github.com/RonenMars/threadbase-streamer/commit/ef52eca573d36dfa0378b7562e802a6fe10f5709))
+
+## [1.172.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.2...v1.172.3) (2026-12-19)
+
+### Bug Fixes
+
+* **sessions:** report an external Claude session that is waiting on the user ([#1478](https://github.com/RonenMars/threadbase-streamer/issues/1478)) ([da57878](https://github.com/RonenMars/threadbase-streamer/commit/da57878b92f60b42e8c8f13bc83bb85ef03cd35c)), closes [#1052](https://github.com/RonenMars/threadbase-streamer/issues/1052)
+
+## [1.172.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.1...v1.172.2) (2026-12-19)
+
+### Bug Fixes
+
+* **pty-host:** refuse to start when the host cannot be attached ([#1326](https://github.com/RonenMars/threadbase-streamer/issues/1326)) ([81b708a](https://github.com/RonenMars/threadbase-streamer/commit/81b708a444ea14fe19746ad8de3b9a589309f177))
+
+## [1.172.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.172.0...v1.172.1) (2026-12-19)
+
+### Bug Fixes
+
+* **pty:** kill held sessions on Windows and ignore replaced processes ([#1347](https://github.com/RonenMars/threadbase-streamer/issues/1347)) ([1ec5375](https://github.com/RonenMars/threadbase-streamer/commit/1ec53750f5c8e3fa81d3064e5f90cbc251181bca)), closes [#1341](https://github.com/RonenMars/threadbase-streamer/issues/1341) [#1346](https://github.com/RonenMars/threadbase-streamer/issues/1346) [#1341](https://github.com/RonenMars/threadbase-streamer/issues/1341)
+
+## [1.172.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.171.0...v1.172.0) (2026-12-19)
+
+### Features
+
+* **mcp:** serve the read-only MCP tools over HTTP at /mcp ([#1477](https://github.com/RonenMars/threadbase-streamer/issues/1477)) ([09f5e5b](https://github.com/RonenMars/threadbase-streamer/commit/09f5e5ba2ff0cf6a4fbd977269d88cad44b15153)), closes [#1176](https://github.com/RonenMars/threadbase-streamer/issues/1176)
+
+## [1.171.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.170.0...v1.171.0) (2026-12-19)
+
+### Features
+
+* **conversations:** push when a sub-agent stops and cap sub-agent titles ([#1476](https://github.com/RonenMars/threadbase-streamer/issues/1476)) ([a7f2819](https://github.com/RonenMars/threadbase-streamer/commit/a7f2819e3e4d0a97ba56abf6374bbc955514d467)), closes [#1475](https://github.com/RonenMars/threadbase-streamer/issues/1475)
+
+## [1.170.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.10...v1.170.0) (2026-12-18)
+
+### Features
+
+* **agent:** run multi-agent flows beside terminal sessions ([#1471](https://github.com/RonenMars/threadbase-streamer/issues/1471)) ([18d3fb3](https://github.com/RonenMars/threadbase-streamer/commit/18d3fb3ca83c40644e9968bfd41f8aa4722378f8))
+
+## [1.169.10](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.9...v1.169.10) (2026-12-18)
+
+### Performance Improvements
+
+* **conversations:** index the parent filter and stat sub-agents by path ([#1470](https://github.com/RonenMars/threadbase-streamer/issues/1470)) ([ccfcc36](https://github.com/RonenMars/threadbase-streamer/commit/ccfcc367460f9dabe4e940c51d79cba6840b24e0))
+
+## [1.169.9](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.8...v1.169.9) (2026-12-18)
+
+### Bug Fixes
+
+* **server:** release the boot warm-up scanner after a rescan replaces it ([#1469](https://github.com/RonenMars/threadbase-streamer/issues/1469)) ([bfb70ff](https://github.com/RonenMars/threadbase-streamer/commit/bfb70ffe4ac4fdaaf110708848e1a350838ffba1)), closes [#1348](https://github.com/RonenMars/threadbase-streamer/issues/1348)
+
+## [1.169.8](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.7...v1.169.8) (2026-12-18)
+
+## [1.169.7](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.6...v1.169.7) (2026-12-17)
+
+## [1.169.6](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.5...v1.169.6) (2026-12-17)
+
+### Bug Fixes
+
+* **conversations:** stop the watcher from rebuilding the offset index on every append ([#1465](https://github.com/RonenMars/threadbase-streamer/issues/1465)) ([4945dfa](https://github.com/RonenMars/threadbase-streamer/commit/4945dfa24c3e3c424473ff67a82fb28f49315e0b)), closes [#368](https://github.com/RonenMars/threadbase-streamer/issues/368) [#1464](https://github.com/RonenMars/threadbase-streamer/issues/1464)
+
+## [1.169.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.4...v1.169.5) (2026-12-17)
+
+### Bug Fixes
+
+* **conversations:** don't rebuild the offset index for an empty window ([#1463](https://github.com/RonenMars/threadbase-streamer/issues/1463)) ([95bcd71](https://github.com/RonenMars/threadbase-streamer/commit/95bcd715fb0d74d6e739a2fa4548da4e78a36beb))
+
+## [1.169.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.3...v1.169.4) (2026-12-15)
+
+### Bug Fixes
+
+* **codex:** retry a swallowed Enter when the prompt is taller than the screen ([#1374](https://github.com/RonenMars/threadbase-streamer/issues/1374)) ([b5c19ce](https://github.com/RonenMars/threadbase-streamer/commit/b5c19ce5072f8152afd8e35a4fbe4a32ad184b76))
+
 ## [1.169.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.169.2...v1.169.3) (2026-12-14)
 
 ### Bug Fixes

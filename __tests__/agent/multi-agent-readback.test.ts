@@ -78,7 +78,7 @@ describe("multi-agent session read-back", () => {
       cacheDir: join(tmpBase, "cache"),
       scanProfiles: [{ id: "test", label: "Test", configDir: tmpBase, enabled: true, emoji: "🧪" }],
     });
-    await server.listen(0);
+    await server.listen(0, { awaitReady: true });
     baseUrl = `http://localhost:${server.port}`;
   });
 
@@ -89,7 +89,7 @@ describe("multi-agent session read-back", () => {
   });
 
   it("reports status, conversation and no failure for a session started without a path", async () => {
-    const started = await api("/api/sessions/start", {});
+    const started = await api("/api/sessions/start", { flow: "default" });
     expect(started.status).toBeLessThan(300);
     const id: string = started.body.sessionId ?? started.body.id;
 

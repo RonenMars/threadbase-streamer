@@ -16,6 +16,7 @@ import {
   CodexTurnTracker,
   combineCodexTurn,
 } from "./services/sessions/codexTurnState";
+import { cursorChatForPid } from "./services/sessions/cursorChatProbe";
 import {
   type ClaudeRegistryEntry,
   codexRolloutForPid,
@@ -51,6 +52,8 @@ export interface SessionIdResolvers {
   codexScreen: (pid: number) => Promise<string[] | null>;
   /** A Claude teammate has no registry entry; its own transcript names it. */
   teammate: (proc: DiscoveredProcess, processStartedAt?: Date) => Promise<string | null>;
+  /** The chat a Cursor pid holds open. */
+  cursor: (pid: number) => Promise<string | null>;
 }
 
 const codexTurns = new CodexTurnTracker();
@@ -66,13 +69,14 @@ const defaultResolvers: SessionIdResolvers = {
           processStartedAt,
         })
       : Promise.resolve(null),
+  cursor: (pid) => cursorChatForPid(pid),
 };
 
 /**
  * Fill in each process's conversation id from an exact source when argv did not
- * state one — the plain `claude` / `codex` typed in a terminal, which discovery
- * otherwise has to drop. Never guesses: a lookup that finds nothing leaves the
- * process as it was.
+ * state one — the plain `claude` / `codex` / `cursor-agent` typed in a terminal,
+ * which discovery otherwise has to drop. Never guesses: a lookup that finds
+ * nothing leaves the process as it was.
  *
  * Claude's registry wins over argv when both are present. argv is fixed at
  * launch; the registry is what the running process says now, so it is the one
@@ -135,6 +139,9 @@ export async function resolveSessionIds(
               : { state: "unknown", updatedAt: now, observedAt: now };
           const turnState = combineCodexTurn(fromRollout, await resolvers.codexScreen(proc.pid));
           return { ...proc, conversationId, turnState };
+        }
+        if (proc.provider === CURSOR_PROVIDER && !proc.conversationId) {
+          return { ...proc, conversationId: await resolvers.cursor(proc.pid) };
         }
       } catch {
         // A lookup is an enrichment; it can never cost the process its row.

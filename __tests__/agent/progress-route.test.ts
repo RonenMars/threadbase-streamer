@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { createProgressDedupeLRU } from "../../src/agent/dedupe";
 import { createProgressRoutes } from "../../src/api/routes/progress.routes";
+import { WaitingInputNotifier } from "../../src/services/push/waitingInputNotifier";
 
 const SECRET = "unit-secret";
 
@@ -435,4 +436,198 @@ describe("progress route — a finished turn leaves the session waiting_input", 
       expect(deps.session.status).toBe("running");
     });
   }
+});
+
+describe("progress route: flow and step relay", () => {
+  const FLOW = { name: "build-feature", version: 2 };
+  const STEP = {
+    id: "polish",
+    label: { en: "Polish the draft" },
+    kind: "rehearsal",
+    position: 2,
+    attempt: 1,
+    role: "editor",
+  };
+  const kinds = [
+    ["session_update", { type: "stage_transition", stage: "processing" }],
+    ["agent_output", { type: "agent_output", stage: "processing", payload: { content: "x" } }],
+    [
+      "permission",
+      { type: "gate_open", payload: { gateId: "g1", prompt: "Go?", options: ["Yes"] } },
+    ],
+    ["turn_failure", { type: "terminal_failure", payload: { reason: "boom" } }],
+  ] as const;
+
+  async function relay(deps: ReturnType<typeof makeDeps>, over: object, eventId = "e_relay") {
+    const body = event({ eventId, ...over } as Partial<ProgressEvent>);
+    await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+    return deps.broadcastSpy.mock.calls.map((c) => c[0]);
+  }
+
+  for (const [frame, over] of kinds) {
+    it(`forwards flow and step on ${frame}, field for field`, async () => {
+      const deps = makeDeps();
+      const msg = (await relay(deps, { ...over, flow: FLOW, step: STEP })).find(
+        (m: any) => m.type === frame && !m.session,
+      );
+      expect(msg.flow).toEqual(FLOW);
+      expect(msg.step).toEqual(STEP);
+    });
+
+    it(`leaves ${frame} as it was when the event names no flow or step`, async () => {
+      const deps = makeDeps();
+      const msg = (await relay(deps, over)).find((m: any) => m.type === frame && !m.session);
+      expect(msg).toBeDefined();
+      expect(msg).not.toHaveProperty("flow");
+      expect(msg).not.toHaveProperty("step");
+      expect(msg).not.toHaveProperty("ending");
+    });
+  }
+
+  it("takes the role from the step, and today's stage mapping without one", async () => {
+    const deps = makeDeps();
+    const out = { type: "agent_output", stage: "review", payload: { content: "x" } };
+    await relay(deps, { ...out, step: STEP }, "e_a");
+    await relay(deps, out, "e_b");
+    const roles = deps.broadcastSpy.mock.calls.map((c) => c[0].role);
+    expect(roles).toEqual(["editor", "reviewer"]);
+  });
+
+  it("forwards the ending and keeps the latest flow, step and ending on the session", async () => {
+    const deps = makeDeps();
+    deps.session.currentTurnId = "turn_t";
+    await relay(deps, { type: "stage_transition", flow: FLOW, step: STEP }, "e_1");
+    const msgs = await relay(
+      deps,
+      {
+        type: "agent_output",
+        stage: "done",
+        ending: "stopped",
+        flow: FLOW,
+        payload: { content: "" },
+      },
+      "e_2",
+    );
+    expect(msgs.find((m: any) => m.type === "agent_output").ending).toBe("stopped");
+    expect(deps.session).toMatchObject({ flow: FLOW, step: STEP, ending: "stopped" });
+    expect(deps.session.currentTurnId).toBeNull();
+    expect(deps.session.status).toBe("waiting_input");
+  });
+});
+
+describe("progress route: a card that needs the person sends a push", () => {
+  const SECRET_WORDS = [
+    "Ship the refactor?",
+    "Ship it",
+    "Rework it",
+    "build-feature",
+    "Final call",
+  ];
+  const GATE = {
+    type: "gate_open",
+    flow: { name: "build-feature" },
+    step: { id: "call", label: "Final call", kind: "decision", position: 3, attempt: 1 },
+    payload: { gateId: "g1", prompt: "Ship the refactor?", options: ["Ship it", "Rework it"] },
+  };
+
+  function withNotifier() {
+    const send = vi.fn(async (..._args: unknown[]) => ({ attempted: 1, suppressed: 0 }));
+    const notifier = new WaitingInputNotifier({ send } as any);
+    const deps = Object.assign(makeDeps(), { waitingInputNotifier: () => notifier });
+    return { deps, send };
+  }
+
+  async function gate(deps: object, eventId: string, over: object = {}) {
+    const body = event({ eventId, ...GATE, ...over } as Partial<ProgressEvent>);
+    await post(makeApp(deps as any), body, sign(JSON.stringify(body), SECRET));
+  }
+
+  const shown = (send: ReturnType<typeof vi.fn>, i: number) =>
+    JSON.stringify((send.mock.calls[i][0] as any)("en", "ios", new Set(["attention-v1"])));
+
+  const COPY = {
+    decision: "needs your approval",
+    question: "2 options — paused until you pick one.",
+  };
+  for (const intent of ["decision", "question"] as const) {
+    it(`a ${intent} card sends one needs-you push, in fixed copy`, async () => {
+      const { deps, send } = withNotifier();
+      const payload = { ...GATE.payload, intent };
+      await gate(deps, "e1", { payload });
+      await gate(deps, "e1", { payload });
+      await gate(deps, "e2", { payload });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const text = shown(send, 0);
+      expect(text).toContain('"threadId":"needs-you"');
+      expect(text).toContain(COPY[intent]);
+      for (const word of SECRET_WORDS) expect(text).not.toContain(word);
+    });
+  }
+
+  it("the push goes out after the card is set, so a tap on it finds the card", async () => {
+    const { deps } = withNotifier();
+    const notifier = deps.waitingInputNotifier();
+    const seen: unknown[] = [];
+    vi.spyOn(notifier, "onPrompt").mockImplementation(async (_s, _k, open) => {
+      if (open)
+        seen.push([
+          deps.pendingPermission.get("sess_t")?.gateId,
+          deps.broadcastSpy.mock.calls.length,
+        ]);
+    });
+    await gate(deps, "e1");
+    expect(seen).toEqual([["g1", 1]]);
+  });
+
+  it("a card asked again under a new gate sends a new push", async () => {
+    const { deps, send } = withNotifier();
+    await gate(deps, "e1");
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await gate(deps, "e2", { payload: { ...GATE.payload, gateId: "g2" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("progress route: a stopped run", () => {
+  it("records the turn of each event, so a stop can tell a run that has reported", async () => {
+    const deps = makeDeps();
+    const body = event();
+    await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+    expect(deps.session.eventTurnId).toBe("turn_t");
+  });
+
+  it("drops a late event for a turn the streamer already ended", async () => {
+    const deps = makeDeps();
+    Object.assign(deps.session, {
+      stoppedTurnId: "turn_t",
+      currentTurnId: null,
+      status: "waiting_input",
+    });
+    const body = event({
+      type: "agent_output",
+      stage: "done",
+      ending: "stopped",
+      payload: { content: "late" },
+    } as Partial<ProgressEvent>);
+    const res = await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+    expect(res.status).toBe(200);
+    expect(deps.broadcastSpy).not.toHaveBeenCalled();
+    expect(deps.writeSpy).not.toHaveBeenCalled();
+    expect(deps.session.eventTurnId).toBeUndefined();
+  });
+
+  it("still relays a stopped run that is ending itself", async () => {
+    const deps = makeDeps();
+    Object.assign(deps.session, { stoppedTurnId: "turn_t", currentTurnId: "turn_t" });
+    const body = event({
+      type: "agent_output",
+      stage: "done",
+      ending: "stopped",
+      payload: { content: "" },
+    } as Partial<ProgressEvent>);
+    await post(makeApp(deps), body, sign(JSON.stringify(body), SECRET));
+    expect(deps.session.status).toBe("waiting_input");
+    expect(deps.session.ending).toBe("stopped");
+    expect(deps.broadcastSpy).toHaveBeenCalled();
+  });
 });

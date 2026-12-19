@@ -85,6 +85,7 @@ describe("requiredCapability", () => {
     ["/api/push/register", "DELETE", "notifications"],
     ["/api/devices", "GET", "admin"],
     ["/api/config/claude-flags", "PUT", "admin"],
+    ["/mcp", "POST", "history:read"],
   ])("maps %s %s to %s", (path, method, expected) => {
     expect(requiredCapability(path, method)).toBe(expected);
   });

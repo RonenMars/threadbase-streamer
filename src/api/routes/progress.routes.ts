@@ -22,16 +22,12 @@ import type {
   Stage,
 } from "@threadbase-sh/agent-types";
 import { Hono } from "hono";
-import {
-  bestEffort,
-  endSignoffPrompt,
-  signoffAnswerAdapter,
-  signoffPromptDraft,
-} from "../../agent/signoff-prompt";
+import { closeSignoffGate, endSignoffPrompt, showSignoffGate } from "../../agent/signoff-prompt";
+import { agentRunsFor } from "../../db/repositories/agent-runs.repository";
 import { getLogger } from "../../logger";
 import type { PendingPermission } from "../../server-wiring";
-import { permissionGateKey } from "../../services/questions/detectPermissionGate";
-import type { SessionStatus, WSMessage } from "../../types";
+import type { WaitingInputNotifier } from "../../services/push/waitingInputNotifier";
+import type { RunRelay, SessionStatus, WSMessage } from "../../types";
 import type { AppEnv } from "../app";
 import { readRawBody } from "../handlers/http-helpers";
 import type { ApiDeps } from "../types/api-deps";
@@ -42,8 +38,12 @@ interface AgentDeps {
       id: string;
       progressDedupeIds?: { hasSeen: (id: string) => boolean };
       currentTurnId?: string | null;
+      stoppedTurnId?: string;
     } | null;
-    updateManaged: (sessionId: string, updates: { status: SessionStatus }) => unknown;
+    updateManaged: (
+      sessionId: string,
+      updates: { status: SessionStatus } | (RunRelay & { eventTurnId?: string }),
+    ) => unknown;
     get: (sessionId: string, ptyAttachedIds: Set<string>) => unknown;
   };
   wsHub: { broadcast: (m: WSMessage) => void };
@@ -92,6 +92,7 @@ function isWithinSkew(timestampHeader: string | undefined, skewSeconds: number):
   return Math.abs(now - Number(timestampHeader)) <= skewSeconds;
 }
 
+/** The role an event without a step implies, as a pre-1.2.0 worker sends it. */
 function stageToRole(stage: Stage | string | undefined): "worker" | "reviewer" | "signoff" {
   if (stage === "review") return "reviewer";
   if (stage === "sign-off") return "signoff";
@@ -151,6 +152,37 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       return c.json({ ok: true, deduped: true }, 200);
     }
 
+    // A cancel ended this run itself before it reported (AE25): whatever the
+    // worker sends for it now would reopen a turn the person already left.
+    if (event.turnId === session.stoppedTurnId && event.turnId !== session.currentTurnId) {
+      log.info("dropped an event for a stopped run", {
+        sessionId,
+        turnId: event.turnId,
+        eventId: event.eventId,
+      });
+      return c.json({ ok: true, dropped: true }, 200);
+    }
+
+    // Relayed field for field (KTD16): the streamer names no step id or kind,
+    // so a step the worker invents later reaches the app unchanged.
+    const relay: RunRelay = {
+      ...(event.flow && { flow: event.flow }),
+      ...(event.step && { step: event.step }),
+      ...(event.ending && { ending: event.ending }),
+    };
+    deps.sessionStore.updateManaged(sessionId, { ...relay, eventTurnId: event.turnId });
+    if (event.ending) {
+      try {
+        agentRunsFor(deps.runtimeStore?.() ?? null)?.recordEnding(
+          sessionId,
+          event.turnId,
+          event.ending,
+        );
+      } catch (err) {
+        log.warn("could not record the run's ending", { sessionId, turnId: event.turnId, err });
+      }
+    }
+
     const setStatus = (status: SessionStatus): void => {
       deps.sessionStore.updateManaged(sessionId, { status });
       const updated = deps.sessionStore.get(sessionId, deps.ptyAttachedIds());
@@ -161,13 +193,8 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
     // marks it as the worker's: the answer route signals instead of typing.
     // The same gate is also a registry prompt (signoff-prompt.ts), ended here
     // with the card.
-    const closeGate = (state: "resolved" | "expired" | "cancelled", reason: string): void => {
-      const promptId = deps.pendingPermission.get(sessionId)?.promptId;
-      endSignoffPrompt(deps.promptRegistry, sessionId, promptId, state, reason);
-      deps.pendingPermission.delete(sessionId);
-      deps.pendingPermissionKey.delete(sessionId);
-      deps.wsHub.broadcast({ type: "permission_cancelled", sessionId });
-    };
+    const closeGate = (state: "resolved" | "expired" | "cancelled", reason: string): void =>
+      closeSignoffGate(deps, sessionId, state, reason);
     const openGateId = (): string | undefined => {
       const gate = deps.pendingPermission.get(sessionId);
       return gate?.agentTurnId ? gate.gateId : undefined;
@@ -187,6 +214,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         stage: event.stage,
         reworkAttempt: event.reworkAttempt,
         stalledSinceMs: 0,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
     } else if (event.type === "agent_output") {
@@ -195,12 +223,13 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         type: "agent_output",
         sessionId: event.sessionId,
         turnId: event.turnId,
-        role: stageToRole(event.stage),
+        role: event.step?.role ?? stageToRole(event.stage),
         content: payload.content ?? "",
         partial: payload.partial,
         reviewerOverruled: payload.reviewerOverruled,
         stage: event.stage,
         reworkAttempt: event.reworkAttempt,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
 
@@ -237,34 +266,34 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       const gate: PendingPermission = {
         prompt: payload.prompt,
         ...(payload.detail ? { detail: payload.detail } : {}),
-        options: payload.options.map((label, i) => ({ index: i + 1, label })),
+        options: payload.options.map((label, i) => ({
+          index: i + 1,
+          label,
+          ...(payload.noteOptions?.includes(i) && { acceptsNote: true }),
+        })),
         gateId: payload.gateId,
         agentTurnId: event.turnId,
+        ...relay,
       };
-      const prior = deps.pendingPermission.get(sessionId);
-      if (prior?.agentTurnId && prior.gateId === gate.gateId) {
-        // The same gate sent again keeps its one prompt.
-        gate.promptId = prior.promptId;
-      } else {
-        // Rework asks again under a new gateId: the old prompt is replaced.
-        if (prior?.agentTurnId) {
-          endSignoffPrompt(deps.promptRegistry, sessionId, prior.promptId, "cancelled", "replaced");
+      if (showSignoffGate(deps, sessionId, gate)) {
+        // A card that needs the person sends the needs-you push, in the
+        // notifier's fixed copy: never the question, its options, or the
+        // flow's words. Closing first lets a new gate push again.
+        const notifier = deps.waitingInputNotifier?.();
+        const pushSession = notifier && deps.sessionStore.get(sessionId, deps.ptyAttachedIds());
+        if (pushSession) {
+          const session = pushSession as Parameters<WaitingInputNotifier["onPrompt"]>[0];
+          const question = payload.intent === "question";
+          const kind = question ? "question" : "permission";
+          void notifier.onPrompt(session, kind, false);
+          void notifier.onPrompt(
+            session,
+            kind,
+            true,
+            question ? { optionCount: payload.options.length } : {},
+          );
         }
-        gate.promptId = bestEffort(
-          sessionId,
-          "open",
-          () =>
-            deps.promptRegistry.open(
-              signoffPromptDraft(sessionId, gate),
-              signoffAnswerAdapter(sessionId, deps.pendingPermission, deps.agentClient),
-            ).promptId,
-        );
       }
-      const contentKey = permissionGateKey(gate);
-      deps.pendingPermission.set(sessionId, gate);
-      deps.pendingPermissionKey.set(sessionId, contentKey);
-      const { agentTurnId: _, promptId: __, ...card } = gate;
-      deps.wsHub.broadcast({ type: "permission", sessionId, ...card, contentKey });
       setStatus("waiting_input");
     } else if (event.type === "gate_closed") {
       const payload = event.payload as unknown as GateClosedPayload;
@@ -300,6 +329,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         sessionId: event.sessionId,
         turnId: event.turnId,
         reason,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
 

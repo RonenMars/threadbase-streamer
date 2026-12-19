@@ -4,15 +4,26 @@ import { existsSync } from "fs";
 import type { IncomingMessage, ServerResponse } from "http";
 import { homedir } from "os";
 import { basename, dirname, join } from "path";
+import { setTimeout as sleep } from "timers/promises";
 import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
 import type { ConversationWriter } from "../../agent/conversation-writer";
+import { AgentErrorCode, agentErrorResponse } from "../../agent/errors";
+import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
+import {
+  handleGetAttempt,
+  handleGetRun,
+  type RunStateDeps,
+  refreshOpenRuns,
+  registerOpenRuns,
+} from "../../agent/handle-run-state";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
-import { bestEffort, endSignoffPrompt } from "../../agent/signoff-prompt";
+import { handleStopAgentRun } from "../../agent/handle-stop-agent-run";
+import { bestEffort, closeSignoffGate, endSignoffPrompt } from "../../agent/signoff-prompt";
 import {
   BrowsePathNotFoundError,
   dropCoveredPaths,
@@ -23,6 +34,7 @@ import type { ClaudeFlagValues, EffortLevel, PermissionMode } from "../../claude
 import { listClaudeSkills } from "../../claude-skills";
 import type { ConversationCache } from "../../conversation-cache";
 import type { createPool } from "../../db";
+import type { AgentRunsRepository } from "../../db/repositories/agent-runs.repository";
 import type { SessionPeerNamesRepository } from "../../db/repositories/session-peer-names.repository";
 import { recordUpload } from "../../db/upload-records";
 import { MAX_UPLOAD_RECORD_BYTES } from "../../e2ee/record";
@@ -42,6 +54,7 @@ import {
   openTmuxWindow,
   probeTmux,
 } from "../../handoff/tmux";
+import { isPidAlive } from "../../lifecycle/process-liveness";
 import { INPUT_LOCKED_MESSAGE, type LiveSessionManager } from "../../live-session-manager";
 import type { Logger } from "../../logger";
 import { locateProviderExe } from "../../platform";
@@ -62,7 +75,11 @@ import { rateLimitKey } from "../../relay/ingress";
 import type { ScannerManager } from "../../scanner-manager";
 import { HandoffSessionSchema } from "../../schemas/handoffSession.schema";
 import { type Prompt, type PromptAnswer, PromptAnswerSchema } from "../../schemas/prompt.schema";
-import { AdditionalPathsSchema, MAX_ADDITIONAL_PATHS } from "../../schemas/sessionStart.schema";
+import {
+  AdditionalPathsSchema,
+  isAgentStartBody,
+  MAX_ADDITIONAL_PATHS,
+} from "../../schemas/sessionStart.schema";
 import type { ResumeFailure, ResumeOutcome } from "../../server";
 import type { PendingPermission, PendingQuestion } from "../../server-wiring";
 import { classifyConversationFile } from "../../services/conversations/classification";
@@ -113,6 +130,7 @@ import {
 } from "../../services/sessions/conversationBusy";
 import type { IdempotencyStore } from "../../services/sessions/idempotency";
 import { readIdempotencyKey } from "../../services/sessions/idempotency";
+import { readClaudeSessionRegistry } from "../../services/sessions/processSessionIds";
 import {
   listSessionDir,
   OutsideBrowseRootError,
@@ -133,6 +151,7 @@ import type {
   WSMessage,
 } from "../../types";
 import { saveUploadFile } from "../../uploads";
+import { canonicalizeProjectPath } from "../../utils/canonicalizeProjectPath";
 import type { WSHub } from "../../ws-hub";
 import { MAX_OUTPUT_LINES } from "../output-lines";
 
@@ -168,6 +187,8 @@ export const RESUME_DISCOVERY_TIMEOUT_MS = 750;
 const DISCOVERY_TTL_MS = 15_000;
 
 export const ADOPT_KILL_TIMEOUT_MS = 5_000;
+/** Wait before the single respawn retry after a kill. */
+export const ADOPT_RESPAWN_RETRY_MS = 1_000;
 const ADOPT_KILL_POLL_MS = 100;
 
 // Hand off to Terminal: SIGINT grace, then the wait after SIGKILL, then how
@@ -252,6 +273,64 @@ export async function waitForProcessExit(
     }
     if (Date.now() >= deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
+// A self-requested takeover (`POST /api/sessions/:id/adopt-after-turn`) waits
+// for the requesting turn to end before it kills anything. The hold mirrors
+// TURN_DONE_SETTLE_MS, so the final assistant line reaches the JSONL before
+// `--resume` reads it; the ceiling keeps a forgotten request from killing the
+// session hours later.
+const HANDOFF_POLL_MS = 500;
+const HANDOFF_HOLD_MS = 2_000;
+const HANDOFF_CEILING_MS = 10 * 60_000;
+
+type TurnEndOutcome = "idle" | "turn_ceiling" | "owner_gone" | "aborted";
+
+/**
+ * Wait until a Claude registry entry reports the turn over: `status` reads
+ * `idle`, written after `since`, and stays that way for `holdMs`. Only an
+ * explicit `idle` counts — while a question card is open Claude writes
+ * `waiting`, which keeps waiting, as does a missing status.
+ *
+ * `acceptIdle` also takes an `idle` written before `since`, for a request made
+ * from outside the turn. One made from inside it would be reading a stale entry.
+ */
+export async function waitForTurnEnd(opts: {
+  since: number;
+  acceptIdle?: boolean;
+  read: () => Promise<{ status?: string; statusUpdatedAt?: number } | null>;
+  isAlive: () => boolean;
+  signal: AbortSignal;
+  pollMs?: number;
+  holdMs?: number;
+  ceilingMs?: number;
+}): Promise<TurnEndOutcome> {
+  const {
+    since,
+    acceptIdle = false,
+    read,
+    isAlive,
+    signal,
+    pollMs = HANDOFF_POLL_MS,
+    holdMs = HANDOFF_HOLD_MS,
+    ceilingMs = HANDOFF_CEILING_MS,
+  } = opts;
+  let idleSince: number | null = null;
+  for (;;) {
+    if (signal.aborted) return "aborted";
+    if (!isAlive()) return "owner_gone";
+    const entry = await read().catch(() => null);
+    const now = Date.now();
+    if (entry?.status === "idle" && (acceptIdle || (entry.statusUpdatedAt ?? 0) > since)) {
+      idleSince ??= now;
+      if (now - idleSince >= holdMs) return "idle";
+    } else {
+      idleSince = null;
+    }
+    if (now - since >= ceilingMs) return "turn_ceiling";
+    // Rejects at once on an abort, even one that fired during the read; the loop top returns it.
+    await sleep(pollMs, undefined, { signal }).catch(() => {});
   }
 }
 
@@ -349,6 +428,7 @@ function promptAnswerStatus(code: PromptAnswerErrorCode): number {
     case "unknown_option":
     case "incomplete_answer":
     case "unsupported_prompt_shape":
+    case "note_not_accepted":
       return 400;
     default:
       return 409;
@@ -400,6 +480,9 @@ export type SessionHandlersDeps = {
   agentConfig: AgentConfig;
   agentClient: AgentClient | null;
   conversationWriter: ConversationWriter | null;
+  flowCatalogue: FlowCatalogue | null;
+  /** Late-bound like `cache`: runtime.db opens during listen(). */
+  agentRuns: () => AgentRunsRepository | null;
   defaultSystemPrompt: string;
   codexSystemPromptEnabled: boolean;
   cacheDir: string;
@@ -477,6 +560,9 @@ export type SessionHandlersDeps = {
  */
 export class SessionHandlers {
   constructor(private deps: SessionHandlersDeps) {}
+
+  /** Self-requested takeovers waiting for their turn to end, by session id. */
+  private deferredAdopts = new Map<string, AbortController>();
 
   private get sessionStore(): SessionStore {
     return this.deps.sessionStore;
@@ -662,6 +748,31 @@ export class SessionHandlers {
     const warming = this.deps.warmupState?.() ?? null;
 
     await this.refreshDiscovery();
+
+    // "Resume" on a folder: its multi-agent sessions whose latest run did not
+    // finish (stopped, failed, or still running or waiting). A plain array.
+    const unfinishedIn = url.searchParams.get("unfinishedIn");
+    if (unfinishedIn !== null) {
+      const folder = canonicalizeProjectPath(unfinishedIn);
+      const ids = new Set(
+        (this.deps.agentRuns()?.listOpen() ?? [])
+          .filter(
+            (r) =>
+              r.latestEnding !== "finished" && canonicalizeProjectPath(r.projectPath) === folder,
+          )
+          .map((r) => r.sessionId),
+      );
+      json(
+        res,
+        200,
+        this.withPendingPrompts(
+          this.deps.withReconciledLifecycle(
+            this.sessionStore.list(this.deps.ptyAttachedIds()).filter((s) => ids.has(s.id)),
+          ),
+        ),
+      );
+      return;
+    }
 
     // Backwards compat: a bare GET /api/sessions returns the legacy plain
     // array. Any pagination param switches to the new envelope.
@@ -1365,23 +1476,15 @@ export class SessionHandlers {
       json(res, 429, { error: "Too many input requests for this session. Please slow down." });
       return;
     }
-    if (this.agentConfig.enabled) {
+    // A multi-agent session holds a turn lock (null or an id); a PTY one has none.
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const body = await readBody(req);
-      const cache = this.cache;
-      if (!cache) {
-        json(res, 503, {
-          error: "Conversation cache is not available",
-          code: "INTERNAL_ERROR",
-        });
-        return;
-      }
       const result = await handleSendAgentInput(sessionId, body, {
         sessionStore: this.sessionStore,
-        cache,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
         agentConfig: this.agentConfig,
         conversationWriter: this.deps.conversationWriter,
+        agentRuns: this.deps.agentRuns(),
       });
       json(res, result.status, result.body);
       const session = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
@@ -2150,6 +2253,7 @@ export class SessionHandlers {
     const optionIndex = body?.optionIndex;
     const gateId = body?.gateId;
     const optionLabel = body?.optionLabel;
+    const text = body?.text;
     // contentKey may be left out when gateId is sent: a notification's Allow /
     // Deny buttons answer with gateId alone, because contentKey embeds the
     // gate's detail (the command) and must not travel through a push relay.
@@ -2180,6 +2284,10 @@ export class SessionHandlers {
     }
     if (optionLabel !== undefined && typeof optionLabel !== "string") {
       json(res, 400, { ok: false, reason: "Expected optionLabel to be a string" });
+      return;
+    }
+    if (text !== undefined && typeof text !== "string") {
+      json(res, 400, { ok: false, reason: "Expected text to be a string" });
       return;
     }
 
@@ -2236,12 +2344,21 @@ export class SessionHandlers {
       json(res, 409, { ok: false, reason: "unknown_option" });
       return;
     }
+    // Only an option that tries again takes a note (KTD17); a terminal gate's never does.
+    if (text !== undefined && !option.acceptsNote) {
+      json(res, 400, { ok: false, reason: "note_not_accepted" });
+      return;
+    }
     // A multi-agent sign-off gate has no screen: the worker's turn workflow
     // takes the answer as a signal, and its gate_closed event retires the card.
     if (gate.agentTurnId) {
       try {
         if (!this.agentClient) throw new Error("multi-agent mode not enabled");
-        await this.agentClient.sendGateAnswer(gate.agentTurnId, { gateId, optionIndex });
+        await this.agentClient.sendGateAnswer(gate.agentTurnId, {
+          gateId,
+          optionIndex,
+          ...(text && { text }),
+        });
       } catch (err) {
         json(res, 503, {
           ok: false,
@@ -2915,7 +3032,82 @@ export class SessionHandlers {
     }
   }
 
-  handleCancel(sessionId: string, res: ServerResponse): void {
+  private runStateDeps(): RunStateDeps {
+    return {
+      sessionStore: this.sessionStore,
+      agentRuns: this.deps.agentRuns(),
+      agentClient: this.agentClient,
+      getView: (id) => this.sessionStore.get(id, this.deps.ptyAttachedIds()),
+      wsHub: this.wsHub,
+      pendingPermission: this.pendingPermission,
+      pendingPermissionKey: this.pendingPermissionKey,
+      promptRegistry: this.promptRegistry,
+    };
+  }
+
+  /**
+   * Boot, multi-agent mode: the sessions runtime.db still has open go back in
+   * the store at once; their runs are read again in the background.
+   */
+  recoverAgentRuns(): void {
+    const agentRuns = this.deps.agentRuns();
+    if (!this.agentConfig.enabled || !agentRuns) return;
+    const ids = registerOpenRuns({
+      sessionStore: this.sessionStore,
+      agentRuns,
+      dedupeCapacity: this.agentConfig.dedupe.perSessionCapacity,
+    });
+    void refreshOpenRuns(ids, this.runStateDeps());
+  }
+
+  async handleGetRun(sessionId: string, res: ServerResponse): Promise<void> {
+    const result = await handleGetRun(sessionId, this.runStateDeps());
+    json(res, result.status, result.body);
+  }
+
+  async handleGetRunAttempt(
+    sessionId: string,
+    step: string,
+    attempt: string,
+    res: ServerResponse,
+  ): Promise<void> {
+    const result = await handleGetAttempt(sessionId, step, attempt, this.runStateDeps());
+    json(res, result.status, result.body);
+  }
+
+  async handleCancel(sessionId: string, res: ServerResponse): Promise<void> {
+    // A multi-agent session stops its run and stays open; /stop ends it.
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
+      const result = await handleStopAgentRun(sessionId, {
+        sessionStore: this.sessionStore,
+        getView: (id) => this.sessionStore.get(id, this.deps.ptyAttachedIds()),
+        agentClient: this.agentClient,
+        closeGate: (turnId) => {
+          if (this.pendingPermission.get(sessionId)?.agentTurnId !== turnId) return;
+          closeSignoffGate(
+            {
+              promptRegistry: this.promptRegistry,
+              pendingPermission: this.pendingPermission,
+              pendingPermissionKey: this.pendingPermissionKey,
+              wsHub: this.wsHub,
+            },
+            sessionId,
+            "cancelled",
+            "run_stopped",
+          );
+        },
+        recordEnding: (id, turnId, ending) => {
+          try {
+            this.deps.agentRuns()?.recordEnding(id, turnId, ending);
+          } catch (err) {
+            this.log.warn("could not record the run's ending", { sessionId: id, turnId, err });
+          }
+        },
+        broadcast: (msg) => this.wsHub.broadcast(msg),
+      });
+      json(res, result.status, result.body);
+      return;
+    }
     this.discoveryCache = null;
     try {
       this.ptyManager.cancel(sessionId);
@@ -3140,11 +3332,11 @@ export class SessionHandlers {
       return;
     }
     const deleteAfter = opts.delete ?? false;
-    if (this.agentConfig.enabled) {
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const result = await handleEndAgentSession(sessionId, {
         sessionStore: this.sessionStore,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
+        agentRuns: this.deps.agentRuns(),
       });
       if (result.body.event === "stopped") {
         bestEffort(sessionId, "session_stopped", () =>
@@ -3624,12 +3816,47 @@ export class SessionHandlers {
    * under this streamer.
    */
   async handleAdopt(sessionId: string, res: ServerResponse): Promise<void> {
-    const resolved = await this.resolveExternalOwner(sessionId, "adopt");
-    if (!resolved.ok) {
-      json(res, resolved.status, resolved.body);
+    const result = await this.adoptExternal(sessionId);
+    if (!result.ok) {
+      json(res, result.status, result.body);
       return;
     }
+    json(res, 201, { sessionId: result.sessionId });
+  }
+
+  /** Adopt without an HTTP response: shared by `/adopt` and the deferred job. */
+  private async adoptExternal(
+    sessionId: string,
+    deferred?: { pid: number; signal: AbortSignal },
+  ): Promise<
+    { ok: true; sessionId: string } | { ok: false; status: number; body: Record<string, unknown> }
+  > {
+    const resolved = await this.resolveExternalOwner(sessionId, "adopt");
+    if (!resolved.ok) return resolved;
     const { owner } = resolved;
+
+    // A deferred job re-checks at fire time what it checked when scheduled:
+    // the owner is still the pid that asked, and the server is not closing
+    // (a kill after shutdown began could not be followed by a respawn).
+    if (deferred && owner.pid !== deferred.pid) {
+      return { ok: false, status: 400, body: { code: "HANDOFF_SESSION_MISMATCH" } };
+    }
+    if (deferred?.signal.aborted) {
+      return { ok: false, status: 503, body: { code: "aborted" } };
+    }
+    // Make before break: the terminal cannot be brought back once killed, so
+    // what would fail the respawn is checked while it is still running.
+    const provider = owner.provider ?? CLAUDE_CODE_PROVIDER;
+    if (locateProviderExe(provider) === null) {
+      return {
+        ok: false,
+        status: 503,
+        body: {
+          error: `The ${provider} CLI was not found on this server; not stopping the session`,
+          code: "PROVIDER_NOT_INSTALLED",
+        },
+      };
+    }
 
     if (owner.resumeId != null) {
       this.log.info(`[adopt] taking over codex rollout from pid ${owner.pid}`, {
@@ -3643,19 +3870,22 @@ export class SessionHandlers {
     // A process that outlives the grace period aborts the takeover rather than
     // knowingly starting a second agent on the same transcript.
     if (!(await this.terminateExternalOwner(sessionId, owner.pid, "adopt"))) {
-      json(res, 409, {
-        error:
-          "The existing process did not exit; not starting a second agent on this conversation",
-        code: "ADOPT_KILL_TIMEOUT",
-        pid: owner.pid,
-      });
-      return;
+      return {
+        ok: false,
+        status: 409,
+        body: {
+          error:
+            "The existing process did not exit; not starting a second agent on this conversation",
+          code: "ADOPT_KILL_TIMEOUT",
+          pid: owner.pid,
+        },
+      };
     }
 
     // The provider has to be carried: `LiveSessionManager.start` defaults to
     // Claude when it is absent, so adopting a Codex session used to respawn it
     // as Claude against a Codex rollout id.
-    const session = await this.ptyManager.start(owner.spawnId, {
+    const startOptions = {
       provider: owner.provider,
       projectPath: owner.projectPath,
       projectName: owner.projectName,
@@ -3664,7 +3894,20 @@ export class SessionHandlers {
       claudeFlags: this.claudeFlags,
       claudeExtraArgs: this.claudeExtraArgs,
       ...(owner.provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
-    });
+    };
+    // The owner is already gone, so a transient spawn error (EMFILE, EAGAIN)
+    // gets one retry before the conversation is left for a manual resume.
+    const session = await this.ptyManager
+      .start(owner.spawnId, startOptions)
+      .catch(async (err: unknown) => {
+        this.log.warn("adopt: respawn failed after the kill; retrying once", {
+          event: "adopt.respawn_retry",
+          sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        await new Promise((r) => setTimeout(r, ADOPT_RESPAWN_RETRY_MS));
+        return this.ptyManager.start(owner.spawnId, startOptions);
+      });
 
     this.sessionStore.addManaged(session);
     this.registryBoot.recordSessionSpawn(session);
@@ -3675,7 +3918,155 @@ export class SessionHandlers {
       sessions: this.sessionStore.list(this.deps.ptyAttachedIds()),
     });
 
-    json(res, 201, { sessionId: session.id });
+    return { ok: true, sessionId: session.id };
+  }
+
+  /**
+   * Take over a terminal Claude session after its current turn ends, for the
+   * MCP `handoff_to_threadbase` tool. Answers 202 at once, so a session that
+   * asked for its own takeover can tell the user before its process is killed.
+   * `acceptIdle` is for a request from outside the session, which may already
+   * be idle (see `waitForTurnEnd`).
+   *
+   * Every refusal is checked before scheduling and carries a `code`, so the
+   * caller can tell a refusal from an older streamer without this route (a
+   * bare 404).
+   */
+  async handleAdoptAfterTurn(
+    sessionId: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const body = await readBody(req).catch(() => null);
+    const pid = body?.pid;
+    if (!Number.isInteger(pid) || pid <= 0) {
+      json(res, 400, { error: "pid must be a positive integer", code: "HANDOFF_INVALID_PID" });
+      return;
+    }
+    const acceptIdle = body.acceptIdle ?? false;
+    if (typeof acceptIdle !== "boolean") {
+      json(res, 400, {
+        error: "acceptIdle must be a boolean",
+        code: "HANDOFF_INVALID_ACCEPT_IDLE",
+      });
+      return;
+    }
+
+    const pending = this.deferredAdopts.get(sessionId);
+    if (pending) {
+      json(res, 202, { scheduled: true, sessionId, ceilingMs: HANDOFF_CEILING_MS });
+      return;
+    }
+
+    // The pid must be the one whose own registry entry names this session, so
+    // a request cannot schedule the takeover of another conversation.
+    const entry = await readClaudeSessionRegistry(pid);
+    if (!entry || entry.sessionId !== sessionId) {
+      json(res, 400, {
+        error: "That process does not own this session",
+        code: "HANDOFF_SESSION_MISMATCH",
+      });
+      return;
+    }
+    if (entry.status === undefined) {
+      json(res, 409, {
+        error: "This Claude Code version does not report turn state; cannot wait for the turn",
+        code: "HANDOFF_NO_TURN_STATE",
+      });
+      return;
+    }
+    if (this.sessionStore.ownsConversation(sessionId)) {
+      json(res, 409, {
+        error: "This session is already managed by the streamer",
+        code: "HANDOFF_ALREADY_MANAGED",
+      });
+      return;
+    }
+
+    // Non-destructive pre-flight: the same checks adopt runs before its kill,
+    // answered now rather than after the agent told the user it is leaving.
+    const resolved = await this.resolveExternalOwner(sessionId, "adopt");
+    if (!resolved.ok) {
+      json(res, resolved.status, {
+        ...resolved.body,
+        code:
+          resolved.body.code ??
+          (resolved.status === 404 ? "HANDOFF_NOT_DISCOVERED" : "HANDOFF_NO_PID"),
+      });
+      return;
+    }
+    if (resolved.owner.pid !== pid) {
+      json(res, 400, {
+        error: "That process does not own this session",
+        code: "HANDOFF_SESSION_MISMATCH",
+      });
+      return;
+    }
+
+    // Re-checked after the awaits above, so two concurrent requests schedule one job.
+    if (this.deferredAdopts.has(sessionId)) {
+      json(res, 202, { scheduled: true, sessionId, ceilingMs: HANDOFF_CEILING_MS });
+      return;
+    }
+    const abort = new AbortController();
+    this.deferredAdopts.set(sessionId, abort);
+    this.log.info(`[adopt] scheduled after-turn takeover of pid ${pid}`, {
+      event: "session.adopt_scheduled",
+      sessionId,
+      pid,
+    });
+    void this.runDeferredAdopt(sessionId, pid, Date.now(), abort.signal, acceptIdle);
+    json(res, 202, { scheduled: true, sessionId, ceilingMs: HANDOFF_CEILING_MS });
+  }
+
+  private async runDeferredAdopt(
+    sessionId: string,
+    pid: number,
+    since: number,
+    signal: AbortSignal,
+    acceptIdle: boolean,
+  ): Promise<void> {
+    const dropped = (reason: string) =>
+      this.log.warn(`[adopt] dropped after-turn takeover of pid ${pid}: ${reason}`, {
+        event: "session.adopt_deferred_dropped",
+        sessionId,
+        pid,
+        reason,
+      });
+    try {
+      const outcome = await waitForTurnEnd({
+        since,
+        acceptIdle,
+        read: () => readClaudeSessionRegistry(pid),
+        isAlive: () => isPidAlive(pid),
+        signal,
+      });
+      if (outcome !== "idle") {
+        dropped(outcome);
+        return;
+      }
+      const result = await this.adoptExternal(sessionId, { pid, signal });
+      if (!result.ok) {
+        dropped(String(result.body.code ?? `status_${result.status}`));
+        return;
+      }
+      this.log.info(`[adopt] took over pid ${pid} after its turn`, {
+        event: "session.adopt_deferred_fired",
+        sessionId,
+        pid,
+      });
+    } catch (err) {
+      dropped(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (this.deferredAdopts.get(sessionId)?.signal === signal)
+        this.deferredAdopts.delete(sessionId);
+    }
+  }
+
+  /** Stop every pending after-turn takeover; server shutdown calls this. */
+  cancelDeferredAdopts(): void {
+    for (const abort of this.deferredAdopts.values()) abort.abort();
+    this.deferredAdopts.clear();
   }
 
   /**
@@ -3788,12 +4179,26 @@ export class SessionHandlers {
       });
       return;
     }
-    if (this.agentConfig.enabled) {
-      const body = await readBody(req);
+    const body = await readBody(req);
+    if (isAgentStartBody(body)) {
+      const agentRuns = this.deps.agentRuns();
+      if (!agentRuns) {
+        json(
+          res,
+          503,
+          agentErrorResponse(
+            AgentErrorCode.INTERNAL_ERROR,
+            "The session registry is not available",
+          ),
+        );
+        return;
+      }
       const result = await handleStartAgentSession(body, {
         sessionStore: this.sessionStore,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
+        flowCatalogue: this.deps.flowCatalogue,
+        agentRuns,
+        conversationWriter: this.deps.conversationWriter ?? undefined,
         conversationsDir: this.cacheDir ? join(dirname(this.cacheDir), "conversations") : "",
         agentConfig: this.agentConfig,
         resolveProjectPath: (path) =>
@@ -3809,7 +4214,6 @@ export class SessionHandlers {
       }
       return;
     }
-    const body = await readBody(req);
     const { path: relativePath, provider: requestedProvider, systemPrompt: clientPrompt } = body;
 
     let idempotencyKey: string | undefined;

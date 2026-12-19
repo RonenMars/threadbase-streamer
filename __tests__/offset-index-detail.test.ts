@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { StreamerServer } from "../src/server";
 
 const API_KEY = "tb_test_key_for_offset_detail_tests";
@@ -111,6 +111,32 @@ describe("GET /api/conversations/:id served from the offset index", () => {
     // Delta responses carry the conversation etag as a cursor-validity token.
     expect(typeof body.message_pagination.etag).toBe("string");
     expect((body.message_pagination.etag as string).length).toBeGreaterThan(0);
+  });
+
+  it("does not rebuild the index when after_index has nothing newer", async () => {
+    await warmIndex();
+    const { cache } = server as unknown as { cache: { backfillIndex(path: string): unknown } };
+    const backfill = vi.spyOn(cache, "backfillIndex");
+    const res = await detail("after_index=200&msg_limit=80");
+    const body = (await res.json()) as DetailBody;
+    expect(body.messages).toEqual([]);
+    expect(body.message_pagination.total).toBe(200);
+    expect(body.message_pagination.has_more_newer).toBe(false);
+    expect(backfill).not.toHaveBeenCalled();
+    backfill.mockRestore();
+  });
+
+  it("still rebuilds the index when a non-empty window cannot be served from it", async () => {
+    await warmIndex();
+    const { cache } = server as unknown as {
+      cache: { readMessageWindow(): unknown; backfillIndex(path: string): unknown };
+    };
+    const read = vi.spyOn(cache, "readMessageWindow").mockReturnValueOnce(null);
+    const backfill = vi.spyOn(cache, "backfillIndex");
+    await detail("after_index=100&msg_limit=4");
+    expect(backfill).toHaveBeenCalledTimes(1);
+    read.mockRestore();
+    backfill.mockRestore();
   });
 
   it("serves a before_index back-page window", async () => {
