@@ -145,6 +145,7 @@ import type { SessionWatchers } from "../../session-watchers";
 import type {
   AskQuestion,
   DiscoveredProcess,
+  ExternalTurn,
   ManagedSession,
   PermissionOption,
   ServerWarmupState,
@@ -222,6 +223,17 @@ const FORM_ROWS = 100;
  * enough because the key is a client-minted UUID, unique per tap.
  */
 const START_IDEMPOTENCY_SCOPE = "session-start";
+
+/**
+ * What makes two sweeps' readings the same turn state. The evidence time counts,
+ * so a turn that ended and another that started between sweeps is a change; a
+ * reading dated by the sweep itself (a screen, an `unknown`) moves every time
+ * and is not.
+ */
+function turnKey(turn: ExternalTurn | null): string {
+  if (!turn) return "none";
+  return `${turn.state}:${turn.updatedAt === turn.observedAt ? "" : turn.updatedAt}`;
+}
 
 const RawKeySchema = z.object({
   action: z.enum(["escape", "up", "down", "left", "right", "tab", "shift_tab", "enter"]),
@@ -859,32 +871,60 @@ export class SessionHandlers {
   }
 
   private livenessBaselined = false;
+  private lastScan = 0;
+  private appliedScan = 0;
+  /** Pids terminate dropped, each with the last scan that had started by then. */
+  private readonly droppedPids = new Map<number, number>();
 
-  private liveExternalConversationIds(): Set<string> {
-    const ids = new Set<string>();
-    for (const d of this.sessionStore.externalProcesses()) {
-      if (d.conversationId) ids.add(d.conversationId);
-    }
-    return ids;
+  /**
+   * Store what a scan found, and return it, or null when a later-started scan
+   * was applied first. `scan` is the `++lastScan` taken when the reading began.
+   * A process dropped since then is left out: the scan may have seen it alive.
+   */
+  private applyScan(scan: number, found: DiscoveredProcess[]): DiscoveredProcess[] | null {
+    if (scan < this.appliedScan) return null;
+    this.appliedScan = scan;
+    const current = found.filter((d) => scan > (this.droppedPids.get(d.pid) ?? 0));
+    this.changeDiscovered(() => this.sessionStore.setDiscovered(current));
+    return current;
   }
 
   /**
-   * Discovery only runs on request, so nothing else tells a client that an
-   * external conversation's process started or exited. Compare each sweep with
-   * the previous one and push the difference. The first sweep has no previous
-   * one, so it announces nothing.
+   * Change the discovered processes and push what that changed, since nothing
+   * else tells a client that an external process started, exited or moved to
+   * another turn state. Every change must come through here: one made directly
+   * on the store would be swallowed. The first sweep has nothing to compare
+   * against, so it announces nothing.
    */
-  private announceLivenessChanges(before: Set<string>): void {
-    const after = this.liveExternalConversationIds();
+  private changeDiscovered(change: () => void): void {
+    const before = this.sessionStore.externalTurns();
+    change();
+    const after = this.sessionStore.externalTurns();
     if (this.livenessBaselined) {
-      for (const id of after) if (!before.has(id)) this.broadcastLiveness(id, "alive");
-      for (const id of before) if (!after.has(id)) this.broadcastLiveness(id, "gone");
+      for (const [conversationId, externalTurn] of after) {
+        const previous = before.get(conversationId);
+        if (previous === undefined) {
+          this.broadcastLiveness(conversationId, "alive");
+        } else if (turnKey(previous) !== turnKey(externalTurn)) {
+          this.wsHub.broadcast({ type: "external_turn_changed", conversationId, externalTurn });
+        }
+      }
+      for (const id of before.keys()) if (!after.has(id)) this.broadcastLiveness(id, "gone");
     }
     this.livenessBaselined = true;
   }
 
   private broadcastLiveness(conversationId: string, processLiveness: "alive" | "gone"): void {
-    const meta = this.deps.cache()?.getMetaById(conversationId);
+    let meta: ReturnType<ConversationCache["getMetaById"]> | undefined;
+    try {
+      meta = this.deps.cache()?.getMetaById(conversationId);
+    } catch (err) {
+      // The frame works without it, and terminate has already killed the process.
+      this.log.warn(
+        `[discovery] cache read failed: ${err instanceof Error ? err.message : String(err)}`,
+        { event: "session.liveness_meta_failed", conversationId },
+      );
+    }
     this.wsHub.broadcast({
       type: "conversation_updated",
       conversationId,
@@ -911,10 +951,9 @@ export class SessionHandlers {
     let flight!: Promise<DiscoveredProcess[]>;
     flight = (async (): Promise<DiscoveredProcess[]> => {
       try {
-        const discovered = await this.discoverExternalProcesses();
-        const before = this.liveExternalConversationIds();
-        this.sessionStore.setDiscovered(discovered);
-        this.announceLivenessChanges(before);
+        const scan = ++this.lastScan;
+        const discovered = this.applyScan(scan, await this.discoverExternalProcesses());
+        if (!discovered) return this.sessionStore.externalProcesses();
         this.discoveryCache = { entries: discovered, fetchedAt: Date.now() };
         return discovered;
       } catch (err) {
@@ -3575,8 +3614,8 @@ export class SessionHandlers {
     sessionId: string,
     action: ExternalAction,
   ): Promise<OwnerResolution> {
-    const discovered = await this.discoverExternalProcesses();
-    this.sessionStore.setDiscovered(discovered);
+    const scan = ++this.lastScan;
+    this.applyScan(scan, await this.discoverExternalProcesses());
     this.discoveryCache = null;
 
     const discSession = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
@@ -3819,8 +3858,10 @@ export class SessionHandlers {
     }
 
     // Drop the row now rather than waiting for the next discovery pass, so
-    // every client's list loses the session as soon as it is gone.
-    this.sessionStore.dropDiscovered(pid);
+    // every client's list loses the session as soon as it is gone. Recorded,
+    // so a scan that began while the process was alive cannot undo it.
+    this.droppedPids.set(pid, this.lastScan);
+    this.changeDiscovered(() => this.sessionStore.dropDiscovered(pid));
     this.discoveryCache = null;
     this.wsHub.broadcast({
       type: "session_list",
