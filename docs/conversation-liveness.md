@@ -21,7 +21,7 @@ With no client connected the timer does no work.
 
 Scans can overlap, because terminate and adopt make their own.
 Each is numbered when it starts, and one that finishes after a later-started scan was applied is dropped, so an older reading never replaces a newer one.
-Terminating a session sends `gone` at once, unless another process still runs the same conversation, and a sweep that began before the process died cannot bring the row back.
+Terminating a session sends `gone` at once, unless another process still runs the same conversation, and a scan that began before the process died leaves that process out, so it cannot bring the row back.
 
 `external_turn_changed` comes from the same comparison, so it can trail the agent by up to 15 s.
 It is sent when `state` changes, or when the same state has newer evidence (one turn ended and another started between two sweeps).
