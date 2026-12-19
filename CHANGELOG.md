@@ -1,3 +1,9 @@
+## [1.175.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.174.0...v1.175.0) (2026-12-19)
+
+### Features
+
+* **mcp:** let a terminal Claude session hand itself over to Threadbase ([#1320](https://github.com/RonenMars/threadbase-streamer/issues/1320)) ([d166822](https://github.com/RonenMars/threadbase-streamer/commit/d16682211683a7ec51b77559a435e118615d3e8c))
+
 ## [1.174.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.173.0...v1.174.0) (2026-12-19)
 
 ### Features
