@@ -1078,6 +1078,11 @@ cmd_deploy() {
 
   cd "$REPO_ROOT"
   ensure_native_modules_match_node
+
+  # The MCP end-to-end tests launch dist/cli.cjs.
+  log "building"
+  npm run build
+
   if [[ "$force" == "--force" || "$skip_tests" == 1 ]]; then
     warn "skipping lint + tests"
   else
@@ -1085,9 +1090,6 @@ cmd_deploy() {
     npm run lint
     npm test
   fi
-
-  log "building"
-  npm run build
 
   local sha
   sha="$(git rev-parse --short HEAD)"

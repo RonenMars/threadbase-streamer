@@ -6,6 +6,13 @@ import { join, resolve } from "node:path";
 const deployScript = readFileSync(resolve(import.meta.dirname, "../scripts/deploy.sh"), "utf8");
 
 describe("POSIX deploy script", () => {
+  it("builds the CLI before running the tests that launch it", () => {
+    const deploy = deployScript.slice(deployScript.indexOf("cmd_deploy() {"));
+    const build = deploy.indexOf("npm run build");
+    expect(build).toBeGreaterThan(-1);
+    expect(deploy.indexOf("npm test")).toBeGreaterThan(build);
+  });
+
   // `cp -r src dst` copies the source INTO dst when dst already exists, so an
   // unguarded copy nested another copy at dst/$mod/$mod on every deploy after
   // the first. deploy.ps1 had the same defect for node-pty; this loop covers
