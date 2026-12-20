@@ -971,6 +971,71 @@ program
       }),
   )
   .addCommand(
+    new Command("profile")
+      .description("Locally approved launch profiles for workspace panes")
+      .addCommand(
+        new Command("add")
+          .argument("<id>", "Profile id, e.g. metro-dev")
+          .argument("<command...>", "After --: /absolute/executable [args...]")
+          .description(
+            "Approve a command for workspace panes (re-adding an id makes a new revision)",
+          )
+          .requiredOption("--label <label>", "Display name, e.g. Metro")
+          .requiredOption("--role <role>", "dev-server, test, logs or terminal")
+          .option("--cwd <subdir>", "Start directory relative to the workspace's project")
+          .option("--db <path>", "runtime.db path (default: ~/.threadbase/runtime.db)")
+          .action(async (id: string, command: string[], opts) => {
+            const { runProfileAdd } = await import("./workspaces");
+            const { RuntimeStore, resolveRuntimeDbPath } = await import("../src/db/runtime-store");
+            const { WorkspacesRepository } = await import("../src/workspaces/repository");
+            const store = RuntimeStore.open(resolveRuntimeDbPath(opts.db));
+            const repo = new WorkspacesRepository(store.getDatabase());
+            const code = runProfileAdd(id, command, opts, {
+              log: { info: (m) => console.log(m), error: (m) => console.error(m) },
+              save: (input) => repo.upsertProfile(input),
+            });
+            store.close();
+            process.exit(code);
+          }),
+      )
+      .addCommand(
+        new Command("list")
+          .description("Show approved launch profiles, with what each runs")
+          .option("--db <path>", "runtime.db path (default: ~/.threadbase/runtime.db)")
+          .action(async (opts) => {
+            const { RuntimeStore, resolveRuntimeDbPath } = await import("../src/db/runtime-store");
+            const { WorkspacesRepository } = await import("../src/workspaces/repository");
+            const store = RuntimeStore.open(resolveRuntimeDbPath(opts.db));
+            const rows = new WorkspacesRepository(store.getDatabase()).listProfiles();
+            store.close();
+            if (rows.length === 0) console.log("No approved launch profiles.");
+            for (const p of rows) {
+              console.log(
+                `${p.id}  r${p.revision}  ${p.role}  ${p.label}  cwd ./${p.cwdSubdir}  ` +
+                  JSON.stringify([p.executable, ...p.args]),
+              );
+            }
+          }),
+      )
+      .addCommand(
+        new Command("revoke")
+          .argument("<id>")
+          .description(
+            "Stop a profile from being launched or restarted; running panes are not touched",
+          )
+          .option("--db <path>", "runtime.db path (default: ~/.threadbase/runtime.db)")
+          .action(async (id: string, opts) => {
+            const { RuntimeStore, resolveRuntimeDbPath } = await import("../src/db/runtime-store");
+            const { WorkspacesRepository } = await import("../src/workspaces/repository");
+            const store = RuntimeStore.open(resolveRuntimeDbPath(opts.db));
+            const ok = new WorkspacesRepository(store.getDatabase()).revokeProfile(id);
+            store.close();
+            console.log(ok ? `Revoked profile ${id}.` : `No approved profile: ${id}`);
+            if (!ok) process.exitCode = 1;
+          }),
+      ),
+  )
+  .addCommand(
     new Command("revoke")
       .argument("<grantId>")
       .description("End a workspace grant now; workspaces keep running")

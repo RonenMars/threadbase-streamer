@@ -100,6 +100,7 @@ import type {
   WSMessage,
 } from "../../types";
 import { saveUploadFile } from "../../uploads";
+import { canonicalizeProjectPath } from "../../utils/canonicalizeProjectPath";
 import type { WSHub } from "../../ws-hub";
 import { MAX_OUTPUT_LINES } from "../output-lines";
 import {
@@ -2520,6 +2521,72 @@ export class SessionHandlers {
     opts: { delete?: boolean } = {},
   ): Promise<void> {
     await this.handleStopSession(sessionId, res, { signal: "SIGKILL", delete: opts.delete });
+  }
+
+  /**
+   * The resume collision probe, for a conversation about to be resumed
+   * somewhere other than this streamer's PTYs (a tmux Workspaces pane). Same
+   * signals as `resumeSession`, with no `force`: a live PTY here, a Codex
+   * rollout held open, a recently written transcript, a discovered process
+   * resuming the id. Also refuses a conversation from another project, since
+   * the agent resumes by its working directory.
+   */
+  async workspaceResumeGuard(input: {
+    provider: ProviderName;
+    conversationId: string;
+    projectPath: string;
+  }): Promise<
+    | { ok: true }
+    | {
+        ok: false;
+        code: "CONVERSATION_BUSY" | "CONVERSATION_NOT_FOUND" | "CONVERSATION_PROJECT_MISMATCH";
+        reason?: string;
+      }
+  > {
+    const id = input.conversationId;
+    if (this.ptyManager.hasSession(id) || this.sessionStore.ownsConversation(id)) {
+      return { ok: false, code: "CONVERSATION_BUSY", reason: "MANAGED_SESSION" };
+    }
+    const target = await this.deps.resolveConversationTarget(id);
+    if (!target.ok) return { ok: false, code: "CONVERSATION_NOT_FOUND" };
+    if (target.provider !== input.provider) {
+      return { ok: false, code: "CONVERSATION_NOT_FOUND", reason: "PROVIDER_MISMATCH" };
+    }
+    if (
+      canonicalizeProjectPath(target.projectPath) !== canonicalizeProjectPath(input.projectPath)
+    ) {
+      return { ok: false, code: "CONVERSATION_PROJECT_MISMATCH" };
+    }
+    if (target.provider === CODEX_CLI_PROVIDER && target.historyPath) {
+      if (await findRolloutOwner(target.historyPath)) {
+        return { ok: false, code: "CONVERSATION_BUSY", reason: "CODEX_SESSION_ACTIVE" };
+      }
+    }
+    let discovered: DiscoveredProcess[] = [];
+    try {
+      discovered = await Promise.race([
+        this.refreshDiscovery(),
+        new Promise<DiscoveredProcess[]>((resolve) =>
+          setTimeout(() => resolve([]), RESUME_DISCOVERY_TIMEOUT_MS).unref?.(),
+        ),
+      ]);
+    } catch {
+      // Best effort, as in resumeSession: jsonl_mtime still applies.
+    }
+    const busy = conversationBusy({
+      conversationId: target.historyId,
+      jsonlPath: target.jsonlPath,
+      discovered,
+      windowMs: resolveResumeBusyWindowMs(),
+      selfPtyEndedAt: this.selfPtyEndedAt.get(id) ?? null,
+    });
+    if (busy.busy) {
+      this.log.info(`[workspaces] resume busy ${id.slice(0, 8)} (${busy.detectedBy.join(",")})`, {
+        detectedBy: busy.detectedBy,
+      });
+      return { ok: false, code: "CONVERSATION_BUSY", reason: busy.detectedBy.join(",") };
+    }
+    return { ok: true };
   }
 
   /**

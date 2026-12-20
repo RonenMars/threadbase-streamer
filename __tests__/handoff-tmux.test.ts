@@ -65,6 +65,18 @@ describe("openTmuxWindow", () => {
     expect(envs.every((e) => e === opts.env)).toBe(true);
   });
 
+  it("escapes a project path and window name so tmux formats cannot run a command", async () => {
+    scriptTmux({ "new-window": { stdout: "%9\n" }, "display-message": { stdout: "0\n" } });
+    await openTmuxWindow("/opt/tmux", {
+      ...opts,
+      name: "x#(id)-abc",
+      cwd: "/work/x#(touch y)#{pane_id}",
+    });
+    const args = calls[1];
+    expect(args[args.indexOf("-n") + 1]).toBe("x##(id)-abc");
+    expect(args[args.indexOf("-c") + 1]).toBe("/work/x##(touch y)##{pane_id}");
+  });
+
   it("adds a window to an existing session", async () => {
     scriptTmux({ "new-window": { stdout: "%8\n" }, "display-message": { stdout: "0\n" } });
     await openTmuxWindow("/opt/tmux", opts);

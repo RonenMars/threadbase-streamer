@@ -1,5 +1,6 @@
 import { buildFlagArgs, type ClaudeFlagValues, withAdditionalDirs } from "../claude-flags";
 import {
+  type CLAUDE_CODE_PROVIDER,
   CODEX_CLI_PROVIDER,
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
@@ -52,4 +53,35 @@ export function handoffArgv(
         ...buildFlagArgs(withAdditionalDirs(claudeFlags, session.additionalPaths)),
       ];
   }
+}
+
+/**
+ * The agent's own argv (executable excluded) for a NEW conversation at a
+ * terminal: `handoffArgv`'s fresh-start counterpart, with the same omissions.
+ * Only Claude and Codex: those are the providers whose conversation id a
+ * terminal launch can be bound to by exact process evidence afterwards
+ * (Claude's `~/.claude/sessions/<pid>.json`, Codex's open rollout).
+ *
+ * Claude gets `--session-id` exactly as the streamer's own PTY start does, so
+ * the transcript name is known before the first prompt; it is still bound only
+ * once the session registry confirms it.
+ */
+export function freshTerminalArgv(
+  session: HandoffSession & { provider: typeof CLAUDE_CODE_PROVIDER | typeof CODEX_CLI_PROVIDER },
+  claudeSessionId: string | undefined,
+  claudeFlags: ClaudeFlagValues | undefined,
+): string[] {
+  if (session.provider === CODEX_CLI_PROVIDER) {
+    return [
+      "--cd",
+      session.projectPath,
+      ...(session.additionalPaths ?? []).flatMap((d) => ["--add-dir", d]),
+    ];
+  }
+  return [
+    ...(claudeSessionId ? ["--session-id", claudeSessionId] : []),
+    ...(session.model ? ["--model", session.model] : []),
+    ...(session.effort ? ["--effort", session.effort] : []),
+    ...buildFlagArgs(withAdditionalDirs(claudeFlags, session.additionalPaths)),
+  ];
 }

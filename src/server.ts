@@ -3184,6 +3184,12 @@ export class StreamerServer {
       runtimeStore: () => this.runtimeStore,
       browseRoot: () => this.browseRoot,
       browseUnrestricted: () => this.featureFlags.unrestrictedBrowse,
+      claudeFlags: () => this.claudeFlags,
+      agentDefaults: () => {
+        const { model, effort } = this.spawnFlagOverrides();
+        return { model, effort };
+      },
+      conversationGuard: (input) => this.sessionHandlers.workspaceResumeGuard(input),
     });
     return this.workspaceService;
   }

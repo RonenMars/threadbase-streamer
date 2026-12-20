@@ -105,6 +105,9 @@ describe("requiredCapability", () => {
     expect(requiredCapability("/api/workspaces", "GET")).toBe("session:control");
     expect(requiredCapability("/api/workspaces", "POST")).toBe("session:control");
     expect(requiredCapability("/api/workspaces/abc", "GET")).toBe("session:control");
+    expect(requiredCapability("/api/workspaces/abc/panes/p/screen", "GET")).toBe("session:control");
+    expect(requiredCapability("/api/workspace-profiles", "GET")).toBe("session:control");
+    expect(requiredCapability("/api/workspace-operations/op1", "GET")).toBe("session:control");
   });
 
   // The security-critical default. A route nobody classified must be
