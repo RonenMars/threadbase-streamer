@@ -71,6 +71,22 @@ describe("AgentRunsRepository", () => {
     expect(latest("older")).toBe("e");
   });
 
+  it("skips a deleted latest session and keeps one that was ended without delete", () => {
+    const add = (sessionId: string, conversationId: string, createdAt: number) =>
+      repo.insert(run({ sessionId, conversationId, createdAt, retryKey: sessionId }));
+    add("a", "a", 1);
+    add("b", "a", 2);
+    add("c", "b", 3);
+    repo.recordStatus("c", "ended");
+
+    const surviving = (present: string[]) =>
+      repo.survivingLatestForConversation("a", (id) => present.includes(id))?.sessionId;
+
+    expect(surviving(["a", "b", "c"])).toBe("c");
+    expect(surviving(["a", "b"])).toBe("b");
+    expect(surviving(["a"])).toBe("a");
+  });
+
   it("lists the sessions still open and leaves out an ended one", () => {
     repo.insert(run());
     repo.insert(run({ sessionId: "s2", retryKey: "key-2" }));

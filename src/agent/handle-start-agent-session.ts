@@ -38,7 +38,7 @@ export interface StartAgentSessionDeps {
   resolveProjectPath: (path: string) => Promise<string>;
   agentRuns: Pick<
     AgentRunsRepository,
-    "insert" | "findByRetryKey" | "remove" | "get" | "latestForConversation"
+    "insert" | "findByRetryKey" | "remove" | "get" | "survivingLatestForConversation"
   >;
   conversationWriter?: Pick<ConversationWriter, "appendUserTurn" | "readTurns">;
 }
@@ -172,10 +172,13 @@ export async function handleStartAgentSession(
 
   const sessionId = nanoid();
   // Resuming a conversation that was already resumed carries on from its latest
-  // session, or everything said there would be left out of the history.
+  // session, or everything said there would be left out of the history. A
+  // deleted latest session is skipped: its JSONL is gone, so the walk continues
+  // from the newest session in the chain whose transcript is still there.
   const resumedId = requestedConversationId
-    ? (deps.agentRuns.latestForConversation(requestedConversationId)?.sessionId ??
-      requestedConversationId)
+    ? (deps.agentRuns.survivingLatestForConversation(requestedConversationId, (id) =>
+        existsSync(join(deps.conversationsDir, `${id}.jsonl`)),
+      )?.sessionId ?? requestedConversationId)
     : null;
   const conversationId = resumedId ?? sessionId;
 

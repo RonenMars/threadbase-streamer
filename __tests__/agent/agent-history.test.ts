@@ -16,6 +16,10 @@ vi.mock("../../src/agent/agent-client", () => ({
     sendUserInput: async (_id: string, signal: unknown) => void sent.signals.push(signal),
     endSession: async () => undefined,
     getSessionStage: async () => "done",
+    readCatalogue: async () => ({
+      flows: ["flow-a", "flow-b", "flow-c"].map((name) => ({ name, steps: [] })),
+      roles: [],
+    }),
   }),
 }));
 vi.mock("../../src/process-discovery", () => ({
@@ -39,7 +43,14 @@ describe("the history sent with a multi-agent turn", () => {
       body: JSON.stringify(body),
     });
     expect(res.status).toBeLessThan(300);
-    return (await res.json()) as { sessionId: string; turnId: string };
+    return (await res.json()) as { sessionId: string; conversationId: string; turnId: string };
+  };
+
+  const get = async (path: string) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      headers: { Authorization: `Bearer ${API_KEY}` },
+    });
+    return { status: res.status, body: (await res.json()) as any };
   };
 
   let seq = 0;
@@ -96,6 +107,7 @@ describe("the history sent with a multi-agent turn", () => {
       cacheDir: join(tmpBase, "cache"),
       scanProfiles: [{ id: "test", label: "Test", configDir: tmpBase, enabled: true, emoji: "🧪" }],
     });
+    (server as any).checkSessionStartRateLimit = () => true;
     await server.listen(0, { awaitReady: true });
     baseUrl = `http://localhost:${server.port}`;
   });
@@ -174,5 +186,126 @@ describe("the history sent with a multi-agent turn", () => {
       ["user", "third question"],
       ["assistant", "third answer"],
     ]);
+  });
+
+  it("skips a deleted latest session when the original conversation is resumed", async () => {
+    const startFlow = async (
+      flow: string,
+      message: string,
+      answer: string,
+      conversationId?: string,
+    ) => {
+      const started = await post("/api/sessions/start", {
+        flow,
+        message,
+        ...(conversationId && { conversationId }),
+      });
+      const history = lastHistory();
+      await end(started.sessionId, started.turnId, {
+        type: "agent_output",
+        stage: "done",
+        payload: { content: answer },
+      });
+      return { ...started, history };
+    };
+
+    const first = await startFlow("flow-a", "first question", "first answer");
+    const second = await startFlow("flow-b", "second question", "second answer", first.sessionId);
+    const third = await startFlow("flow-c", "third question", "third answer", first.sessionId);
+
+    const deleted = await fetch(`${baseUrl}/api/sessions/${third.sessionId}/stop?delete=true`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(deleted.status).toBe(200);
+
+    const original = await get(`/api/conversations/${first.sessionId}`);
+    expect(original.status).toBe(200);
+    expect(original.body.meta.flow).toMatchObject({ name: "flow-b" });
+
+    const resumed = await startFlow(
+      "flow-a",
+      "after delete",
+      "after delete answer",
+      first.sessionId,
+    );
+    expect(resumed.conversationId).toBe(second.sessionId);
+    expect(resumed.history).toEqual([
+      ["user", "first question"],
+      ["assistant", "first answer"],
+      ["user", "second question"],
+      ["assistant", "second answer"],
+    ]);
+
+    const surviving = await get(`/api/conversations/${resumed.conversationId}`);
+    expect(surviving.status).toBe(200);
+    expect(
+      surviving.body.messages.map((m: { role: string; text: string }) => [m.role, m.text]),
+    ).toEqual([
+      ["user", "second question"],
+      ["assistant", "second answer"],
+    ]);
+  });
+
+  it("still carries on from a latest session that was ended without delete", async () => {
+    const first = await start("first question", "first answer");
+    const second = await start("second question", "second answer", first.sessionId);
+    const stopped = await fetch(`${baseUrl}/api/sessions/${second.sessionId}/stop`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(stopped.status).toBe(200);
+
+    const resumed = await post("/api/sessions/start", {
+      flow: "default",
+      message: "after stop",
+      conversationId: first.sessionId,
+    });
+    expect(resumed.conversationId).toBe(second.sessionId);
+    expect(lastHistory()).toEqual([
+      ["user", "first question"],
+      ["assistant", "first answer"],
+      ["user", "second question"],
+      ["assistant", "second answer"],
+    ]);
+  });
+
+  it("still 404s a resume of a deleted conversation, and of the deleted latest session by its own id", async () => {
+    const first = await start("first question", "first answer");
+    const latest = await start("second question", "second answer", first.sessionId);
+
+    const deleteLatest = await fetch(
+      `${baseUrl}/api/sessions/${latest.sessionId}/stop?delete=true`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({}),
+      },
+    );
+    expect(deleteLatest.status).toBe(200);
+    const resumeDeletedLatest = await fetch(`${baseUrl}/api/sessions/start`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ flow: "default", conversationId: latest.sessionId }),
+    });
+    expect(resumeDeletedLatest.status).toBe(404);
+
+    const deleteOriginal = await fetch(
+      `${baseUrl}/api/sessions/${first.sessionId}/stop?delete=true`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({}),
+      },
+    );
+    expect(deleteOriginal.status).toBe(200);
+    const resumeDeletedOriginal = await fetch(`${baseUrl}/api/sessions/start`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ flow: "default", conversationId: first.sessionId }),
+    });
+    expect(resumeDeletedOriginal.status).toBe(404);
   });
 });
