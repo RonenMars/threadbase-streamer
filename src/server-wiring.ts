@@ -27,6 +27,7 @@ import type { RelayState } from "./relay/connector";
 import type { ScannerManager } from "./scanner-manager";
 import type { Prompt } from "./schemas/prompt.schema";
 import type { CacheIntegrityMonitor } from "./services/cache-integrity/cacheIntegrityMonitor";
+import { isSubagentPath } from "./services/conversations/classification";
 import type {
   ConversationWatcher,
   ConversationWatcherEvents,
@@ -290,7 +291,14 @@ export function createConversationWatcherEvents(
       // Nobody is tailing it yet — if an external agent is actively writing
       // it, attach a tail so its transcript is pushed instead of silently
       // waiting for the client to poll.
-      if (!tailed) deps.externalTailManager().maybeAttachExternalTail(filePath);
+      if (!tailed) {
+        deps.externalTailManager().maybeAttachExternalTail(filePath);
+        // The tail starts at EOF. Index a new child now so its first write
+        // triggers subagents_changed even if it never appends another line.
+        if (isSubagentPath(filePath) && !deps.cache()?.getIdByFilePath(filePath)) {
+          deps.trackCacheWrite(deps.scannerManager.reconcileStaleFilesFromDisk([filePath]));
+        }
+      }
       deps.externalTailManager().sweepIdleExternalTails();
       // Upsert-or-leave: a change event NEVER deletes the cache row (skipIfTailed).
       // This same append also drives the live-tail watcher's updateFromLines
