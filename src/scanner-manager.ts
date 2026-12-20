@@ -875,7 +875,7 @@ export class ScannerManager {
   // live-path set, and deletions already have their own path (onFileDeleted ->
   // invalidateByFilePath). New projects still arrive via the HDD-freshness
   // "full" mode.
-  private async reconcileStaleFilesFromDisk(paths: string[]): Promise<void> {
+  async reconcileStaleFilesFromDisk(paths: string[]): Promise<void> {
     const cache = this.deps.cache();
     if (!cache) return;
     const scanner = await this.get(true);

@@ -50,6 +50,10 @@ const spawnSource = z.object({
   }),
 });
 
+export function isSubagentPath(filePath: string): boolean {
+  return /[/\\]subagents[/\\][^/\\]+\.jsonl$/.test(filePath);
+}
+
 export class ConversationClassifier {
   readonly state = createJsonlParseState();
   hasMessages = false;
@@ -101,7 +105,7 @@ export class ConversationClassifier {
     }
     // Its identity is the directory, never a line, so the first message settles it.
     if (this.provider === COPILOT_PROVIDER) this.sawIdentity = true;
-    this.isSubagent = /[/\\]subagents[/\\][^/\\]+\.jsonl$/.test(filePath);
+    this.isSubagent = isSubagentPath(filePath);
     if (this.isSubagent) {
       const parts = filePath.split(/[/\\]/);
       const subIdx = parts.lastIndexOf("subagents");
