@@ -1,3 +1,9 @@
+## [1.177.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.177.2...v1.177.3) (2026-12-20)
+
+### Bug Fixes
+
+* **conversations:** push the sub-agent count on the first write ([#1487](https://github.com/RonenMars/threadbase-streamer/issues/1487)) ([04c49c6](https://github.com/RonenMars/threadbase-streamer/commit/04c49c6659912b565e9ebe3f3a47702a77312c25))
+
 ## [1.177.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.177.1...v1.177.2) (2026-12-20)
 
 ### Bug Fixes
