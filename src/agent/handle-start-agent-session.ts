@@ -36,7 +36,10 @@ export interface StartAgentSessionDeps {
   agentConfig: AgentConfig;
   /** Resolves a body `path` the way a PTY start does; throws when it is not allowed. */
   resolveProjectPath: (path: string) => Promise<string>;
-  agentRuns: Pick<AgentRunsRepository, "insert" | "findByRetryKey" | "remove" | "get">;
+  agentRuns: Pick<
+    AgentRunsRepository,
+    "insert" | "findByRetryKey" | "remove" | "get" | "latestForConversation"
+  >;
   conversationWriter?: Pick<ConversationWriter, "appendUserTurn" | "readTurns">;
 }
 
@@ -168,7 +171,13 @@ export async function handleStartAgentSession(
   }
 
   const sessionId = nanoid();
-  const conversationId = requestedConversationId ?? sessionId;
+  // Resuming a conversation that was already resumed carries on from its latest
+  // session, or everything said there would be left out of the history.
+  const resumedId = requestedConversationId
+    ? (deps.agentRuns.latestForConversation(requestedConversationId)?.sessionId ??
+      requestedConversationId)
+    : null;
+  const conversationId = resumedId ?? sessionId;
 
   // The first message rides on the start (one Temporal call), so it is
   // measured here, before anything is recorded.
@@ -177,9 +186,7 @@ export async function handleStartAgentSession(
     firstInput = {
       turnId: nanoid(),
       prompt: message,
-      conversationHistory: requestedConversationId
-        ? await readAgentHistory(requestedConversationId, deps)
-        : [],
+      conversationHistory: resumedId ? await readAgentHistory(resumedId, deps) : [],
     };
     const measurement = measureSignalPayload(firstInput, deps.agentConfig.payload.limitBytes);
     if (measurement.exceedsLimit) {
