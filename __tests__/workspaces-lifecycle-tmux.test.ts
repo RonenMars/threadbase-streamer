@@ -179,9 +179,11 @@ describe.skipIf(!TMUX)("tmux workspace process lifecycle on a real tmux server",
     expect(pane?.capabilities).toMatchObject({ screen: true, close: true, restart: false });
     expect(r.body.workspace.state).toBe("active");
     expect(tmux("list-windows", "-a", "-F", "#{window_name}").trim().split("\n")).toHaveLength(2);
-    expect(
-      tmux("list-panes", "-a", "-F", "#{@threadbase_pane_id} #{pane_current_command}"),
-    ).toContain(`${r.body.paneId} sleep`);
+    const paneCmd = () =>
+      tmux("list-panes", "-a", "-F", "#{@threadbase_pane_id} #{pane_current_command}");
+    const launched = `${r.body.paneId} sleep`;
+    for (let i = 0; i < 40 && !paneCmd().includes(launched); i++) await sleep(50);
+    expect(paneCmd()).toContain(launched);
 
     // The same operation id again answers from the receipt: no second window.
     const again = await svc.launch(DEVICE, ws.id, req);
