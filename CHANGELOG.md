@@ -1,3 +1,9 @@
+## [1.177.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.177.1...v1.177.2) (2026-12-20)
+
+### Bug Fixes
+
+* **deploy:** build the CLI before running tests ([#1486](https://github.com/RonenMars/threadbase-streamer/issues/1486)) ([ad29602](https://github.com/RonenMars/threadbase-streamer/commit/ad29602f3951f59c0b3ec9d0839ce616d658c232))
+
 ## [1.177.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.177.0...v1.177.1) (2026-12-20)
 
 ### Bug Fixes
