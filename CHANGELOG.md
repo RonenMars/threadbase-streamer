@@ -1,3 +1,9 @@
+## [1.177.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.177.0...v1.177.1) (2026-12-20)
+
+### Bug Fixes
+
+* **agent:** resume a conversation from its latest session ([#1482](https://github.com/RonenMars/threadbase-streamer/issues/1482)) ([a8495e7](https://github.com/RonenMars/threadbase-streamer/commit/a8495e7e527b1693b2be8efd6c851c6e1644f13b))
+
 ## [1.177.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.176.0...v1.177.0) (2026-12-19)
 
 ### Features
