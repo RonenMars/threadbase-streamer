@@ -37,6 +37,25 @@ export function bestEffort<T>(sessionId: string, action: string, fn: () => T): T
 /** The PTY permission draft, but the worker's gate is reported, not scraped. */
 export function signoffPromptDraft(sessionId: string, gate: PendingPermission): PromptDraft {
   const draft = permissionPromptDraft(sessionId, gate);
+  if (gate.agentQuestion) {
+    // The worker appends Stop. The app has its own stop control.
+    const options = draft.questions[0].options.slice(0, -1);
+    return {
+      ...draft,
+      title: "Question",
+      intent: "question",
+      questions: [
+        {
+          ...draft.questions[0],
+          header: "Question",
+          inputMode: options.length ? "single" : "text",
+          options,
+          allowOther: true,
+        },
+      ],
+      provenance: { source: "provider", confidence: "authoritative" },
+    };
+  }
   return {
     ...draft,
     questions: draft.questions.map((question) => ({
@@ -73,7 +92,10 @@ export function signoffAnswerAdapter(
     const selectedId = response?.optionIds?.[0];
     const optionIndex =
       prompt.questions[0]?.options.findIndex((option) => option.optionId === selectedId) ?? -1;
-    if (optionIndex < 0 || !gate.options[optionIndex]) return { ok: false, code: "unknown_option" };
+    const typed = gate.agentQuestion && !selectedId && response?.text?.trim();
+    if (!typed && (optionIndex < 0 || !gate.options[optionIndex])) {
+      return { ok: false, code: "unknown_option" };
+    }
     if (!agentClient) return { ok: false, code: "provider_error" };
     // A throw here is the registry's provider_error, with the prompt left open.
     // The registry let a note through only beside an option that accepts one.
@@ -138,6 +160,11 @@ export function showSignoffGate(
   sessionId: string,
   gate: PendingPermission,
 ): boolean {
+  // Keep the final option at its worker index for older permission clients.
+  if (gate.agentQuestion) {
+    const stop = gate.options.at(-1);
+    if (stop) stop.label = "Stop";
+  }
   const prior = deps.pendingPermission.get(sessionId);
   const fresh = !(prior?.agentTurnId && prior.gateId === gate.gateId);
   if (!fresh) {
@@ -159,7 +186,7 @@ export function showSignoffGate(
   const contentKey = permissionGateKey(gate);
   deps.pendingPermission.set(sessionId, gate);
   deps.pendingPermissionKey.set(sessionId, contentKey);
-  const { agentTurnId: _, promptId: __, ...card } = gate;
+  const { agentTurnId: _, promptId: __, agentQuestion: ___, ...card } = gate;
   deps.wsHub.broadcast({ type: "permission", sessionId, ...card, contentKey });
   return fresh;
 }

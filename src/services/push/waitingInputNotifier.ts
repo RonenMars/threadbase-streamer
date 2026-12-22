@@ -102,9 +102,11 @@ export interface GateAnswers {
  * buttons and the tap opens the app.
  */
 export function gateAnswers(gate: {
+  agentQuestion?: boolean;
   gateId: string;
   options: { label: string }[];
 }): GateAnswers | undefined {
+  if (gate.agentQuestion) return undefined;
   const allowOption = gate.options.findIndex((o) => o.label.trim() === "Yes");
   const denyOption = gate.options.findIndex((o) => /^No\b/.test(o.label.trim()));
   if (allowOption < 0 || denyOption < 0) return undefined;

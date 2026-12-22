@@ -165,6 +165,7 @@ export function reconcileRun(
       const step = cardStep(state, state.card);
       showSignoffGate(deps, sessionId, {
         prompt: state.card.question,
+        ...(state.card.intent === "question" && { agentQuestion: true }),
         // The worker's card has no note marks: the card already up keeps its own.
         options:
           open?.gateId === state.card.gateId

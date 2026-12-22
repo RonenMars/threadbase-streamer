@@ -547,7 +547,7 @@ describe("progress route: a card that needs the person sends a push", () => {
 
   const COPY = {
     decision: "needs your approval",
-    question: "2 options — paused until you pick one.",
+    question: "Paused until you answer.",
   };
   for (const intent of ["decision", "question"] as const) {
     it(`a ${intent} card sends one needs-you push, in fixed copy`, async () => {
@@ -560,6 +560,7 @@ describe("progress route: a card that needs the person sends a push", () => {
       const text = shown(send, 0);
       expect(text).toContain('"threadId":"needs-you"');
       expect(text).toContain(COPY[intent]);
+      if (intent === "question") expect(text).not.toContain("categoryId");
       for (const word of SECRET_WORDS) expect(text).not.toContain(word);
     });
   }

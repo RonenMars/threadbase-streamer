@@ -147,9 +147,17 @@ An event without them is relayed exactly as before, with none of the three field
 The session keeps the latest `flow`, `step` and `ending`, which `GET /api/sessions/:id` returns and a card replayed to a late subscriber carries.
 An `ending` is also written to the run's `agent_runs` row (`latest_turn_id`, `latest_ending`), so it survives a restart.
 
-A new `gate_open` sends the needs-you push: a `question` intent as "asked a question" with its option count, anything else as "needs your approval".
+A new `gate_open` sends the needs-you push: a `question` intent as "asked a question" without action buttons, anything else as "needs your approval".
 The push uses the notifier's fixed, localized copy and never carries the prompt, its options, the flow's name or a step's label.
 A `gate_open` sent again for the same gate sends nothing more; a new `gateId` sends a new push.
+
+### Agent questions
+
+A worker sends `gate_open` with `intent: "question"` and a final stop option.
+The registry prompt offers the suggestions with `allowOther: true` and uses text input when there are no suggestions.
+A nonblank text response to `POST /api/sessions/:id/prompt/answer` reaches the worker with `optionIndex: -1` and the original text.
+A suggested answer keeps its zero-based index.
+Older clients get a `permission` frame with the suggestions followed by Stop, or just Stop when there are no suggestions.
 
 ### Sign-off gates
 
@@ -168,7 +176,7 @@ The legacy route itself is unchanged: a second legacy answer is still forwarded 
 **A note beside an option.**
 The options a `gate_open` lists in `noteOptions` (those that send the work back, `retry` or `retry-stronger`) carry `acceptsNote: true`, on the `permission` card's option and on the prompt's option.
 Both answer routes accept an optional `text` beside the chosen option and forward it in the `gateAnswer` signal (`{ gateId, optionIndex, text }`), where it becomes the notes the step that runs again receives.
-Text beside an option without `acceptsNote`, which includes every option of a terminal session's gate, answers 400 `note_not_accepted` (`reason` on the legacy route, `code` on the contract route) and sends nothing; text with no option is refused as before.
+Text beside an option without `acceptsNote`, which includes every option of a terminal session's gate, answers 400 `note_not_accepted` (`reason` on the legacy route, `code` on the contract route) and sends nothing; decisions still require an option.
 A card read back from the run route after a restart does not carry `noteOptions` (the worker's `runState` card has none), so its options take no note.
 
 | Event | Prompt state | Reason |

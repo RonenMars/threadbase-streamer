@@ -92,6 +92,7 @@ export type PendingPermission = {
   occurrenceId?: string;
   /** Set on a multi-agent sign-off gate: the turn whose workflow takes the answer. */
   agentTurnId?: string;
+  agentQuestion?: boolean;
 } & RunRelay;
 
 /** The AskUserQuestion card currently broadcast for a session. */
