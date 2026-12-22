@@ -1,3 +1,9 @@
+## [1.179.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.178.0...v1.179.0) (2026-12-22)
+
+### Features
+
+* **agent:** validate submitted flow definitions before starting sessions ([#1498](https://github.com/RonenMars/threadbase-streamer/issues/1498)) ([a8d2857](https://github.com/RonenMars/threadbase-streamer/commit/a8d2857b124078be586f571d02ff86c7b57e4ea9))
+
 ## [1.178.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.177.3...v1.178.0) (2026-12-22)
 
 ### Features
