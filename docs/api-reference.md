@@ -10,7 +10,7 @@ With the `remoteMcp` flag on, the streamer also serves it at `POST /mcp`.
 | GET | `/api/flows` | The worker's flow catalogue, asked of a worker on each call: `{flows: [{name, version?, description?, steps}], roles: [{name, description?, mayAsk}]}`. 503 `FLOWS_UNAVAILABLE` when no worker that runs flows answers within 5 s; 400 `MULTI_AGENT_DISABLED` when `MULTI_AGENT_FLOW` is off. A success is what `/api/info` reports as `flows: true`; the field is present only while `MULTI_AGENT_FLOW` is on, false until a read succeeds in this process and false again after one fails. See [multi-agent-mode.md](multi-agent-mode.md) |
 | GET | `/api/sessions` | List active sessions; `?unfinishedIn=<folder>` lists that folder's multi-agent sessions whose latest run did not finish |
 | GET | `/api/sessions/:id` | Get a session |
-| POST | `/api/sessions/start` | Start a session |
+| POST | `/api/sessions/start` | Start a terminal session or [start a multi-agent session](#start-a-multi-agent-session) |
 | POST | `/api/sessions/resume` | Resume a conversation |
 | POST | `/api/sessions/:id/input` | Send input |
 | GET | `/api/sessions/:id/run` | A multi-agent session's latest run: steps, attempt records, open card and ending, read from the worker, or the stored ending marked `stale: true` when the worker cannot answer (see [multi-agent-mode.md](multi-agent-mode.md)) |
@@ -39,3 +39,27 @@ With the `remoteMcp` flag on, the streamer also serves it at `POST /mcp`.
 | PUT | `/api/config/claude-flags` | Update those flags; 403 while `--local-no-auth` is active (admin) |
 | GET | `/api/config/feature-flags` | Server feature flags: `{registry, values, sources}`. `registry[].id` matches `FEATURE_FLAGS` keys (not env names). Read-only — flags resolve at boot (admin) |
 | POST | `/api/pair/start` / `/api/pair/exchange` | Mobile pairing handshake |
+
+## Start a multi-agent session
+
+With `MULTI_AGENT_FLOW=true`, send either a registered `flow` name or a `definition` to `POST /api/sessions/start`.
+Sending both returns 400 `INVALID_BODY`. Omitting both starts a terminal session.
+
+For example, if `GET /api/flows` lists the role `worker`, you can submit this definition.
+
+```json
+{
+  "definition": {
+    "name": "review",
+    "steps": [{ "id": "check", "role": "worker", "instructions": "Review the changes." }]
+  },
+  "idempotencyKey": "review-1"
+}
+```
+
+A submitted definition can arrange existing roles and supply step instructions.
+It cannot change role settings such as tools or set `timeout` or `onTimeout`.
+If no worker can supply the catalogue, the streamer returns 503 `FLOWS_UNAVAILABLE`.
+An invalid definition returns 400 `INVALID_FLOW_DEFINITION` with a `faults` array containing every fault's `path`, `code` and `message`.
+Neither rejection creates a session or reserves the retry key, so you can correct the request and reuse the key.
+The worker checks the definition again when the session starts.
