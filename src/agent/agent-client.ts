@@ -81,7 +81,14 @@ export interface RunState {
   /** The checks a person overruled with "continue". */
   overruled: string[];
   /** The card waiting for an answer; the where-to-start card names attempt 0. */
-  card?: { step: string; attempt: number; gateId: string; question: string; options: string[] };
+  card?: {
+    intent?: "question";
+    step: string;
+    attempt: number;
+    gateId: string;
+    question: string;
+    options: string[];
+  };
   ending?: RunEnding;
 }
 

@@ -265,6 +265,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       const payload = event.payload as unknown as GateOpenPayload;
       const gate: PendingPermission = {
         prompt: payload.prompt,
+        ...(payload.intent === "question" && { agentQuestion: true }),
         ...(payload.detail ? { detail: payload.detail } : {}),
         options: payload.options.map((label, i) => ({
           index: i + 1,
@@ -283,15 +284,9 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         const pushSession = notifier && deps.sessionStore.get(sessionId, deps.ptyAttachedIds());
         if (pushSession) {
           const session = pushSession as Parameters<WaitingInputNotifier["onPrompt"]>[0];
-          const question = payload.intent === "question";
-          const kind = question ? "question" : "permission";
+          const kind = gate.agentQuestion ? "question" : "permission";
           void notifier.onPrompt(session, kind, false);
-          void notifier.onPrompt(
-            session,
-            kind,
-            true,
-            question ? { optionCount: payload.options.length } : {},
-          );
+          void notifier.onPrompt(session, kind, true);
         }
       }
       setStatus("waiting_input");

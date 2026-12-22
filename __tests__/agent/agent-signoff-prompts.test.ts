@@ -243,6 +243,87 @@ describe("multi-agent sign-off gates as prompts", () => {
     expect(await pendingPrompts(id)).toEqual([]);
   });
 
+  describe("agent questions", () => {
+    const ask = (id: string, turnId: string, suggestions: string[]) =>
+      progress(id, turnId, {
+        type: "gate_open",
+        stage: "processing",
+        payload: {
+          gateId: "ask",
+          intent: "question",
+          prompt: "Which database?",
+          options: [...suggestions, "Stop the run"],
+        },
+      });
+
+    it("accepts free text without treating Stop as a suggestion", async () => {
+      const { id, turnId } = await startTurn();
+      await ask(id, turnId, ["SQLite"]);
+      const prompt = await openPrompt(id);
+      expect(prompt.intent).toBe("question");
+      expect(prompt.questions[0]).toMatchObject({
+        inputMode: "single",
+        allowOther: true,
+        options: [{ label: "SQLite" }],
+      });
+      const res = await api(`/api/sessions/${id}/prompt/answer`, {
+        promptId: prompt.promptId,
+        revision: prompt.revision,
+        responses: [{ questionId: prompt.questions[0].questionId, text: "Postgres" }],
+        idempotencyKey: crypto.randomUUID(),
+      });
+      expect(res.status).toBe(200);
+      expect(sendGateAnswer).toHaveBeenCalledWith(turnId, {
+        gateId: "ask",
+        optionIndex: -1,
+        text: "Postgres",
+      });
+    });
+
+    it("restores the question on readback and sends the suggested answer by index", async () => {
+      const { id, turnId } = await startTurn();
+      getRunState.mockResolvedValueOnce({
+        flow: { name: "default" },
+        steps: [{ id: "dev", kind: "agent" }],
+        attempts: [],
+        overruled: [],
+        card: {
+          step: "dev",
+          attempt: 1,
+          gateId: "ask",
+          intent: "question",
+          question: "Which database?",
+          options: ["SQLite", "Postgres", "Stop the run"],
+        },
+      });
+      expect((await api(`/api/sessions/${id}/run`)).status).toBe(200);
+      const prompt = await openPrompt(id);
+      expect(prompt.intent).toBe("question");
+      expect((await contractAnswer(id, prompt, 1)).status).toBe(200);
+      expect(sendGateAnswer).toHaveBeenCalledWith(turnId, { gateId: "ask", optionIndex: 1 });
+    });
+
+    it.each([{ suggestions: [] }, { suggestions: ["SQLite"] }])(
+      "legacy Stop with $suggestions",
+      async ({ suggestions }) => {
+        const { id, turnId } = await startTurn();
+        await ask(id, turnId, suggestions);
+        const card = broadcast.mock.calls.map((c) => c[0]).find((m) => m.type === "permission");
+        expect(card.options.map((o: { label: string }) => o.label)).toEqual([
+          ...suggestions,
+          "Stop",
+        ]);
+        const prompt = await openPrompt(id);
+        expect(prompt.questions[0].inputMode).toBe(suggestions.length ? "single" : "text");
+        expect((await legacyAnswer(id, "ask", suggestions.length)).status).toBe(200);
+        expect(sendGateAnswer).toHaveBeenCalledWith(turnId, {
+          gateId: "ask",
+          optionIndex: suggestions.length,
+        });
+      },
+    );
+  });
+
   describe("a note beside an option that tries again (KTD17)", () => {
     // "Request changes" sends the work back, so it takes a note; Approve and Stop do not.
     const notedGate = (gateId: string) => ({

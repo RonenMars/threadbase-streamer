@@ -48,7 +48,9 @@ const attemptOf = (step: { id: string; attempt: number }): Attempt => `${step.id
 
 function runState() {
   const open = posted.filter((e) => e.type === "gate_open").at(-1);
-  const closed = open && posted.some((e) => e.type === "gate_closed");
+  const closed =
+    open &&
+    posted.some((e) => e.type === "gate_closed" && e.payload?.gateId === open.payload?.gateId);
   const steps = new Map<string, { id: string; kind: string }>();
   for (const e of posted) if (e.step) steps.set(e.step.id, { id: e.step.id, kind: e.step.kind });
   return {
@@ -63,6 +65,7 @@ function runState() {
         card: {
           step: open.step!.id,
           attempt: open.step!.attempt,
+          intent: open.payload?.intent,
           gateId: (open.payload as any).gateId,
           question: (open.payload as any).prompt,
           options: (open.payload as any).options,
@@ -197,11 +200,9 @@ describe("the recorded build-feature run", () => {
     expect(card.flow).toEqual(gate.flow);
     // Reading the run route while the card was open kept its note marks.
     const cards = early.frames.filter((f) => f.type === "permission");
-    expect(cards.at(-1).options.map((o: any) => o.acceptsNote ?? false)).toEqual([
-      false,
-      true,
-      false,
-    ]);
+    const decision = cards.filter((c) => c.gateId === card.gateId).at(-1);
+    expect(cards.at(-1).options.map((o: { label: string }) => o.label)).toEqual(["SQLite", "Stop"]);
+    expect(decision.options.map((o: any) => o.acceptsNote ?? false)).toEqual([false, true, false]);
 
     const fromFrames = (frames: any[]) =>
       frames

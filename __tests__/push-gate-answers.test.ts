@@ -29,6 +29,10 @@ describe("gateAnswers", () => {
     expect(gateAnswers(gate("Yes", "No"))).toEqual({ gateId: "g", allowOption: 0, denyOption: 1 });
   });
 
+  it("never turns an agent question with Yes and No suggestions into approval buttons", () => {
+    expect(gateAnswers({ ...gate("Yes", "No", "Stop"), agentQuestion: true })).toBeUndefined();
+  });
+
   it("never offers a persistent grant as Allow", () => {
     expect(gateAnswers(gate("Yes, and don't ask again for ls commands", "No"))).toBeUndefined();
   });
