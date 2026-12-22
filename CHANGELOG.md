@@ -1,3 +1,9 @@
+## [1.178.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.177.3...v1.178.0) (2026-12-22)
+
+### Features
+
+* **agent:** relay questions and typed answers for multi-agent runs ([#1496](https://github.com/RonenMars/threadbase-streamer/issues/1496)) ([18ee3f2](https://github.com/RonenMars/threadbase-streamer/commit/18ee3f242aa5f5c0cb0b39a59b964ce62268e32a))
+
 ## [1.177.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.177.2...v1.177.3) (2026-12-20)
 
 ### Bug Fixes
