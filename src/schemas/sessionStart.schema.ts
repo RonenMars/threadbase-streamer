@@ -22,7 +22,12 @@ export const AgentStartBodySchema = z
     /** Relative to the browse root; empty is the root itself, as the Browse screen sends. */
     path: z.string().optional(),
     flow: z.string().min(1).max(64).optional(),
-    definition: z.record(z.string(), z.unknown()).optional(),
+    // The flow validator must see every JSON key, including ones z.record drops.
+    definition: z
+      .custom<object>(
+        (value) => typeof value === "object" && value !== null && !Array.isArray(value),
+      )
+      .optional(),
     /** The first message, sent with the start as the session's first run. */
     message: z.string().min(1).optional(),
     idempotencyKey: z.string().min(1).max(200).optional(),

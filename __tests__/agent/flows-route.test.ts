@@ -193,12 +193,41 @@ describe("flow catalogue", () => {
     expect((await flowsField()).value).toBe(false);
   });
 
-  it("reads the catalogue before starting a submitted definition", async () => {
+  it("lets a corrected definition reuse a rejected start's retry key", async () => {
+    await boot(true);
+    const start = (role: string) =>
+      api("/api/sessions/start", {
+        path: "app",
+        definition: { name: "mine", steps: [{ id: "a", role }] },
+        idempotencyKey: "k-definition",
+      });
+    const runs = agentRunsFor((server as any).runtimeStore);
+    const rejected = await start("missing");
+    expect(rejected.status).toBe(400);
+    expect(rejected.body).toMatchObject({
+      code: "INVALID_FLOW_DEFINITION",
+      faults: [{ path: "steps[0].role", code: "UNKNOWN_ROLE" }],
+    });
+    expect(runs?.findByRetryKey("k-definition")).toBeNull();
+    expect(agent.startSession).not.toHaveBeenCalled();
+
+    expect((await start("worker")).status).toBe(200);
+    expect(runs?.findByRetryKey("k-definition")?.flowName).toBe("mine");
+    expect(agent.startSession).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a submitted definition when the worker cannot answer the catalogue", async () => {
     await boot(true);
     agent.readCatalogue.mockRejectedValueOnce(NO_WORKER);
     const definition = { name: "mine", steps: [{ id: "a", role: "worker" }] };
-    const res = await api("/api/sessions/start", { path: "app", definition });
+    const res = await api("/api/sessions/start", {
+      path: "app",
+      definition,
+      idempotencyKey: "k-offline",
+    });
     expect(res.status).toBe(503);
+    expect(res.body.code).toBe("FLOWS_UNAVAILABLE");
+    expect(agentRunsFor((server as any).runtimeStore)?.findByRetryKey("k-offline")).toBeNull();
     expect(agent.startSession).not.toHaveBeenCalled();
   });
 });

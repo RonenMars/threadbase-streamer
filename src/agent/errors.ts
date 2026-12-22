@@ -24,6 +24,7 @@ export const AgentErrorCode = {
   FLOWS_UNAVAILABLE: "FLOWS_UNAVAILABLE",
   // A start named a flow the worker's catalogue does not list.
   UNKNOWN_FLOW: "UNKNOWN_FLOW",
+  INVALID_FLOW_DEFINITION: "INVALID_FLOW_DEFINITION",
   // A cancel reached a run whose worker predates flows and has no stop signal.
   RUN_STOP_UNSUPPORTED: "RUN_STOP_UNSUPPORTED",
   // The run, or that attempt's output, is not there to read.

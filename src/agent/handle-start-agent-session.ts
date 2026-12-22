@@ -6,7 +6,11 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { FlowDefinition, UserInputSignal } from "@threadbase-sh/agent-types";
+import {
+  type FlowDefinition,
+  type UserInputSignal,
+  validateFlowDefinition,
+} from "@threadbase-sh/agent-types";
 import { nanoid } from "nanoid"; // already a transitive dep of tb-streamer
 import type { AgentRun, AgentRunsRepository } from "../db/repositories/agent-runs.repository";
 import { getLogger } from "../logger";
@@ -88,7 +92,6 @@ export async function handleStartAgentSession(
     };
   }
   const { flow, message, idempotencyKey } = parsed.data;
-  const definition = parsed.data.definition as FlowDefinition | undefined;
 
   // The server builds a client only while MULTI_AGENT_FLOW is on.
   if (!deps.agentClient || !deps.flowCatalogue) {
@@ -136,7 +139,12 @@ export async function handleStartAgentSession(
   // A reused key must name the same request, or it is a client bug, not a retry.
   const requestHash = createHash("sha256")
     .update(
-      JSON.stringify([projectPath, requestedConversationId, message ?? null, flow ?? definition]),
+      JSON.stringify([
+        projectPath,
+        requestedConversationId,
+        message ?? null,
+        flow ?? parsed.data.definition,
+      ]),
     )
     .digest("hex");
   if (idempotencyKey) {
@@ -148,6 +156,7 @@ export async function handleStartAgentSession(
 
   // Any worker runs `default`; anything else needs a worker that has shown it
   // knows flows, asked again on every such start (KTD15).
+  let definition: FlowDefinition | undefined;
   if (flow !== "default") {
     let catalogue: Catalogue;
     try {
@@ -162,7 +171,25 @@ export async function handleStartAgentSession(
         ),
       };
     }
-    if (flow !== undefined && !catalogue.flows.some((f) => f.name === flow)) {
+    if (parsed.data.definition !== undefined) {
+      const faults = validateFlowDefinition(parsed.data.definition, {
+        roles: catalogue.roles.map((role) => role.name),
+        submitted: true,
+      });
+      if (faults.length) {
+        return {
+          status: 400,
+          body: agentErrorResponse(
+            AgentErrorCode.INVALID_FLOW_DEFINITION,
+            "Invalid flow definition",
+            {
+              faults,
+            },
+          ),
+        };
+      }
+      definition = parsed.data.definition as FlowDefinition;
+    } else if (!catalogue.flows.some((f) => f.name === flow)) {
       return {
         status: 400,
         body: agentErrorResponse(AgentErrorCode.UNKNOWN_FLOW, `No flow named ${flow}`),

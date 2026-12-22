@@ -55,7 +55,7 @@ function makeDeps() {
   const flowCatalogue = {
     read: vi.fn(async () => ({
       flows: ["default", "build-feature", "fix-website"].map((name) => ({ name, steps: [] })),
-      roles: [],
+      roles: [{ name: "coder", mayAsk: false }],
     })),
   };
   return {
@@ -266,6 +266,52 @@ describe("handleStartAgentSession", () => {
     expect(deps.agentRuns.rows.get(result.body.sessionId as string)).toMatchObject({
       flowName: "mine",
     });
+  });
+
+  it("returns every submitted flow fault before recording or starting a session", async () => {
+    const deps = makeDeps();
+    const definition = {
+      name: "mine",
+      steps: [
+        { id: "a", role: "missing", tools: ["shell"] },
+        {
+          id: "b",
+          question: "Proceed?",
+          options: [
+            { label: "Go", action: "continue" },
+            { label: "No", action: "stop" },
+          ],
+          timeout: 20,
+          onTimeout: "stop",
+        },
+      ],
+    };
+    const result = await handleStartAgentSession({ definition }, deps as any);
+    expect(result.status).toBe(400);
+    expect(result.body.code).toBe("INVALID_FLOW_DEFINITION");
+    expect(result.body.faults).toEqual([
+      { path: "steps[0].tools", code: "UNKNOWN_FIELD", message: expect.any(String) },
+      { path: "steps[0].role", code: "UNKNOWN_ROLE", message: expect.any(String) },
+      { path: "steps[1].timeout", code: "NOT_ALLOWED_WHEN_SUBMITTED", message: expect.any(String) },
+      {
+        path: "steps[1].onTimeout",
+        code: "NOT_ALLOWED_WHEN_SUBMITTED",
+        message: expect.any(String),
+      },
+    ]);
+    expect(deps.agentRuns.insert).not.toHaveBeenCalled();
+    expect(deps.sessionStore.addManaged).not.toHaveBeenCalled();
+    expect(deps.agentClient.startSession).not.toHaveBeenCalled();
+  });
+
+  it("preserves unknown JSON keys for the shared validator", async () => {
+    const deps = makeDeps();
+    const definition = JSON.parse(
+      '{"name":"mine","steps":[{"id":"a","role":"coder"}],"__proto__":{}}',
+    );
+    const result = await handleStartAgentSession({ definition }, deps as any);
+    expect(result.status).toBe(400);
+    expect(result.body.faults).toMatchObject([{ path: "__proto__", code: "UNKNOWN_FIELD" }]);
   });
 
   it.each([
