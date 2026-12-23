@@ -54,6 +54,8 @@ export interface StartAgentSessionResult {
 
 /** What a repeated retry key answers with: the session the first request made. */
 function repeatResult(run: AgentRun, deps: StartAgentSessionDeps): StartAgentSessionResult {
+  // A direct start cannot claim a key reserved by the approval API.
+  if (run.requestId) return conflictResult();
   const session = deps.sessionStore.getManaged(run.sessionId);
   return {
     status: 200,
@@ -67,7 +69,7 @@ function repeatResult(run: AgentRun, deps: StartAgentSessionDeps): StartAgentSes
   };
 }
 
-function conflictResult(): StartAgentSessionResult {
+export function conflictResult(): StartAgentSessionResult {
   return {
     status: 409,
     body: agentErrorResponse(
@@ -81,6 +83,31 @@ export async function handleStartAgentSession(
   body: unknown,
   deps: StartAgentSessionDeps,
 ): Promise<StartAgentSessionResult> {
+  const prepared = await prepareAgentSession(body, deps);
+  if ("status" in prepared) return prepared;
+  if ("existing" in prepared) return repeatResult(prepared.existing, deps);
+  const { run } = prepared;
+  if (!deps.agentRuns.insert(run) && run.retryKey) {
+    const winner = deps.agentRuns.findByRetryKey(run.retryKey);
+    return winner?.requestHash === run.requestHash ? repeatResult(winner, deps) : conflictResult();
+  }
+  const result = await launchAgentSession(prepared, deps);
+  if (result.status !== 200) deps.agentRuns.remove(run.sessionId);
+  return result;
+}
+
+interface PreparedSession {
+  run: AgentRun;
+  agentClient: AgentClient;
+  startOpts: StartSessionOpts;
+}
+
+/** Validate and measure without writing a row or contacting the session workflow. */
+export async function prepareAgentSession(
+  body: unknown,
+  deps: StartAgentSessionDeps,
+  sessionId = nanoid(),
+): Promise<PreparedSession | { existing: AgentRun } | StartAgentSessionResult> {
   const parsed = AgentStartBodySchema.safeParse(body ?? {});
   if (!parsed.success) {
     return {
@@ -150,7 +177,7 @@ export async function handleStartAgentSession(
   if (idempotencyKey) {
     const existing = deps.agentRuns.findByRetryKey(idempotencyKey);
     if (existing) {
-      return existing.requestHash === requestHash ? repeatResult(existing, deps) : conflictResult();
+      return existing.requestHash === requestHash ? { existing } : conflictResult();
     }
   }
 
@@ -197,7 +224,6 @@ export async function handleStartAgentSession(
     }
   }
 
-  const sessionId = nanoid();
   // Resuming a conversation that was already resumed carries on from its latest
   // session, or everything said there would be left out of the history.
   const resumedId = requestedConversationId
@@ -231,9 +257,12 @@ export async function handleStartAgentSession(
     }
   }
 
-  // Written before the workflow starts, so a retry that lands while this one
-  // is still starting finds it.
-  const inserted = deps.agentRuns.insert({
+  const startOpts: StartSessionOpts = {
+    ...(projectPath && { projectPath }),
+    ...(flow !== undefined ? { flow } : { definition }),
+    ...(firstInput && { firstInput }),
+  };
+  const run: AgentRun = {
     sessionId,
     conversationId,
     projectPath,
@@ -248,15 +277,17 @@ export async function handleStartAgentSession(
     firstMessage: null,
     definition: null,
     createdAt: Date.now(),
-  });
-  if (!inserted && idempotencyKey) {
-    // A concurrent request with the same key won the insert.
-    const winner = deps.agentRuns.findByRetryKey(idempotencyKey);
-    if (winner) {
-      return winner.requestHash === requestHash ? repeatResult(winner, deps) : conflictResult();
-    }
-  }
+  };
+  return { run, agentClient, startOpts };
+}
 
+/** The caller has already reserved the session and owns its retry key on failure. */
+export async function launchAgentSession(
+  { run, agentClient, startOpts }: PreparedSession,
+  deps: StartAgentSessionDeps,
+): Promise<StartAgentSessionResult> {
+  const { sessionId, conversationId, projectPath } = run;
+  const { firstInput } = startOpts;
   // Build a minimal ManagedSession. PTY-specific fields stay undefined/null;
   // the spec (§3.3) says they're returned as null in multi-agent mode.
   // `currentTurnId` is the turn lock: a first message takes it now, so an
@@ -275,20 +306,13 @@ export async function handleStartAgentSession(
     currentTurnId: firstInput?.turnId ?? null,
   };
 
-  const startOpts: StartSessionOpts = {
-    ...(projectPath && { projectPath }),
-    ...(flow !== undefined ? { flow } : { definition }),
-    ...(firstInput && { firstInput }),
-  };
   const sentAt = Date.now();
   try {
     deps.sessionStore.addManaged(session);
     deps.sessionStore.initAgentSession(sessionId, deps.agentConfig.dedupe.perSessionCapacity);
     await agentClient.startSession(sessionId, startOpts);
   } catch (err) {
-    // Nothing started: leave no session and free the retry key.
     deps.sessionStore.removeManaged(sessionId);
-    deps.agentRuns.remove(sessionId);
     const message = err instanceof Error ? err.message : "Temporal unavailable";
     return {
       status: 503,

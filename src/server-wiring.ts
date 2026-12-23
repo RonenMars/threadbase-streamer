@@ -883,6 +883,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     handleTerminate: (id, res) => deps.sessionHandlers.handleTerminate(id, res),
     handleFork: (id, req, res) => deps.sessionHandlers.handleFork(id, req, res),
     handleResume: (req, res) => deps.sessionHandlers.handleResume(req, res),
+    runRequests: deps.sessionHandlers,
     handleStartSession: (req, res) => deps.sessionHandlers.handleStartSession(req, res),
     handleListConversations: (url, res) =>
       deps.conversationHandlers.handleListConversations(url, res),
