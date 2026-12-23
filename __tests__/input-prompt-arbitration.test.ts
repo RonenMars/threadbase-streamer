@@ -475,6 +475,34 @@ function gateHarness(): GateHarness {
   };
 }
 
+it("resolves a Codex async prompt once and replays a retry without typing twice", async () => {
+  const h = gateHarness();
+  const question = {
+    question: "Pick a color?",
+    header: "",
+    multiSelect: false,
+    options: ["Red", "Blue"].map((label) => ({ label, description: "" })),
+  };
+  h.handlers.handleJsonlQuestion(SESSION, "call_color", [question], "jsonl", true);
+  const [prompt] = h.registry.openPrompts(SESSION);
+  const [row] = prompt.questions;
+  const answer = {
+    promptId: prompt.promptId,
+    revision: prompt.revision,
+    responses: [{ questionId: row.questionId, optionIds: [row.options[1].optionId] }],
+    idempotencyKey: "codex-color",
+  };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = response();
+    await h.handlers.handlePromptAnswer(SESSION, request(answer), result.res);
+    expect(h.inputs).toEqual(["Blue"]);
+    expect(result.status()).toBe(200);
+    expect(result.body()).toMatchObject({ ok: true, prompt: { state: "resolved" } });
+  }
+  expect(h.registry.openPrompts(SESSION)).toEqual([]);
+});
+
 /** Open a gate on screen and answer it: the window this issue is about. */
 async function answeredWindow(): Promise<GateHarness> {
   const h = gateHarness();
