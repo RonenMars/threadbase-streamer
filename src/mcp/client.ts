@@ -1,7 +1,7 @@
 /**
  * The one module behind the MCP tools that knows they talk HTTP to a streamer:
  * the loopback one for the stdio shim, its own listener for `/mcp` (#1176).
- * Tools call `get()` and get JSON back; every failure surfaces as a one-line
+ * Tools call `get()` or `post()` and get JSON back; every failure surfaces as a one-line
  * Error whose message is what the agent sees, so nothing here may carry the
  * key, a port or a URL into that message.
  */
@@ -59,13 +59,15 @@ function isLoopback(hostname: string): boolean {
 }
 
 export class StreamerClient {
+  readonly loopback: boolean;
   private readonly baseUrl: string;
   private readonly apiKey: string | undefined;
   private readonly fetchFn: typeof fetch;
 
   constructor(opts: StreamerClientOptions) {
     const { hostname } = new URL(opts.baseUrl);
-    if (!opts.ownListener && !isLoopback(hostname)) {
+    this.loopback = isLoopback(hostname);
+    if (!opts.ownListener && !this.loopback) {
       throw new Error(
         `The MCP shim only talks to a loopback streamer in phase 1; "${hostname}" is not one.`,
       );
@@ -78,6 +80,10 @@ export class StreamerClient {
   /** The only text the key could ride into a tool result is text we did not write; scrub it anyway. */
   private redact(text: string): string {
     return this.apiKey ? text.replaceAll(this.apiKey, "[redacted]") : text;
+  }
+
+  redactedResult(value: unknown): CallToolResult {
+    return { content: [{ type: "text", text: this.redact(JSON.stringify(value, null, 2)) }] };
   }
 
   get<T>(path: string): Promise<T> {
@@ -98,6 +104,7 @@ export class StreamerClient {
     try {
       res = await this.fetchFn(`${this.baseUrl}${path}`, {
         ...init,
+        redirect: "error",
         headers: {
           ...(init.headers as Record<string, string>),
           Authorization: `Bearer ${this.apiKey}`,
@@ -114,6 +121,18 @@ export class StreamerClient {
     if (!res.ok) {
       const err =
         body && typeof body === "object" ? (body as { error?: string; code?: string }) : {};
+      if (
+        res.status === 400 &&
+        err.code === "INVALID_FLOW_DEFINITION" &&
+        "faults" in err &&
+        Array.isArray(err.faults)
+      ) {
+        throw new StreamerHttpError(
+          res.status,
+          this.redact(JSON.stringify({ code: err.code, faults: err.faults })),
+          err.code,
+        );
+      }
       const rejected = res.status === 401 || res.status === 403;
       throw new StreamerHttpError(
         res.status,

@@ -1,8 +1,11 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentRunsFor, REQUEST_TTL_MS } from "../../src/db/repositories/agent-runs.repository";
+import { createMcpServer } from "../../src/mcp";
 import { StreamerServer } from "../../src/server";
 
 const agent = vi.hoisted(() => ({
@@ -95,6 +98,48 @@ describe("run request approval", () => {
     await server.close();
     vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("requests a run through MCP and observes the paired phone's refusal over HTTP", async () => {
+    const mcp = createMcpServer({
+      baseUrl: `http://localhost:${server.port}`,
+      apiKey: key,
+      fetchFn: fetch,
+    });
+    const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "request-test", version: "0" });
+    await mcp.connect(serverSide);
+    await client.connect(clientSide);
+    try {
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError).toBeFalsy();
+        return JSON.parse((result.content as { text: string }[])[0].text);
+      };
+      expect((await call("list_flows", {})).roles[0].name).toBe("worker");
+      const invalid = await client.callTool({
+        name: "start_run",
+        arguments: { ...submitted, definition: { ...definition, ["__proto__"]: {} } },
+      });
+      expect(invalid.isError).toBe(true);
+      expect(JSON.parse((invalid.content as { text: string }[])[0].text)).toMatchObject({
+        code: "INVALID_FLOW_DEFINITION",
+        faults: [{ path: "__proto__", code: "UNKNOWN_FIELD" }],
+      });
+      expect(push).not.toHaveBeenCalled();
+      const pending = await call("start_run", submitted);
+      expect(pending.status).toBe("awaiting_approval");
+      expect(await call("start_run", submitted)).toEqual(pending);
+      expect(push).toHaveBeenCalledOnce();
+      await answer(pending.requestId, "refuse");
+      expect(await call("get_run", { requestId: pending.requestId })).toMatchObject({
+        status: "refused",
+      });
+      expect(agent.startSession).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      await mcp.close();
+    }
   });
 
   it("requires a driving device, starts exactly what was shown, and clears the payload", async () => {

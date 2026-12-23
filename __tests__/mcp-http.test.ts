@@ -33,6 +33,9 @@ const TOOL_NAMES = [
   "search_conversations",
   "list_projects",
   "wait_for_turn",
+  "list_flows",
+  "start_run",
+  "get_run",
 ];
 const HANDOFF = "handoff_to_threadbase";
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
@@ -159,15 +162,16 @@ describe("/mcp with the remoteMcp flag on", () => {
     expect(await res.text()).toBe(await api.text());
   });
 
-  it("lists exactly the stdio shim's read-only tools, and the handoff", async () => {
+  it("lists the same run tools and permissions as stdio", async () => {
     const { client } = await connectRemote(baseUrl);
     const local = await connectLocal(port);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([...TOOL_NAMES, HANDOFF]);
-    const readOnly = tools.filter((t) => t.name !== HANDOFF);
-    for (const tool of readOnly) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
+    const shared = tools.filter((t) => t.name !== HANDOFF);
+    for (const tool of shared)
+      expect(tool.annotations?.readOnlyHint, tool.name).toBe(tool.name !== "start_run");
     const localTools = (await local.listTools()).tools;
-    expect(readOnly).toEqual(localTools.filter((t) => t.name !== HANDOFF));
+    expect(shared).toEqual(localTools.filter((t) => t.name !== HANDOFF));
   });
 
   // Here the server is not below the caller's agent, so "this session" means nothing.
