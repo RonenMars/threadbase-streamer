@@ -33,9 +33,25 @@ describe("classifyCursorLine", () => {
   });
 
   it("ignores turn_ended markers instead of reporting them unknown", () => {
-    expect(
-      classifyCursorLine(JSON.stringify({ type: "turn_ended", status: "error", error: "x" })),
-    ).toEqual({ kind: "ignored", reason: "turn_ended carries no chat content" });
+    expect(classifyCursorLine(JSON.stringify({ type: "turn_ended", status: "success" }))).toEqual({
+      kind: "ignored",
+      reason: "turn_ended carries no chat content",
+    });
+  });
+
+  // Cursor writes why a turn failed (out of usage) only on this marker.
+  it("renders a failed turn's error with the same uuid REST serves", () => {
+    const line = JSON.stringify({
+      type: "turn_ended",
+      status: "error",
+      error: "You're out of usage.",
+    });
+    const result = classifyCursorLine(line, 7);
+    if (result.kind !== "message") throw new Error(result.kind);
+    const parsed = JSON.parse(result.line);
+    expect(parsed.type).toBe("assistant");
+    expect(parsed.message.content[0].text).toBe("Error: You're out of usage.");
+    expect(parsed.uuid).toBe(parseCursorJsonlLine(line, 7)?.uuid);
   });
 
   // Real Cursor assistant line shape: text plus id-less tool_use blocks.
