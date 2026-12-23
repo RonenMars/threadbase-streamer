@@ -1724,7 +1724,7 @@ export class SessionHandlers {
 
     try {
       const promptCount = this.ptyManager.sendInput(sessionId, input);
-      this.dismissCodexAsyncQuestion(sessionId);
+      this.dismissCodexAsyncQuestion(sessionId, "legacy");
       // Echoed on the transcript line this prompt produces (clientMessageIds.ts).
       if (clientMessageId) this.deps.clientMessageIds?.enqueue(sessionId, clientMessageId);
       this.sessionStore.updateManaged(sessionId, { promptCount });
@@ -2707,15 +2707,19 @@ export class SessionHandlers {
     }
   }
 
-  private dismissCodexAsyncQuestion(sessionId: string): void {
+  private dismissCodexAsyncQuestion(sessionId: string, route: "legacy" | "registry"): void {
     const pending = this.pendingQuestions.get(sessionId);
     if (!pending?.codexAsync) return;
     this.rememberAnswered(sessionId, pending.questions);
     this.pendingQuestions.delete(sessionId);
     this.pendingQuestionKey.delete(sessionId);
-    const prompt = pending.promptId ? this.promptRegistry.get(pending.promptId) : null;
-    if (prompt?.state === "open" || prompt?.state === "updated") {
-      this.promptRegistry.transition(pending.promptId, "resolved", "answered_legacy");
+    // The registry resolves its own answer after the adapter returns. Resolving
+    // it inside the adapter makes a successful write return already_resolved.
+    if (route === "legacy") {
+      const prompt = pending.promptId ? this.promptRegistry.get(pending.promptId) : null;
+      if (prompt?.state === "open" || prompt?.state === "updated") {
+        this.promptRegistry.transition(pending.promptId, "resolved", "answered_legacy");
+      }
     }
     this.broadcastToSession(sessionId, {
       type: "question_cancelled",
@@ -2724,13 +2728,17 @@ export class SessionHandlers {
     });
   }
 
-  private submitCodexAsyncAnswer(sessionId: string, text: string): boolean {
+  private submitCodexAsyncAnswer(
+    sessionId: string,
+    text: string,
+    route: "legacy" | "registry",
+  ): boolean {
     try {
       this.ptyManager.sendInput(sessionId, text);
     } catch {
       return false;
     }
-    this.dismissCodexAsyncQuestion(sessionId);
+    this.dismissCodexAsyncQuestion(sessionId, route);
     return true;
   }
 
@@ -2752,7 +2760,7 @@ export class SessionHandlers {
       json(res, 400, { ok: false, reason: "incomplete_answer" });
       return;
     }
-    if (!this.submitCodexAsyncAnswer(sessionId, text)) {
+    if (!this.submitCodexAsyncAnswer(sessionId, text, "legacy")) {
       json(res, 400, { ok: false, reason: "Failed to send answer" });
       return;
     }
@@ -2781,7 +2789,7 @@ export class SessionHandlers {
     }
     const text = codexAsyncAnswerText(pending.questions, answers);
     if (!text) return { ok: false, code: "incomplete_answer" };
-    if (!this.submitCodexAsyncAnswer(sessionId, text)) {
+    if (!this.submitCodexAsyncAnswer(sessionId, text, "registry")) {
       return { ok: false, code: "provider_error" };
     }
     return { ok: true };
