@@ -3,7 +3,8 @@
  *
  * Cursor writes `{ role, message: { content: [{ type, text } | { type:
  * "tool_use", name, input }] } }` (no `type` envelope field, no per-line CLI
- * version), plus `{ type: "turn_ended" }` markers. Mobile's parser only
+ * version), plus `{ type: "turn_ended" }` markers, of which only a failed
+ * turn's (it carries the error) renders. Mobile's parser only
  * understands Claude Code JSONL, so chat-bearing lines are rewritten to that
  * shape from the scanner's parse — the same one REST serves them from.
  */
@@ -49,6 +50,9 @@ export function classifyCursorLine(line: string, index?: number | null): Normali
   if (!entry) return { kind: "unknown", raw: line, reason: "line is not valid JSON" };
 
   if (typeof entry.type === "string" && KNOWN_MARKER_TYPES.has(entry.type)) {
+    // A failed turn's marker carries its error, which the scanner renders.
+    const message = parseCursorJsonlLine(line, index ?? undefined);
+    if (message) return { kind: "message", line: toClaudeShapedLine(message, message.uuid ?? "") };
     return { kind: "ignored", reason: `${entry.type} carries no chat content` };
   }
 
