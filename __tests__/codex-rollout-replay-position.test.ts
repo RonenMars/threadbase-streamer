@@ -50,6 +50,7 @@ describe("codex rollout replay: injected-context bound", () => {
       findConversationByUuid: async () => null,
       broadcastConversationLines: (_id: string, lines: string[], seqs?: (number | null)[] | null) =>
         broadcasts.push({ lines, seqs }),
+      processJsonlQuestions: () => {},
       ptyAttachedIds: () => new Set<string>(),
     } as unknown as SessionWatchersDeps);
   });
