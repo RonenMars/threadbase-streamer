@@ -51,6 +51,48 @@ describe("questionsFromLines", () => {
     });
     expect(questionsFromLines("s1", [line, result("toolu_4")]).pending).toHaveLength(1);
   });
+  it("opens a Codex async question and ignores the immediate accept output", () => {
+    const call = JSON.stringify({
+      type: "response_item",
+      payload: {
+        type: "function_call",
+        name: "request_user_input_async",
+        arguments: JSON.stringify({
+          questions: [{ title: "Ship it?", options: ["Yes", "No"] }],
+        }),
+        call_id: "call_q1",
+      },
+    });
+    const accepted = JSON.stringify({
+      type: "response_item",
+      payload: { type: "function_call_output", call_id: "call_q1", output: '{"accepted":true}' },
+    });
+    const r = questionsFromLines("s1", [call, accepted]);
+    expect(r.pending).toHaveLength(1);
+    expect(r.pending[0]).toMatchObject({ toolUseId: "call_q1", codexAsync: true });
+  });
+  it("skips a Codex async question a later user line already answered", () => {
+    const call = JSON.stringify({
+      type: "response_item",
+      payload: {
+        type: "function_call",
+        name: "request_user_input_async",
+        arguments: JSON.stringify({
+          questions: [{ title: "Ship it?", options: ["Yes", "No"] }],
+        }),
+        call_id: "call_q1",
+      },
+    });
+    const reply = JSON.stringify({
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "Yes" }],
+      },
+    });
+    expect(questionsFromLines("s1", [call, reply]).pending).toHaveLength(0);
+  });
 });
 
 describe("shouldBroadcastQuestion", () => {

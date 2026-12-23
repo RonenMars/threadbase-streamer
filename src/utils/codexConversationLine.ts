@@ -14,6 +14,7 @@ import {
   parseCodexJsonlLine,
 } from "@threadbase-sh/scanner";
 import type { NormalizeResult } from "../services/providers/capabilities";
+import { reshapeCodexConversationMessage } from "../services/questions/detectCodexUserInput";
 import { toClaudeShapedLine } from "./claudeShapedLine";
 import { classifyCursorLine, isCursorTranscriptLine } from "./cursorConversationLine";
 
@@ -139,9 +140,13 @@ function classifyCodexBlockItem(
   entry: { timestamp?: string; payload?: { id?: string; call_id?: string } },
   payloadType: string,
 ): NormalizeResult {
-  const message = parseCodexJsonlLine(line);
-  if (!message) {
+  const parsed = parseCodexJsonlLine(line);
+  if (!parsed) {
     return { kind: "ignored", reason: `${payloadType} has nothing renderable` };
+  }
+  const message = reshapeCodexConversationMessage(parsed);
+  if (!message) {
+    return { kind: "ignored", reason: `${payloadType} is a Codex question accept` };
   }
   const uuid =
     message.uuid ??

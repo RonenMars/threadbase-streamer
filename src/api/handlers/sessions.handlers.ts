@@ -101,6 +101,7 @@ import {
   keysForMove,
 } from "../../services/questions/answersToKeystrokes";
 import { CODEX_ACTIVE_WRITER_CODE } from "../../services/questions/codexScreen";
+import { codexAsyncAnswerText } from "../../services/questions/detectCodexUserInput";
 import {
   detectGateScreen,
   gateBlockStillPainted,
@@ -1678,6 +1679,9 @@ export class SessionHandlers {
       pendingPermissionEntry && isLive(pendingPermissionEntry.promptId)
         ? "permission"
         : pendingQuestionEntry &&
+            // Codex async questions do not own the compose box, so typed
+            // replies such as "approved" must still go through.
+            !pendingQuestionEntry.codexAsync &&
             // A half-answered form outlives its registry record.
             (pendingQuestionEntry.partlyAnswered || isLive(pendingQuestionEntry.promptId))
           ? "question"
@@ -1720,6 +1724,7 @@ export class SessionHandlers {
 
     try {
       const promptCount = this.ptyManager.sendInput(sessionId, input);
+      this.dismissCodexAsyncQuestion(sessionId);
       // Echoed on the transcript line this prompt produces (clientMessageIds.ts).
       if (clientMessageId) this.deps.clientMessageIds?.enqueue(sessionId, clientMessageId);
       this.sessionStore.updateManaged(sessionId, { promptCount });
@@ -1862,6 +1867,7 @@ export class SessionHandlers {
     toolUseId: string,
     questions: AskQuestion[],
     origin: "pty" | "jsonl",
+    codexAsync = false,
   ): void {
     // The prompt being answered must not be replaced under the keys.
     if (this.ptyManager.isInputLocked(sessionId)) return;
@@ -1897,6 +1903,7 @@ export class SessionHandlers {
       questions,
       origin,
       promptId: prompt.promptId,
+      ...(codexAsync ? { codexAsync: true } : {}),
       ...(sameQuestion && prior.partlyAnswered && { partlyAnswered: true }),
     });
     // No broadcast on this path — the card reaches the client on the next
@@ -2081,6 +2088,9 @@ export class SessionHandlers {
           code: "prompt_unavailable",
           terminal: { state: "unavailable", reason: "provider_prompt_missing" },
         };
+      }
+      if (pending.codexAsync) {
+        return this.answerCodexAsyncQuestion(sessionId, pending, prompt, answer);
       }
       if (prompt.questions.length > 1) {
         return this.answerQuestionForm(sessionId, pending, prompt, answer);
@@ -2697,6 +2707,86 @@ export class SessionHandlers {
     }
   }
 
+  private dismissCodexAsyncQuestion(sessionId: string): void {
+    const pending = this.pendingQuestions.get(sessionId);
+    if (!pending?.codexAsync) return;
+    this.rememberAnswered(sessionId, pending.questions);
+    this.pendingQuestions.delete(sessionId);
+    this.pendingQuestionKey.delete(sessionId);
+    const prompt = pending.promptId ? this.promptRegistry.get(pending.promptId) : null;
+    if (prompt?.state === "open" || prompt?.state === "updated") {
+      this.promptRegistry.transition(pending.promptId, "resolved", "answered_legacy");
+    }
+    this.broadcastToSession(sessionId, {
+      type: "question_cancelled",
+      sessionId,
+      toolUseId: pending.toolUseId,
+    });
+  }
+
+  private submitCodexAsyncAnswer(sessionId: string, text: string): boolean {
+    try {
+      this.ptyManager.sendInput(sessionId, text);
+    } catch {
+      return false;
+    }
+    this.dismissCodexAsyncQuestion(sessionId);
+    return true;
+  }
+
+  private async handleCodexAsyncAnswer(
+    sessionId: string,
+    pending: PendingQuestion,
+    body: { toolUseId?: unknown; answers?: unknown },
+    res: ServerResponse,
+  ): Promise<void> {
+    if (typeof body.toolUseId !== "string" || body.toolUseId !== pending.toolUseId) {
+      json(res, 400, { ok: false, reason: "tool_use_mismatch" });
+      return;
+    }
+    const text = codexAsyncAnswerText(
+      pending.questions,
+      (body.answers ?? {}) as Record<string, unknown>,
+    );
+    if (!text) {
+      json(res, 400, { ok: false, reason: "incomplete_answer" });
+      return;
+    }
+    if (!this.submitCodexAsyncAnswer(sessionId, text)) {
+      json(res, 400, { ok: false, reason: "Failed to send answer" });
+      return;
+    }
+    json(res, 200, { ok: true });
+  }
+
+  private answerCodexAsyncQuestion(
+    sessionId: string,
+    pending: PendingQuestion,
+    prompt: Prompt,
+    answer: PromptAnswer,
+  ): PromptAdapterResult {
+    const answers: Record<string, unknown> = {};
+    for (const question of prompt.questions) {
+      const response = answer.responses.find((item) => item.questionId === question.questionId);
+      if (typeof response?.text === "string") {
+        answers[question.text] = { other: response.text };
+      } else if (response?.optionIds) {
+        answers[question.text] = response.optionIds.map((optionId) => {
+          const option = question.options.find((item) => item.optionId === optionId);
+          return option?.label ?? "";
+        });
+      } else {
+        return { ok: false, code: "unsupported_prompt_shape" };
+      }
+    }
+    const text = codexAsyncAnswerText(pending.questions, answers);
+    if (!text) return { ok: false, code: "incomplete_answer" };
+    if (!this.submitCodexAsyncAnswer(sessionId, text)) {
+      return { ok: false, code: "provider_error" };
+    }
+    return { ok: true };
+  }
+
   async handleSendAnswer(
     sessionId: string,
     req: IncomingMessage,
@@ -2704,6 +2794,10 @@ export class SessionHandlers {
   ): Promise<void> {
     const body = await readBody(req);
     const pending = this.pendingQuestions.get(sessionId);
+    if (pending?.codexAsync) {
+      await this.handleCodexAsyncAnswer(sessionId, pending, body, res);
+      return;
+    }
     const resolution = resolveAnswer(pending, body);
     if (!resolution.ok) {
       // Shapes this PTY path cannot answer (multi-question, an unreadable

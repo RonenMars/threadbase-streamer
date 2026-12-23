@@ -184,6 +184,10 @@ import { LiveActivitySender } from "./services/push/liveActivitySender";
 import { startPushTokenRetention } from "./services/push/pushTokenRetention";
 import { WaitingInputNotifier } from "./services/push/waitingInputNotifier";
 import {
+  CODEX_ASYNC_QUESTION_TOOL,
+  isCodexUserChatLine,
+} from "./services/questions/detectCodexUserInput";
+import {
   isLossyViewOf,
   isQuestionMenuOnScreen,
   questionContentKey,
@@ -3865,8 +3869,14 @@ export class StreamerServer {
         (questionContentKey(p.questions) === priorPtyKey || sameFormAsPty(p.questions))
           ? "pty"
           : "jsonl";
-      this.sessionHandlers.handleJsonlQuestion(sessionId, p.toolUseId, p.questions, origin);
-      this.armPhantomQuestionCancel(sessionId, p.toolUseId);
+      this.sessionHandlers.handleJsonlQuestion(
+        sessionId,
+        p.toolUseId,
+        p.questions,
+        origin,
+        p.codexAsync === true,
+      );
+      if (!p.codexAsync) this.armPhantomQuestionCancel(sessionId, p.toolUseId);
     }
     // De-dupe vs the live-screen path: if the rendered detection already
     // broadcast this exact question (same content key), don't re-render —
@@ -3892,6 +3902,16 @@ export class StreamerServer {
       // Prompt content goes to the session's subscribers only; a late
       // subscriber gets it from the subscribe replay.
       if (broadcast) this.wsHub.broadcastToClients(this.sessionSubscribers.get(sessionId) ?? [], m);
+    }
+    const pendingCodex = this.pendingQuestions.get(sessionId);
+    if (pendingCodex?.codexAsync) {
+      const askedAt = lines.findIndex(
+        (line) => line.includes(pendingCodex.toolUseId) && line.includes(CODEX_ASYNC_QUESTION_TOOL),
+      );
+      const from = askedAt >= 0 ? askedAt + 1 : 0;
+      if (lines.slice(from).some(isCodexUserChatLine)) {
+        this.cancelPendingQuestion(sessionId);
+      }
     }
   }
 

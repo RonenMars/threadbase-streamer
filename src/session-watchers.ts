@@ -530,6 +530,9 @@ export class SessionWatchers {
               // The replay starts at byte 0, so it can number its own lines;
               // without seqs the overlay filters injected context unbounded.
               this.deps.broadcastConversationLines(sessionId, existing, codexReplaySeqs(existing));
+              // The tail starts after these lines, so an unanswered async
+              // question among them is seen only here.
+              this.deps.processJsonlQuestions?.(sessionId, existing);
             }
           } catch {
             /* ignore — file may not be readable yet; watcher will catch future writes */
