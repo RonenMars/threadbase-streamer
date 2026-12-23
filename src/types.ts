@@ -579,6 +579,7 @@ export type WSMessage =
       os?: HostPressureOs;
     }
   | { type: "host_pressure_cleared"; updatedAt: string }
+  | { type: "run_request_changed"; requestId: string }
   // The shared saved-items list changed; clients refetch when `revision` is
   // newer than theirs. Additive; old clients ignore it.
   | { type: "saved_items_changed"; revision: number };

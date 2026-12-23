@@ -1,8 +1,13 @@
 import type Database from "better-sqlite3";
 import type { RuntimeStore } from "../runtime-store";
 
+export const REQUEST_TTL_MS = 30 * 60_000;
+
 /** A multi-agent session the streamer started (`agent_runs`, runtime migration 012). */
 export interface AgentRun {
+  requestId?: string;
+  failureCode?: string;
+  failureReason?: string;
   sessionId: string;
   conversationId: string;
   projectPath: string;
@@ -22,6 +27,9 @@ export interface AgentRun {
 }
 
 interface AgentRunRow {
+  request_id: string | null;
+  failure_code: string | null;
+  failure_reason: string | null;
   session_id: string;
   conversation_id: string;
   project_path: string;
@@ -41,6 +49,8 @@ interface AgentRunRow {
 function toRun(r: AgentRunRow | undefined): AgentRun | null {
   if (!r) return null;
   return {
+    ...(r.request_id && { requestId: r.request_id }),
+    ...(r.failure_code && { failureCode: r.failure_code, failureReason: r.failure_reason ?? "" }),
     sessionId: r.session_id,
     conversationId: r.conversation_id,
     projectPath: r.project_path,
@@ -69,14 +79,28 @@ export class AgentRunsRepository {
         INSERT INTO agent_runs (
           session_id, conversation_id, project_path, flow_name, flow_version, workflow_id,
           retry_key, request_hash, status, latest_turn_id, latest_ending, first_message,
-          definition, created_at
+          definition, created_at, request_id
         ) VALUES (
           @session_id, @conversation_id, @project_path, @flow_name, @flow_version, @workflow_id,
           @retry_key, @request_hash, @status, @latest_turn_id, @latest_ending, @first_message,
-          @definition, @created_at
+          @definition, @created_at, @request_id
         ) ON CONFLICT (retry_key) DO NOTHING`),
       get: db.prepare("SELECT * FROM agent_runs WHERE session_id = ?"),
       byRetryKey: db.prepare("SELECT * FROM agent_runs WHERE retry_key = ?"),
+      byRequest: db.prepare("SELECT * FROM agent_runs WHERE request_id = ?"),
+      pending: db.prepare(
+        "SELECT * FROM agent_runs WHERE status = 'awaiting_approval' ORDER BY created_at, rowid",
+      ),
+      expire:
+        db.prepare(`UPDATE agent_runs SET status = 'expired', first_message = NULL, definition = NULL
+        WHERE status = 'awaiting_approval' AND created_at <= ?`),
+      answer:
+        db.prepare(`UPDATE agent_runs SET status = ?, latest_turn_id = ?, first_message = NULL,
+        definition = NULL, failure_code = ?, failure_reason = ?
+        WHERE request_id = ? AND status = 'awaiting_approval' AND created_at > ?`),
+      startFailed:
+        db.prepare(`UPDATE agent_runs SET status = 'failed_to_start', failure_code = ?, failure_reason = ?
+        WHERE request_id = ? AND status = 'started'`),
       remove: db.prepare("DELETE FROM agent_runs WHERE session_id = ?"),
       listOpen: db.prepare("SELECT * FROM agent_runs WHERE status = 'started' ORDER BY created_at"),
       // A session that resumed nothing names itself, so it is left out here.
@@ -84,7 +108,9 @@ export class AgentRunsRepository {
         `SELECT * FROM agent_runs WHERE conversation_id = ? AND session_id <> conversation_id
          ORDER BY created_at DESC LIMIT 1`,
       ),
-      recordStatus: db.prepare("UPDATE agent_runs SET status = ? WHERE session_id = ?"),
+      recordStatus: db.prepare(
+        "UPDATE agent_runs SET status = ? WHERE session_id = ? AND status = 'started'",
+      ),
       recordEnding: db.prepare(
         "UPDATE agent_runs SET latest_turn_id = ?, latest_ending = ? WHERE session_id = ?",
       ),
@@ -100,6 +126,7 @@ export class AgentRunsRepository {
   /** False when another run already holds `run.retryKey`; nothing is written then. */
   insert(run: AgentRun): boolean {
     const result = this.stmts.insert.run({
+      request_id: run.requestId ?? null,
       session_id: run.sessionId,
       conversation_id: run.conversationId,
       project_path: run.projectPath,
@@ -124,6 +151,45 @@ export class AgentRunsRepository {
 
   findByRetryKey(retryKey: string): AgentRun | null {
     return toRun(this.stmts.byRetryKey.get(retryKey) as AgentRunRow | undefined);
+  }
+
+  expireRequests(): void {
+    this.stmts.expire.run(Date.now() - REQUEST_TTL_MS);
+  }
+
+  getRequest(requestId: string): AgentRun | null {
+    this.expireRequests();
+    return toRun(this.stmts.byRequest.get(requestId) as AgentRunRow | undefined);
+  }
+
+  pendingRequests(): AgentRun[] {
+    this.expireRequests();
+    return (this.stmts.pending.all() as AgentRunRow[]).map((row) => toRun(row) as AgentRun);
+  }
+
+  // Only one phone can win, even if catalogue validation crossed a refusal or the deadline.
+  answerRequest(
+    requestId: string,
+    answer:
+      | { status: "refused" }
+      | { status: "started"; turnId: string }
+      | { status: "failed_to_start"; code: string; reason: string },
+  ): boolean {
+    const failure = answer.status === "failed_to_start" ? answer : null;
+    return (
+      this.stmts.answer.run(
+        answer.status,
+        answer.status === "started" ? answer.turnId : null,
+        failure?.code ?? null,
+        failure?.reason ?? null,
+        requestId,
+        Date.now() - REQUEST_TTL_MS,
+      ).changes === 1
+    );
+  }
+
+  startFailed(requestId: string, code: string, reason: string): void {
+    this.stmts.startFailed.run(code, reason, requestId);
   }
 
   remove(sessionId: string): void {
