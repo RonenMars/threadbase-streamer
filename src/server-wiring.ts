@@ -101,6 +101,8 @@ export type PendingQuestion = {
   questions: AskQuestion[];
   origin: "pty" | "jsonl";
   promptId: string;
+  /** Codex async question: composer text stays allowed, and the answer is sent as input. */
+  codexAsync?: boolean;
   /**
    * The streamer typed part of this multi-question form and stopped. Its card is
    * closed, and the entry stays so composer text is refused while the form may

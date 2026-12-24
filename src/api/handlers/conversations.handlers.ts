@@ -39,6 +39,11 @@ import {
 import { readSubagentInfo } from "../../services/conversations/subagentInfo";
 import { deriveProjectChatTitle } from "../../services/projectChats/deriveProjectChatTitle";
 import {
+  clientFacingToolUse,
+  isCodexAsyncQuestionAccept,
+  reshapeCachedCodexContent,
+} from "../../services/questions/detectCodexUserInput";
+import {
   applyFilters,
   MAX_QUERY_LENGTH,
   type ParsedSearchQuery,
@@ -1332,7 +1337,9 @@ export class ConversationHandlers {
             timestamp: m.timestamp,
             text: m.text,
             tool_calls: [] as unknown[],
-            content: (m.content ?? []).filter((b: any) => b.type !== "text"),
+            content: reshapeCachedCodexContent(
+              (m.content ?? []).filter((b: any) => b.type !== "text"),
+            ),
           }));
           json(res, 200, {
             meta: withCamelMetaAliases({
@@ -1785,9 +1792,11 @@ export class ConversationHandlers {
         });
       }
       for (const b of m.metadata?.toolUseBlocks ?? []) {
-        content.push({ type: "tool_use", id: b.id, name: b.name, input: b.input });
+        const faced = clientFacingToolUse(b.name, b.input);
+        content.push({ type: "tool_use", id: b.id, name: faced.name, input: faced.input });
       }
       for (const r of m.metadata?.toolResults ?? []) {
+        if (isCodexAsyncQuestionAccept(r.content)) continue;
         content.push({
           type: "tool_result",
           tool_use_id: r.toolUseId,

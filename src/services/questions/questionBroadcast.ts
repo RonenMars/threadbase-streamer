@@ -1,9 +1,12 @@
 import type { AskQuestion, WSMessage } from "../../types";
 import { detectAskUserQuestion } from "./detectAskUserQuestion";
+import { detectCodexUserInputQuestion, isCodexUserChatLine } from "./detectCodexUserInput";
 
 export interface PendingQuestion {
   toolUseId: string;
   questions: AskQuestion[];
+  /** Codex async question: answered by sending text, not Claude menu keys. */
+  codexAsync?: boolean;
 }
 
 // Pure decision: given the new lines for a session, returns the question messages
@@ -17,18 +20,24 @@ export function questionsFromLines(
 } {
   const messages: Extract<WSMessage, { type: "question" }>[] = [];
   const pending: PendingQuestion[] = [];
-  for (const line of lines) {
-    const detected = detectAskUserQuestion(line);
+  for (const [index, line] of lines.entries()) {
+    const claude = detectAskUserQuestion(line);
+    const detected = claude ?? detectCodexUserInputQuestion(line);
+    if (!detected) continue;
     // A replayed transcript can hold the answer too; that question is closed.
-    if (detected && !lines.some((l) => l.includes(`"tool_use_id":"${detected.toolUseId}"`))) {
-      messages.push({
-        type: "question",
-        sessionId,
-        toolUseId: detected.toolUseId,
-        questions: detected.questions,
-      });
-      pending.push(detected);
-    }
+    // Claude writes a tool_result. Codex writes `{"accepted":true}` at once and
+    // the real answer is a later user message, so the accept must not close it.
+    const answered = claude
+      ? lines.some((l) => l.includes(`"tool_use_id":"${detected.toolUseId}"`))
+      : lines.slice(index + 1).some(isCodexUserChatLine);
+    if (answered) continue;
+    messages.push({
+      type: "question",
+      sessionId,
+      toolUseId: detected.toolUseId,
+      questions: detected.questions,
+    });
+    pending.push(detected);
   }
   return { messages, pending };
 }
