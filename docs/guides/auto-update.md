@@ -168,11 +168,10 @@ Resolution lands on the single top-level copy this repo pins, so that pin is
 what every commit is classified with. It is pinned exactly rather than
 caret-ranged for the same reason.
 
-**It is held at 9.x deliberately.** Preset v10 requires
-`conventional-changelog-writer@9` or newer, and both semantic-release plugins
-still declare `^8.0.0` at their latest versions (`release-notes-generator@14.1.1`,
-`commit-analyzer@13.0.1`) — so writer 8 is what gets installed. v10 detects the
-mismatch and refuses to render:
+**v10 needs semantic-release 26.** Preset v10 requires
+`conventional-changelog-writer@9` or newer. semantic-release 25's
+`release-notes-generator@14` still declares writer `^8`, so a 10.x preset
+alone refuses to render:
 
 ```
 Missing helper: "conventional-changelog-conventionalcommits requires
@@ -180,9 +179,11 @@ conventional-changelog-writer@9 or newer … Update the tooling or use an older
 major version of the preset."
 ```
 
-Revisit when those plugins ship on writer 9. Forcing it with an npm `override`
-puts a writer the plugins do not support underneath them, which is the silent
-kind of breakage this pipeline has already produced twice.
+semantic-release 26 ships `release-notes-generator@15` with writer 9 nested
+under it. Pin the lockfile at 26.0.2: 26.0.3 declares `engines.node >= 26.13`,
+and CI is Node 20/22/24. Do not force writer 9 with an npm `override` under
+the v14 generator — that is the silent empty-notes failure this pipeline has
+already produced twice.
 
 **Two halves, and the writer half is the one that breaks.** Verifying a preset
 bump by checking that commits still classify correctly exercises only
