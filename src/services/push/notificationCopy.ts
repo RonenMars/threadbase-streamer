@@ -235,6 +235,17 @@ export function pushLanguage(locale: string | null | undefined): string {
   return lang && Object.hasOwn(COPY, lang) ? lang : "en";
 }
 
+const RUN_REQUEST_COPY: Record<string, string> = {
+  en: "An agent wants to start a run. Review the request.",
+  he: "סוכן מבקש להתחיל הרצה. יש לבדוק את הבקשה.",
+  ar: "يريد وكيل بدء تشغيل. راجع الطلب.",
+  ru: "Агент запрашивает запуск. Проверьте запрос.",
+};
+
+export function runRequestBody(locale: string | null): string {
+  return RUN_REQUEST_COPY[pushLanguage(locale)];
+}
+
 const TEST_COPY: Record<string, string> = {
   en: "Test notification — push delivery works.",
   he: "התראת בדיקה — שליחת ההתראות עובדת.",

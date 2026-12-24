@@ -35,7 +35,13 @@ import type { SessionStore } from "../../session-store";
 import type { ServerConfig } from "../../types";
 import type { WSHub } from "../../ws-hub";
 
+import type { SessionHandlers } from "../handlers/sessions.handlers";
+
 export type ApiDeps = {
+  runRequests: Pick<
+    SessionHandlers,
+    "agentStartDeps" | "allowSessionStart" | "announceSessionStart"
+  >;
   apiKey: string;
   scanProfiles: ServerConfig["scanProfiles"];
   localNoAuth: boolean;

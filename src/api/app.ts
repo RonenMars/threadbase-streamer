@@ -29,6 +29,7 @@ import { createProgressRoutes } from "./routes/progress.routes";
 import { createProjectRoutes } from "./routes/projects.routes";
 import { createProviderRoutes } from "./routes/providers.routes";
 import { createRecentDirsRoutes } from "./routes/recent-dirs.routes";
+import { createRunRequestsRoutes } from "./routes/run-requests.routes";
 import { createSavedItemsRoutes } from "./routes/saved-items.routes";
 import { createScannerRoutes } from "./routes/scanner.routes";
 import { createSessionRoutes } from "./routes/sessions.routes";
@@ -205,6 +206,7 @@ export const createHonoApp = (deps: ApiDeps, upgradeWebSocket?: UpgradeWebSocket
   app.route("/api/devices", createDeviceRoutes(deps));
   app.route("/api/recent-dirs", createRecentDirsRoutes(deps));
   app.route("/api/flows", createFlowsRoutes(deps));
+  app.route("/api/run-requests", createRunRequestsRoutes(deps));
   app.route("/api/pinned-dirs", createPinnedDirsRoutes(deps));
   app.route("/api/saved-items", createSavedItemsRoutes(deps));
   app.route("/api/backup", createBackupRoutes(deps));

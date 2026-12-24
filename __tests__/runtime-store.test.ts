@@ -76,6 +76,7 @@ describe("RuntimeStore", () => {
       "010_add_managed_session_title_slots.sql",
       "011_create_session_peer_names.sql",
       "012_create_agent_runs.sql",
+      "013_agent_run_requests.sql",
     ]);
     store.close();
 
