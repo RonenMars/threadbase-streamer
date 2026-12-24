@@ -18,7 +18,9 @@ const CONV = "11111111-2222-3333-4444-555555555555";
 
 let dir: string;
 let store: RuntimeStore;
-let repo: PushRepository | null;
+let repo: PushRepository;
+// What the route reads. The 503 case clears this without making `repo` nullable.
+let exposed: PushRepository | null;
 let server: Server;
 let baseUrl: string;
 let principal: { kind: "device"; deviceId: string } | { kind: "api-key" };
@@ -27,13 +29,14 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "tb-sub-routes-"));
   store = RuntimeStore.open(join(dir, "runtime.db"));
   repo = new PushRepository(store.getDatabase());
+  exposed = repo;
   principal = { kind: "api-key" };
   const app = new Hono<AppEnv>();
   app.use("*", async (c, next) => {
     c.set("principal", principal as any);
     await next();
   });
-  app.route("/", createMiscRoutes({ pushRepo: () => repo } as never));
+  app.route("/", createMiscRoutes({ pushRepo: () => exposed } as never));
   baseUrl = await new Promise<string>((resolve) => {
     server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) =>
       resolve(`http://127.0.0.1:${info.port}`),
@@ -56,62 +59,62 @@ const send = (method: string, body: unknown) =>
 
 describe("PUT /api/push/subscriptions", () => {
   it("stores the subscription and answers 204", async () => {
-    repo!.register({ token: TOK_A, platform: "ios" });
+    repo.register({ token: TOK_A, platform: "ios" });
     expect((await send("PUT", { token: TOK_A, conversationId: CONV })).status).toBe(204);
-    expect([...repo!.subscribedTokens(CONV)]).toEqual([TOK_A]);
+    expect([...repo.subscribedTokens(CONV)]).toEqual([TOK_A]);
   });
 
   it("answers 404 and stores nothing for a token that is not registered", async () => {
     const res = await send("PUT", { token: TOK_A, conversationId: CONV });
     expect(res.status).toBe(404);
     expect(((await res.json()) as any).code).toBe("TOKEN_NOT_FOUND");
-    expect(repo!.hasSubscribers(CONV)).toBe(false);
+    expect(repo.hasSubscribers(CONV)).toBe(false);
   });
 
   it("rejects a missing token or a missing or malformed conversationId with 400", async () => {
-    repo!.register({ token: TOK_A, platform: "ios" });
+    repo.register({ token: TOK_A, platform: "ios" });
     expect((await send("PUT", { conversationId: CONV })).status).toBe(400);
     expect((await send("PUT", { token: TOK_A })).status).toBe(400);
     expect((await send("PUT", { token: TOK_A, conversationId: "../etc/passwd" })).status).toBe(400);
     expect((await send("PUT", { token: TOK_A, conversationId: "a".repeat(129) })).status).toBe(400);
-    expect(repo!.hasSubscribers(CONV)).toBe(false);
+    expect(repo.hasSubscribers(CONV)).toBe(false);
   });
 
   it("answers 503 when the push store is unavailable", async () => {
-    repo = null;
+    exposed = null;
     const res = await send("PUT", { token: TOK_A, conversationId: CONV });
     expect(res.status).toBe(503);
     expect(((await res.json()) as any).code).toBe("STORE_UNAVAILABLE");
   });
 
   it("lets a device subscribe its own token, and answers 404 for another device's", async () => {
-    repo!.register({ token: TOK_A, platform: "ios", deviceId: "dev-a" });
-    repo!.register({ token: TOK_B, platform: "ios", deviceId: "dev-b" });
+    repo.register({ token: TOK_A, platform: "ios", deviceId: "dev-a" });
+    repo.register({ token: TOK_B, platform: "ios", deviceId: "dev-b" });
     principal = { kind: "device", deviceId: "dev-a" };
 
     expect((await send("PUT", { token: TOK_A, conversationId: CONV })).status).toBe(204);
     expect((await send("PUT", { token: TOK_B, conversationId: CONV })).status).toBe(404);
-    expect([...repo!.subscribedTokens(CONV)]).toEqual([TOK_A]);
+    expect([...repo.subscribedTokens(CONV)]).toEqual([TOK_A]);
   });
 });
 
 describe("DELETE /api/push/subscriptions", () => {
   it("removes the subscription, and is 204 when there was none", async () => {
-    repo!.register({ token: TOK_A, platform: "ios" });
-    repo!.subscribe(TOK_A, CONV);
+    repo.register({ token: TOK_A, platform: "ios" });
+    repo.subscribe(TOK_A, CONV);
 
     expect((await send("DELETE", { token: TOK_A, conversationId: CONV })).status).toBe(204);
-    expect(repo!.hasSubscribers(CONV)).toBe(false);
+    expect(repo.hasSubscribers(CONV)).toBe(false);
     expect((await send("DELETE", { token: TOK_A, conversationId: CONV })).status).toBe(204);
   });
 
   it("will not remove another device's subscription, but still answers 204", async () => {
-    repo!.register({ token: TOK_B, platform: "ios", deviceId: "dev-b" });
-    repo!.subscribe(TOK_B, CONV);
+    repo.register({ token: TOK_B, platform: "ios", deviceId: "dev-b" });
+    repo.subscribe(TOK_B, CONV);
     principal = { kind: "device", deviceId: "dev-a" };
 
     expect((await send("DELETE", { token: TOK_B, conversationId: CONV })).status).toBe(204);
-    expect(repo!.hasSubscribers(CONV)).toBe(true);
+    expect(repo.hasSubscribers(CONV)).toBe(true);
   });
 
   it("rejects a missing token with 400", async () => {
