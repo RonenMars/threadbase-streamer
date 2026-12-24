@@ -50,7 +50,7 @@ Anyone holding the API key or a paired device can then read the file tree and st
 ## `remoteMcp` — serve the MCP tools over HTTP
 
 Off by default. Turn it on and the streamer serves the tools of `tb-streamer mcp` at `/mcp`, so an agent on another machine can list sessions and read conversations and terminals.
-One tool is not read-only: `handoff_to_threadbase` closes a terminal Claude Code session and continues it in Threadbase, and a read-only device cannot use it.
+Two tools are not read-only: `start_session` starts a new managed session and submits its first prompt, and `handoff_to_threadbase` closes a terminal Claude Code session and continues it in Threadbase. A read-only device cannot use either.
 It needs the same API key as the rest of the API and opens no new port; with the flag off, `/mcp` is an unknown route.
 Results are not redacted, so whoever holds the key reads whatever your sessions contain.
 

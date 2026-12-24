@@ -198,6 +198,9 @@ describe("handoff tool over MCP", () => {
     const handoff = tools.find((t) => t.name === "handoff_to_threadbase");
     expect(handoff?.annotations?.readOnlyHint).toBeUndefined();
     expect(handoff?.annotations?.destructiveHint).toBe(true);
+    const start = tools.find((t) => t.name === "start_session");
+    expect(start?.annotations?.readOnlyHint).toBe(false);
+    expect(start?.annotations?.destructiveHint).toBe(true);
     expect(tools.find((t) => t.name === "streamer_info")?.annotations?.readOnlyHint).toBe(true);
   });
 

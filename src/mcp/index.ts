@@ -17,6 +17,7 @@ import { listProjectsTools } from "./list-projects";
 import { listSessionsTools } from "./list-sessions";
 import { readConversationTools } from "./read-conversation";
 import { searchConversationsTools } from "./search-conversations";
+import { startSessionTools } from "./start-session";
 import { streamerInfoTools } from "./streamer-info";
 import { tailTerminalTools } from "./tail-terminal";
 import { waitForTurnTools } from "./wait-for-turn";
@@ -29,6 +30,7 @@ const TOOLS: StreamerTool[] = [
   ...searchConversationsTools,
   ...listProjectsTools,
   ...waitForTurnTools,
+  ...startSessionTools,
 ];
 
 export function createMcpServer(opts: StreamerClientOptions): McpServer {
