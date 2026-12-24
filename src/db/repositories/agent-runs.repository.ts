@@ -148,6 +148,26 @@ export class AgentRunsRepository {
     }
   }
 
+  /**
+   * The newest session in the resume chain whose transcript still exists.
+   * Delete leaves the `agent_runs` row and renames the JSONL away, so the chain
+   * walk alone can name a session with nothing left to carry on from. An ended
+   * session whose transcript is still there is kept.
+   */
+  survivingLatestForConversation(
+    conversationId: string,
+    transcriptExists: (sessionId: string) => boolean,
+  ): AgentRun | null {
+    const own = this.get(conversationId);
+    let surviving = own && transcriptExists(own.sessionId) ? own : null;
+    for (let id = conversationId; ; ) {
+      const next = toRun(this.stmts.latestResumeOf.get(id) as AgentRunRow | undefined);
+      if (!next) return surviving;
+      if (transcriptExists(next.sessionId)) surviving = next;
+      id = next.sessionId;
+    }
+  }
+
   /** `ended` once the session is ended, so a restart leaves it out. */
   recordStatus(sessionId: string, status: string): void {
     this.stmts.recordStatus.run(status, sessionId);
