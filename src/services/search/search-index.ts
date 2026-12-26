@@ -26,6 +26,35 @@ const MIGRATION = "034_create_conversation_fts.sql";
 const HIT_OPEN = "\u0002";
 const HIT_CLOSE = "\u0003";
 
+const TOKEN = /[\p{L}\p{N}\p{Co}]+/gu;
+// Below this a word is too short for one edit to mean anything ("cot" is not "cat").
+const FUZZY_MIN_LENGTH = 4;
+const FUZZY_LONG_LENGTH = 8;
+const FUZZY_NEIGHBOURS = 5;
+
+/** Optimal string alignment distance (a swap of neighbours is one edit), or max + 1 once it exceeds max. */
+function editDistance(a: string, b: string, max: number): number {
+  let prev2: number[] = [];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let d = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d = Math.min(d, prev2[j - 2] + 1);
+      }
+      row.push(d);
+      best = Math.min(best, d);
+    }
+    if (best > max) return max + 1;
+    prev2 = prev;
+    prev = row;
+  }
+  return prev[b.length];
+}
+
 export interface SearchQueryOptions {
   query: string;
   limit: number;
@@ -192,6 +221,60 @@ export class SearchIndex {
     if (!this.ready) return null;
     const match = toMatchQuery(opts.query);
     if (!match) return { hits: [], total: 0 };
+    const exact = this.run(match, opts);
+    if (exact.total > 0) return exact;
+    // Only a query with no hits is retried, so the common path pays nothing.
+    const corrected = this.correct(opts.query);
+    return corrected ? this.run(corrected, opts) : exact;
+  }
+
+  /**
+   * The query with each word the index has never seen swapped for the indexed
+   * words closest to it. Null when no word needed it or none had a neighbour.
+   */
+  private correct(query: string): string | null {
+    // fts5vocab lists every indexed term; a temp table needs no migration.
+    this.db.exec(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS temp.conversation_fts_vocab USING fts5vocab(main, conversation_fts, row)",
+    );
+    let changed = false;
+    const words = query.split(/\s+/).filter((w) => toMatchQuery(w));
+    const phrases = words.map((word) => {
+      const exact = toMatchQuery(word) as string;
+      const tokens = word.match(TOKEN) ?? [];
+      const token = tokens[0]?.toLowerCase() ?? "";
+      if (tokens.length !== 1 || token.length < FUZZY_MIN_LENGTH) return exact;
+      const near = this.neighbours(token);
+      if (near.length === 0) return exact;
+      changed = true;
+      return `(${near.map((t) => `"${t}"`).join(" OR ")})`;
+    });
+    return changed ? phrases.join(" AND ") : null;
+  }
+
+  /** Indexed terms within one edit (two for a long word) of a word the index lacks. */
+  private neighbours(token: string): string[] {
+    const vocab = this.db.prepare(
+      "SELECT term, doc FROM temp.conversation_fts_vocab WHERE term >= ? AND term < ?",
+    );
+    const after = (t: string) =>
+      t.slice(0, -1) + String.fromCharCode(t.charCodeAt(t.length - 1) + 1);
+    // Every word is a prefix, so any continuation of it is a hit rather than a typo.
+    if (vocab.get(token, after(token))) return [];
+    const max = token.length >= FUZZY_LONG_LENGTH ? 2 : 1;
+    // A typo rarely lands on the first letter, which keeps the candidates to one letter's terms.
+    const first = token.slice(0, 1);
+    const found: Array<{ term: string; doc: number; dist: number }> = [];
+    for (const row of vocab.all(first, after(first)) as Array<{ term: string; doc: number }>) {
+      if (Math.abs(row.term.length - token.length) > max) continue;
+      const dist = editDistance(token, row.term, max);
+      if (dist <= max) found.push({ ...row, dist });
+    }
+    found.sort((a, b) => a.dist - b.dist || b.doc - a.doc);
+    return found.slice(0, FUZZY_NEIGHBOURS).map((f) => f.term);
+  }
+
+  private run(match: string, opts: SearchQueryOptions): { hits: SearchHit[]; total: number } {
     const params = {
       match,
       provider: opts.provider ?? null,
