@@ -130,7 +130,7 @@ describe("sites that used to hard-code ~/.claude", () => {
 
     try {
       watchers.watchForJsonl(sessionId, projectPath);
-      const dir = join(configDir, "projects", projectPath.replace(/[/\\:.]/g, "-"));
+      const dir = join(configDir, "projects", projectPath.replace(/[^a-zA-Z0-9]/g, "-"));
       mkdirSync(dir, { recursive: true });
       const jsonlPath = join(dir, `${sessionId}.jsonl`);
       writeFileSync(

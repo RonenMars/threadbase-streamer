@@ -59,6 +59,21 @@ describe("claude_flags persistence", () => {
     expect(content).toContain("claude_flags:");
   });
 
+  it("creating the first api_key keeps settings already in server.yaml", async () => {
+    const { loadOrCreateApiKey } = await auth();
+    writeFileSync(configFile, "public_url: https://tb.example.com", { mode: 0o644 });
+
+    const key = loadOrCreateApiKey();
+
+    expect(readFileSync(configFile, "utf-8")).toBe(
+      `public_url: https://tb.example.com\napi_key: ${key}\n`,
+    );
+    expect(loadOrCreateApiKey()).toBe(key);
+    if (process.platform !== "win32") {
+      expect(statSync(configFile).mode & 0o777).toBe(0o600);
+    }
+  });
+
   it("replaces rather than appends on repeated writes", async () => {
     const { loadClaudeFlags, setClaudeFlags } = await auth();
     setClaudeFlags({ model: "opus" });

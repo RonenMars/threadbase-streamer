@@ -6,6 +6,7 @@ import {
   type JsonlParseState,
   parseCopilotJsonlLine,
   parseCursorJsonlLine,
+  parseGrokJsonlLine,
   parseJsonlLine,
 } from "@threadbase-sh/scanner";
 import Database from "better-sqlite3";
@@ -15,6 +16,7 @@ import { basename, dirname } from "path";
 import { setImmediate as yieldToEventLoop } from "timers/promises";
 import { instrumentDatabase, labelStatements } from "./db/query-timing";
 import { runSqliteMigrations } from "./db/sqlite-migrate";
+import { isGrokHistoryPath } from "./grok-transcript-watch";
 import { getLogger } from "./logger";
 import {
   CLAUDE_CODE_PROVIDER,
@@ -22,6 +24,7 @@ import {
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
   canonicalizeProviderName,
+  GROK_BUILD_PROVIDER,
   LEGACY_CURSOR_PROVIDER,
   type ProviderName,
 } from "./providers";
@@ -34,6 +37,7 @@ import {
   isAgentFile,
   isAgentLine,
 } from "./services/conversations/isAgentConversation";
+import { SearchIndex } from "./services/search/search-index";
 import { canonicalizeFilePath } from "./utils/canonicalizeFilePath";
 import { parseCodexMessageAt } from "./utils/codexConversationLine";
 import { fileIdentity, type LineSpan, splitCompleteLines } from "./utils/fileIdentity";
@@ -288,6 +292,8 @@ const PARSE_STATE_LOOKBACK = 8;
 // ponytail: a gap larger than this serves the summary flagged but without the
 // boundary numbers. Index boundary rows if that ever shows up in practice.
 const COMPACTION_GAP_MAX_BYTES = 4 * 1024 * 1024;
+/** Largest stretch a watcher read may skip that extendMessageIndex reads from disk itself instead of declining into a full rebuild. */
+const INLINE_GAP_MAX_BYTES = 1024 * 1024;
 
 export class ConversationCache {
   private classifiers = new Map<string, ConversationClassifier>();
@@ -341,6 +347,7 @@ export class ConversationCache {
     allFilePathsWithTitle: Database.Statement;
     countAllRows: Database.Statement;
     allFileStats: Database.Statement;
+    fileStat: Database.Statement;
     allScannerStatCacheRows: Database.Statement;
     updateScannerCache: Database.Statement;
     getFileMetadata: Database.Statement;
@@ -366,6 +373,7 @@ export class ConversationCache {
   };
 
   private migrationsDir?: string;
+  readonly searchIndex: SearchIndex;
 
   // When true, ingestion drops conversations whose JSONL `entrypoint` belongs
   // to `agentEntrypoints`. See isAgentConversation.ts.
@@ -390,6 +398,11 @@ export class ConversationCache {
     this.onSubagentRow = options?.onSubagentRow;
     db.exec(SCHEMA);
     runSqliteMigrations(db, this.migrationsDir);
+    this.searchIndex = new SearchIndex(
+      db,
+      (filePath) => this.isAgentFileFiltered(filePath),
+      this.migrationsDir,
+    );
     this.fileAliases = db.prepare(
       "SELECT id FROM conversation_meta WHERE file_path = ? AND id != ?",
     );
@@ -533,6 +546,9 @@ export class ConversationCache {
       countAllRows: db.prepare("SELECT COUNT(*) AS n FROM conversation_meta"),
       allFileStats: db.prepare(
         "SELECT file_path, mtime_ms, file_size FROM conversation_meta WHERE mtime_ms IS NOT NULL AND file_size IS NOT NULL",
+      ),
+      fileStat: db.prepare(
+        "SELECT mtime_ms, file_size FROM conversation_meta WHERE file_path = ? AND mtime_ms IS NOT NULL AND file_size IS NOT NULL LIMIT 1",
       ),
       allScannerStatCacheRows: db.prepare(
         "SELECT file_path, mtime_ms, file_size, scanner_meta_json FROM conversation_meta WHERE mtime_ms IS NOT NULL AND file_size IS NOT NULL AND scanner_meta_json IS NOT NULL",
@@ -754,9 +770,10 @@ export class ConversationCache {
     // classifier updates conversation_meta.provider. Match the classifier's
     // path rule here so that the first append cannot consume Cursor lines with
     // Claude's reducer and advance the offset past them.
-    const provider =
-      (row.provider == null || row.provider === CLAUDE_CODE_PROVIDER) &&
-      /[/\\]agent-transcripts[/\\]/.test(filePath)
+    const provider = isGrokHistoryPath(filePath)
+      ? GROK_BUILD_PROVIDER
+      : (row.provider == null || row.provider === CLAUDE_CODE_PROVIDER) &&
+          /[/\\]agent-transcripts[/\\]/.test(filePath)
         ? CURSOR_PROVIDER
         : (row.provider ?? CLAUDE_CODE_PROVIDER);
     if (provider === CODEX_CLI_PROVIDER) {
@@ -788,6 +805,12 @@ export class ConversationCache {
     if (provider === COPILOT_PROVIDER) {
       return { parse: (text) => parseCopilotJsonlLine(text), state: null };
     }
+    if (provider === GROK_BUILD_PROVIDER) {
+      return {
+        parse: (text, index) => parseGrokJsonlLine(text, index),
+        state: null,
+      };
+    }
     if (provider !== CLAUDE_CODE_PROVIDER) return null;
     // `state` is returned so the incremental writer can persist it per file:
     // a later append must continue this reducer, not restart it.
@@ -812,11 +835,19 @@ export class ConversationCache {
    * `readFrom` is the absolute byte offset the watcher read started at, and
    * `endOffset` is where it ended (readFrom + consumed, i.e. the watcher's new
    * entry.offset). CONTIGUITY GUARD: the read must begin exactly where the index
-   * left off (`readFrom === existing.byte_offset`, or 0 with no state). If it
-   * doesn't — the watcher attached at EOF after the server was down, or an
-   * append raced an in-flight backfill — extending would assign wrong
-   * message_index values over a hole. In that case this writes nothing and
-   * returns null so the caller drops the index and backfills.
+   * left off (`readFrom === existing.byte_offset`, or 0 with no state). Three
+   * disagreements are reconciled here rather than declined, because the caller
+   * answers a decline with a full rebuild from byte 0 (25 of them in 15 minutes
+   * on one machine, 14.8 s for an 84 MB file):
+   * - a backfill is walking the file: it reads to EOF and indexes these lines
+   *   itself, so write nothing (a decline would delete the rows it has written);
+   * - the read starts before the index's end (a backfill read further than the
+   *   watcher): skip the spans already indexed;
+   * - the read starts after it by at most INLINE_GAP_MAX_BYTES: read the skipped
+   *   bytes from disk and index them first.
+   * Anything else (a larger gap, or offsets that are not on a line boundary)
+   * still writes nothing and returns null so the caller drops the index and
+   * backfills. Already-indexed and in-flight lines get a null seq.
    *
    * On success returns the message_index assigned to each input span (null for a
    * non-message line) so the caller can stamp WS `seq`. Empty array when spans
@@ -836,11 +867,44 @@ export class ConversationCache {
     const parser = this.lineParserFor(filePath, this.indexParseState.get(filePath));
     if (!parser) return spans.map(() => null);
 
+    if (this.backfillInFlight.has(filePath)) return spans.map(() => null);
+
     const existing = this.getFileState(filePath);
     const expectedStart = existing?.byte_offset ?? 0;
-    // Non-contiguous read → the index would develop a hole with wrong indices.
-    // Decline; the caller drops + backfills.
-    if (readFrom !== expectedStart) return null;
+    if (readFrom < expectedStart) {
+      if (endOffset <= expectedStart) return spans.map(() => null);
+      const skip = spans.findIndex((s) => s.byteOffset >= expectedStart);
+      if (skip < 0 || spans[skip].byteOffset !== expectedStart) return null;
+      const rest = this.extendMessageIndex(
+        filePath,
+        spans.slice(skip),
+        stat,
+        expectedStart,
+        endOffset,
+      );
+      return rest === null ? null : [...spans.slice(0, skip).map(() => null), ...rest];
+    }
+    if (readFrom > expectedStart) {
+      const gapBytes = readFrom - expectedStart;
+      if (gapBytes > INLINE_GAP_MAX_BYTES) return null;
+      const buf = Buffer.alloc(gapBytes);
+      const fd = openSync(filePath, "r");
+      try {
+        if (readSync(fd, buf, 0, gapBytes, expectedStart) !== gapBytes) return null;
+      } finally {
+        closeSync(fd);
+      }
+      const gap = splitCompleteLines(buf, expectedStart);
+      if (gap.consumed !== gapBytes) return null;
+      const all = this.extendMessageIndex(
+        filePath,
+        [...gap.spans, ...spans],
+        stat,
+        expectedStart,
+        endOffset,
+      );
+      return all === null ? null : all.slice(gap.spans.length);
+    }
 
     if (spans.length === 0) return [];
     const convId = ConversationCache.conversationIdForFile(filePath);
@@ -906,17 +970,17 @@ export class ConversationCache {
    * Single-flighted per path: concurrent callers await the same walk. The
    * triggering detail request is served by the scanner fallback while this runs.
    */
-  backfillIndex(filePath: string): Promise<void> {
+  backfillIndex(filePath: string, trigger?: string): Promise<void> {
     const inFlight = this.backfillInFlight.get(filePath);
     if (inFlight) return inFlight;
-    const walk = this.runBackfill(filePath).finally(() => {
+    const walk = this.runBackfill(filePath, trigger).finally(() => {
       this.backfillInFlight.delete(filePath);
     });
     this.backfillInFlight.set(filePath, walk);
     return walk;
   }
 
-  private async runBackfill(filePath: string): Promise<void> {
+  private async runBackfill(filePath: string, trigger?: string): Promise<void> {
     const startedAt = performance.now();
     const convId = ConversationCache.conversationIdForFile(filePath);
     // Reset any partial/stale state before rebuilding from scratch. For a
@@ -1004,6 +1068,7 @@ export class ConversationCache {
       {
         event: "offset_index.backfill_ok",
         conversationId: convId,
+        trigger,
         ms,
         rows: nextIndex,
         bytes: stat.size,
@@ -1212,6 +1277,7 @@ export class ConversationCache {
   }
 
   close(): void {
+    this.searchIndex.close();
     this.db.close();
   }
 
@@ -1900,6 +1966,14 @@ export class ConversationCache {
     return map;
   }
 
+  /** One file's stored stat by canonical path (indexed), for callers that check a few files. */
+  getFileStat(filePath: string): { mtimeMs: number; size: number } | undefined {
+    const r = this.stmts.fileStat.get(filePath) as
+      | { mtime_ms: number; file_size: number }
+      | undefined;
+    return r ? { mtimeMs: r.mtime_ms, size: r.file_size } : undefined;
+  }
+
   /** Persisted search bodies (conversation id → text) used to seed a new scanner. */
   getSearchTexts(): Map<string, string> {
     const rows = this.db.prepare("SELECT id, body FROM conversation_search_text").all() as Array<{
@@ -2096,8 +2170,11 @@ export class ConversationCache {
       this.forgetFileIndexId(id);
     } else {
       this.classifiers.clear();
-      this.stmts.deleteTailAll.run();
-      this.stmts.deleteAll.run();
+      this.db.transaction(() => {
+        this.stmts.deleteTailAll.run();
+        this.stmts.deleteAll.run();
+        this.searchIndex.clearMarker();
+      })();
       this.fileIndex.clear();
     }
   }
@@ -2121,6 +2198,8 @@ export class ConversationCache {
     // Canonicalize so a native-separator path (chokidar) matches the
     // forward-slash file_path a scanner upsert wrote (P1.a).
     const key = canonicalizeFilePath(filePath);
+    // By path, before the row lookup: a document can exist without a row.
+    if (!opts?.skipIfTailed) this.searchIndex.remove(key);
     const row = this.stmts.getIdByFilePath.get(key) as { id: string } | undefined;
     if (!row) return null;
     // Change path: never delete (upsert-or-leave). Only the unlink path (no opts)
@@ -2147,6 +2226,8 @@ export class ConversationCache {
     });
     for (const row of rows) {
       if (exists(row.file_path)) continue;
+      // Tailed or not: a deleted transcript is viewable from its tail, not searchable.
+      this.searchIndex.remove(row.file_path);
       if (this.stmts.hasTail.get(row.id)) continue;
       ghosts.push(row.id);
     }
@@ -2154,6 +2235,7 @@ export class ConversationCache {
       prune(ghosts);
       for (const id of ghosts) this.forgetFileIndexId(id);
     }
+    this.searchIndex.collectGarbage(exists);
     return ghosts;
   }
 
@@ -2210,6 +2292,7 @@ export class ConversationCache {
       drop(removed);
       for (const id of removed) this.forgetFileIndexId(id);
     }
+    this.searchIndex.collectGarbage(exists);
     return removed;
   }
 
@@ -2272,6 +2355,9 @@ export class ConversationCache {
       this.stmts.deleteTailAll.run();
       this.stmts.deleteAll.run();
       this.db.exec("DELETE FROM conversation_message_index");
+      // The documents stay: the transcripts did not change, and deleting them
+      // row by row blocks the event loop for seconds.
+      this.searchIndex.clearMarker();
     })();
     this.fileIndex = new Map();
   }

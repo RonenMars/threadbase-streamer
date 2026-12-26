@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
+  countActiveSubagents,
   readSubagentInfo,
   SUBAGENT_ACTIVE_MS,
   SUBAGENT_BG_WAIT_MAX_MS,
@@ -287,6 +288,26 @@ describe("readSubagentInfo", () => {
         const i = await readSubagentInfo(f, when, now);
         expect(i.subagentActive).toBe(i.subagentStatus === "running");
       }
+    });
+
+    it("counts running rows, up to the longest background wait", async () => {
+      const waiting = transcript("cwait", use("t1"), bgLaunch("t1", "b1"));
+      finishedSidecar("cwait");
+      const done = transcript("cdone", use("t1"), result("t1"));
+      finishedSidecar("cdone");
+      const writing = transcript("cwrite", use("t1"), result("t1"));
+      const count = (waitingMsAgo: number) =>
+        countActiveSubagents(
+          [
+            { filePath: writing, lastActivity: at(1000) },
+            { filePath: done, lastActivity: at(1000) },
+            { filePath: waiting, lastActivity: at(waitingMsAgo) },
+          ],
+          now,
+        );
+      expect(await count(SUBAGENT_BG_WAIT_MAX_MS - 1)).toBe(2);
+      expect(await count(SUBAGENT_BG_WAIT_MAX_MS)).toBe(1);
+      expect(await countActiveSubagents([], now)).toBe(0);
     });
   });
 });

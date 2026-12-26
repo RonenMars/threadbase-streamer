@@ -6,7 +6,7 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer } from "../cli/mcp";
+import { createMcpServer } from "../src/mcp";
 
 const KEY = "tb_unit_test_key_0123456789abcdef";
 
@@ -44,6 +44,12 @@ describe("mcp streamer client", () => {
         expect(() => createMcpServer({ baseUrl, apiKey: KEY, fetchFn: fetch })).toThrow(/loopback/);
       },
     );
+
+    it("accepts another address only as the streamer's own listener", () => {
+      const opts = { baseUrl: "http://192.0.2.10:8766", apiKey: KEY, fetchFn: fetch };
+      expect(() => createMcpServer({ ...opts, ownListener: true })).not.toThrow();
+      expect(() => createMcpServer({ ...opts, ownListener: false })).toThrow(/loopback/);
+    });
   });
 
   it("sends the key as a Bearer credential", async () => {

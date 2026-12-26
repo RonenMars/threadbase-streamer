@@ -50,7 +50,13 @@ describe("versioned provider fixtures", () => {
   const providers = readdirSync(ROOT).filter((d) => statSync(join(ROOT, d)).isDirectory());
 
   it("has at least one versioned fixture per supported provider", () => {
-    expect(providers.sort()).toEqual(["claude-code", "codex-cli", "copilot", "cursor"]);
+    expect(providers.sort()).toEqual([
+      "claude-code",
+      "codex-cli",
+      "copilot",
+      "cursor",
+      "grok-build",
+    ]);
     for (const p of providers) expect(versionDirs(p).length).toBeGreaterThan(0);
   });
 

@@ -86,6 +86,52 @@ describe("conversations tagged with the outside process running them", () => {
     expect(proj.liveExternalCount).toBe(1);
   });
 
+  it("tags a conversation with the live status of the managed session running it", async () => {
+    const before = (await get("/api/conversations?limit=50")) as any;
+    const row = before.conversations.find((c: any) => c.id.includes(SESSION_ID));
+    expect(row.liveSessionStatus).toBeUndefined();
+
+    const store = (server as any).sessionStore;
+    const managed = (status: string, extra: object = {}) => ({
+      id: "pty-placeholder",
+      boundConversationId: row.id,
+      projectPath: row.projectPath,
+      projectName: "p",
+      branch: "main",
+      status,
+      startedAt: new Date(),
+      completedAt: null,
+      promptCount: 0,
+      lastOutput: "",
+      ...extra,
+    });
+
+    store.addManaged(managed("running"));
+    const running = (await get("/api/conversations?limit=50")) as any;
+    expect(running.conversations.find((c: any) => c.id === row.id).liveSessionStatus).toBe(
+      "running",
+    );
+    const one = (await get(`/api/conversations/${row.id}?msg_limit=5`)) as any;
+    expect(one.meta.liveSessionStatus).toBe("running");
+
+    const found = (await get("/api/search?q=security&limit=50")) as any;
+    expect(found.conversations.find((c: any) => c.id === row.id).liveSessionStatus).toBe("running");
+
+    store.updateManaged("pty-placeholder", { status: "waiting_input" });
+    const waiting = (await get("/api/conversations?limit=50")) as any;
+    expect(waiting.conversations.find((c: any) => c.id === row.id).liveSessionStatus).toBe(
+      "waiting_input",
+    );
+
+    store.updateManaged("pty-placeholder", { status: "idle" });
+    const idle = (await get("/api/conversations?limit=50")) as any;
+    expect(idle.conversations.find((c: any) => c.id === row.id).liveSessionStatus).toBeUndefined();
+
+    store.updateManaged("pty-placeholder", { status: "running", rehydrated: true });
+    const stub = (await get("/api/conversations?limit=50")) as any;
+    expect(stub.conversations.find((c: any) => c.id === row.id).liveSessionStatus).toBeUndefined();
+  });
+
   it("tags a search result, and does not wait for a slow discovery scan", async () => {
     const q = "/api/search?q=security&limit=50";
     const before = (await get(q)) as any;

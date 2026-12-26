@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { type StreamerClient, StreamerHttpError } from "../cli/mcp/client";
-import { flattenMessage, readConversationTools } from "../cli/mcp/read-conversation";
+import { type StreamerClient, StreamerHttpError } from "../src/mcp/client";
+import { flattenMessage, readConversationTools } from "../src/mcp/read-conversation";
 
 const tool = readConversationTools[0];
 

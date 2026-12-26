@@ -141,8 +141,7 @@ export const FEATURE_FLAGS = {
       "Give Claude sessions UserPromptSubmit/Stop/StopFailure hooks, so a turn starts and ends on " +
       "Claude's own report instead of the screen and transcript guesses, and the turn is also sent " +
       "as session_event frames. Off by default while it is a pilot; the PTY signals stay the " +
-      "backstop (an Esc interrupt sends no Stop and ends on the transcript's or the screen's interrupt line). " +
-      "Not honoured under ptyHost.",
+      "backstop (an Esc interrupt sends no Stop and ends on the transcript's or the screen's interrupt line).",
     default: false,
     env: "THREADBASE_FEATURE_CLAUDE_TURN_HOOKS",
   },
@@ -163,6 +162,16 @@ export const FEATURE_FLAGS = {
       "a paired device can then read the file tree and start agents anywhere.",
     default: false,
     env: "THREADBASE_FEATURE_UNRESTRICTED_BROWSE",
+  },
+  remoteMcp: {
+    description:
+      "Serve the MCP tools of `tb-streamer mcp` over HTTP at /mcp, behind the same key as the rest " +
+      "of the API, so an agent on another machine can read this streamer's sessions and hand a " +
+      "terminal Claude Code session over to it. " +
+      "Off by default: it is one more way to read conversation and terminal content, unredacted, " +
+      "over whatever network this server is exposed on.",
+    default: false,
+    env: "THREADBASE_FEATURE_REMOTE_MCP",
   },
   ptyHost: {
     description:

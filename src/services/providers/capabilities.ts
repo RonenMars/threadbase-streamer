@@ -4,6 +4,7 @@ import {
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
   canonicalizeProviderName,
+  GROK_BUILD_PROVIDER,
   type ProviderName,
 } from "../../providers";
 
@@ -177,6 +178,19 @@ export const COPILOT_CAPABILITIES: ProviderCapabilities = {
   multiDirectory: false,
 };
 
+// Grok Build TUI (`grok` 2.0.25 help): `--session-id`, `--resume`, `--fork`,
+// `--system-prompt`, `--add-dir`. The TUI itself is uncaptured, so gates and
+// structured questions stay false. Do not treat this as Cursor.
+export const GROK_BUILD_CAPABILITIES: ProviderCapabilities = {
+  freshSessionId: "explicit",
+  resume: "native",
+  systemPrompt: "flag",
+  structuredQuestions: false,
+  permissionGates: false,
+  liveControl: true,
+  multiDirectory: true,
+};
+
 // The app-server runner (flag codexAppServer) has no screen to scrape and does not
 // implement approvals or --add-dir yet, so it must not claim them.
 const CODEX_APP_SERVER_CAPABILITIES: ProviderCapabilities = {
@@ -198,6 +212,8 @@ export function capabilitiesFor(
       return COPILOT_CAPABILITIES;
     case CURSOR_PROVIDER:
       return CURSOR_CLI_CAPABILITIES;
+    case GROK_BUILD_PROVIDER:
+      return GROK_BUILD_CAPABILITIES;
     default:
       return GENERIC_TERMINAL_CAPABILITIES;
   }

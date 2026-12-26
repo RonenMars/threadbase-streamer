@@ -147,4 +147,20 @@ describe("locateJsonlPath", () => {
     const h = makeHandlers({ cachedPath: join(dir, "nope.jsonl") });
     expect(await h.locateJsonlPath("missing", "missing")).toBeNull();
   });
+
+  it("resolves a leftover Grok 1.x updates.jsonl whose stem is not the session id", async () => {
+    const id = "01a0e8b9-d43c-7510-a1e9-7989be241d80";
+    const file = join(dir, "sessions", "tmp-work", id, "updates.jsonl");
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(
+      file,
+      `${JSON.stringify({
+        method: "session/update",
+        params: { sessionId: id, update: { sessionUpdate: "user_message_chunk" } },
+      })}\n`,
+    );
+
+    const h = makeHandlers({ indexed: { [id]: file } });
+    expect(await h.locateJsonlPath(id, id)).toBe(file);
+  });
 });

@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync as nodeRealpathSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "fs";
@@ -67,6 +68,7 @@ const FIXTURE_PROFILES = [
 const HOST_ISOLATION = {
   codexRoots: [] as string[],
   cursorRoots: [] as string[],
+  grokRoots: [] as string[],
   scannerPersistent: false,
 };
 
@@ -3344,6 +3346,7 @@ describe("StreamerServer", () => {
         "codex-cli",
         "copilot",
         "cursor",
+        "grok-build",
       ]);
 
       for (const p of body.providers) {
@@ -4432,8 +4435,6 @@ describe("StreamerServer", () => {
       const res = await fetch(url(), { headers: auth });
       expect(res.status).toBe(200);
       expect(res.headers.get("etag")).toMatch(/^"[0-9a-f]{16}"$/);
-      // ETag must be readable cross-origin so the mobile fetch can store it.
-      expect(res.headers.get("access-control-expose-headers")).toContain("ETag");
       const body = (await res.json()) as { messages: unknown[] };
       expect(body.messages.length).toBe(2);
     });
@@ -5364,8 +5365,16 @@ describe("StreamerServer", () => {
           toolNames: [],
         },
       ]);
-      // A cached row without stored search text is re-parsed on purpose (#1311).
+      // A cached row without stored search text (#1311) or without a search-index
+      // document is re-parsed on purpose.
       cache.replaceSearchTexts(new Map([[convId, "hi"]]));
+      const { mtimeMs, size } = statSync(jsonlPath);
+      cache.searchIndex.enqueue(
+        { id: convId, sessionId: convId, filePath: jsonlPath, toolNames: [] } as never,
+        { text: "hi", thinking: "", tools: "" },
+        { mtimeMs, size },
+      );
+      await new Promise((resolve) => setImmediate(resolve)); // let the index write it
       cache.close();
 
       const scanCalls: Array<{ persistent: boolean; hasStatCache: boolean }> = [];

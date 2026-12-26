@@ -22,7 +22,7 @@ export const LOG_CAP_BYTES = 32 * 1024 * 1024;
  * **Boot is the only safe moment.** `truncate(2)` resets the inode size but not
  * any open writer's seek offset, so emptying a live daemon's log leaves its next
  * write landing at the old offset with the kernel filling 0..N with NULs (the
- * sparse-log bug in docs/BACKLOG.md). Here the calling process has written
+ * sparse-log bug fixed by #259). Here the calling process has written
  * nothing yet, so its own fd is still at offset 0 and no gap can form. The one
  * window that remains is a previous process still dying with a high offset on
  * its own descriptor; `kickstart -k` kills it first, so the overlap is brief and

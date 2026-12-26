@@ -361,6 +361,22 @@ describe("external live tails", () => {
     expect(externalTails().size).toBe(0);
   });
 
+  it("pushes the sub-agent count after a single write without a list request", async () => {
+    const parentId = "aaaa1111-0000-0000-0000-00000000e009";
+    const agentId = "aquiet0000000001";
+    const dir = join(projectDir, parentId, "subagents");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, `agent-${agentId}.jsonl`),
+      sidechainLine(parentId, agentId, "first", projectPath, new Date().toISOString()),
+    );
+
+    const frame = () =>
+      events.find((e) => e.type === "subagents_changed" && e.parentId === parentId);
+    await waitFor(() => Boolean(frame()));
+    expect(frame()).toMatchObject({ total: 1, active: 1 });
+  });
+
   it("never pushes a subagent transcript, which every HTTP surface hides", async () => {
     // Claude writes a fork's transcript to <project>/<parentId>/subagents/
     // agent-<id>.jsonl. chokidar watches project dirs recursively, so that file

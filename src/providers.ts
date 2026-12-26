@@ -4,12 +4,15 @@ export const COPILOT_PROVIDER = "copilot" as const;
 export const CURSOR_PROVIDER = "cursor" as const;
 /** Live PTY on main shipped this wire name; accept it and emit `cursor`. */
 export const LEGACY_CURSOR_PROVIDER = "cursor-cli" as const;
+/** Grok Build TUI (`grok`). Distinct from `cursor` even when the vendor binary is unified. */
+export const GROK_BUILD_PROVIDER = "grok-build" as const;
 
 export const PROVIDER_NAMES = [
   CLAUDE_CODE_PROVIDER,
   CODEX_CLI_PROVIDER,
   CURSOR_PROVIDER,
   COPILOT_PROVIDER,
+  GROK_BUILD_PROVIDER,
 ] as const;
 
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
@@ -37,6 +40,8 @@ export function commandNameForProvider(provider: ProviderName): string {
       return "copilot";
     case CURSOR_PROVIDER:
       return "agent";
+    case GROK_BUILD_PROVIDER:
+      return "grok";
     default:
       return "claude";
   }

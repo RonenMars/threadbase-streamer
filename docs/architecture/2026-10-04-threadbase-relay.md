@@ -96,6 +96,7 @@ Step 3 is the challenge-response: the transport keys depend on the relay's fresh
 Only after step 3 does the relay attach the tunnel to `H(spk)`.
 
 The relay's static public key ships as a default in the streamer and is overridable in `server.yaml`, so a self-hosted relay works too.
+Tracked in [#1227](https://github.com/RonenMars/threadbase-streamer/issues/1227).
 The prologue separates this use of the identity key from the pairing and open handshakes.
 
 Version negotiation rides inside the handshake payloads: message 1 carries `{v, protocols: [1], caps: ["http", "ws"]}` and message 2 carries `{protocol: 1, caps, limits, tunnelId}`.
@@ -297,7 +298,7 @@ Total: about 32 days, before real-device QA.
 ## 13. Findings outside the relay's scope
 
 - **`/api/logs` and `/api/logs/meta` look reachable without credentials through a Cloudflare tunnel.** `LOCAL_ONLY_PATHS` is gated on loopback `remoteAddress` alone (`auth.middleware.ts`, `LOCAL_ONLY_PATHS.has(path) && isLocalRequest(remoteAddr)`), with no `cf-connecting-ip` check, and the file's own comment says tunnelled requests arrive from `127.0.0.1`. Read from code, not tested against a live tunnel.
-- A pinned phone presenting the shared `tb_` key bypasses the E2EE pin (acknowledged in code comments).
+- A pinned phone presenting the shared `tb_` key bypasses the E2EE pin (acknowledged in code comments). Tracked in [#1319](https://github.com/RonenMars/threadbase-streamer/issues/1319).
 - `/api/pair/exchange` and the plaintext upload path read the body with unbounded `readBody`.
-- `docs/guides/remote-access/README.md` says the streamer binds `127.0.0.1` only; the default bind is all interfaces.
-- The `src/server-identity.ts` header says no handshake uses the key yet; two do.
+- `docs/guides/remote-access/README.md` says the streamer binds `127.0.0.1` only; the default bind is all interfaces. Tracked in [#1403](https://github.com/RonenMars/threadbase-streamer/issues/1403).
+- The `src/server-identity.ts` header says no handshake uses the key yet; two do. Tracked in [#1403](https://github.com/RonenMars/threadbase-streamer/issues/1403).

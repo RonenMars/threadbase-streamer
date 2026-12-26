@@ -229,6 +229,8 @@ default account. The phase 1 refactor is not flag-gated: it fixes a real bug.
 
 ## Phases
 
+Tracked in [#1074](https://github.com/RonenMars/threadbase-streamer/issues/1074) (phases 0–5).
+
 ### Phase 0: verify the CLI's behaviour (spike, no product code)
 
 Against the pinned Claude Code version, on macOS and Linux, record results in this doc:
@@ -339,7 +341,7 @@ item 7).
 
 ### Phase 6: tb-mobile (after the streamer ships phases 0–3; phases 4–5 enable more screens)
 
-Tracked in RonenMars/threadbase-mobile#1287, per the cross-repo rule.
+Tracked in [RonenMars/threadbase-mobile#1287](https://github.com/RonenMars/threadbase-mobile/issues/1287), per the cross-repo rule.
 
 1. **Capability gate.** Show any account UI only when `/api/info` carries `accounts`. On an
    older streamer the app behaves exactly as today.

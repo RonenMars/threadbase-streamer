@@ -11,7 +11,7 @@ import {
 } from "@threadbase-sh/scanner";
 import { createReadStream, existsSync, readdirSync, statSync } from "fs";
 import type { IncomingMessage, ServerResponse } from "http";
-import { basename, join } from "path";
+import { basename, dirname, join } from "path";
 import { createInterface } from "readline";
 import type { AgentTurn } from "../../agent/conversation-writer";
 import { ConversationCache } from "../../conversation-cache";
@@ -46,6 +46,7 @@ import {
   parseSearchQuery,
   SearchQueryError,
 } from "../../services/search/searchQuery";
+import type { ClientMessageIds } from "../../services/sessions/clientMessageIds";
 import type { SessionStore } from "../../session-store";
 import { TRANSCRIPT_WATCH_DEADLINE_MS } from "../../session-watchers";
 import type { ManagedSession, ServerWarmupState } from "../../types";
@@ -125,6 +126,17 @@ async function codexRolloutHasNoMessageYet(filePath: string): Promise<boolean> {
   }
 }
 
+const SUBAGENT_TITLE_MAX = 200;
+
+/** A sub-agent's title is its whole prompt, which was most of a 100-row response. */
+function listTitle(isSubagent: boolean | null | undefined, title: string): string {
+  if (!isSubagent || title.length <= SUBAGENT_TITLE_MAX) return title;
+  // By code point, so an emoji at the cut is not split in half.
+  const chars = [...title];
+  if (chars.length <= SUBAGENT_TITLE_MAX) return title;
+  return `${chars.slice(0, SUBAGENT_TITLE_MAX - 1).join("")}…`;
+}
+
 function externalTag(external: Set<string>, id: string) {
   return external.has(id)
     ? { ownership: "external" as const, processLiveness: "alive" as const }
@@ -157,6 +169,8 @@ function withCamelMetaAliases<T extends SnakeConversationMeta>(meta: T) {
  * that spans well beyond conversations.
  */
 export type ConversationHandlersDeps = {
+  /** Ids clients sent with their input, by transcript uuid (clientMessageIds.ts). */
+  clientMessageIds?: ClientMessageIds;
   includeSubagentSessions?: () => boolean;
   scannerManager: ScannerManager;
   sessionStore: SessionStore;
@@ -175,8 +189,12 @@ export type ConversationHandlersDeps = {
   findLiveSessionFilePath: (uuid: string) => string | null;
   isBoundConversationLive: (boundId: string) => boolean;
   attachSubagentTail?: (filePath: string) => void;
+  /** A sub-agent was just reported as running, so its finish must be pushed. */
+  onActiveSubagent?: (parentId: string) => void;
   /** A multi-agent session's turns; empty for every other id. */
   readAgentTurns?: (id: string) => Promise<AgentTurn[]>;
+  /** The flow the conversation's latest multi-agent run used, if it had one. */
+  latestFlow?: (conversationId: string) => { name: string; version: string | null } | null;
   /** Refreshes the discovered-process list (TTL-cached, single-flight). */
   refreshDiscovery?: () => Promise<unknown>;
 };
@@ -205,7 +223,10 @@ export class ConversationHandlers {
     const row = id ? this.cache?.getMetaById(id) : null;
     if (row) return this.cache?.isVisible(row.id) ? { ...meta, sessionId: row.id } : null;
     try {
-      const classification = classifyConversationFile(meta.filePath, meta.provider);
+      const classification = classifyConversationFile(
+        meta.filePath,
+        canonicalizeProviderName(meta.provider),
+      );
       const showSubagents =
         include === "all" ||
         include === "subagents" ||
@@ -329,6 +350,12 @@ export class ConversationHandlers {
     return this.deps.sessionStore?.externalProcesses?.() ?? [];
   }
 
+  /** `externalTag` plus the status of a managed session running the conversation. */
+  private liveTag(external: Set<string>, id: string) {
+    const liveSessionStatus = this.deps.sessionStore?.liveManagedStatus?.(id);
+    return { ...externalTag(external, id), ...(liveSessionStatus && { liveSessionStatus }) };
+  }
+
   private async externalConversationIds(waitForDiscovery = true): Promise<Set<string>> {
     // The single-conversation view must not wait on a cold process scan (slow on
     // Windows, and the #368 latency test fails on it): refresh in the background
@@ -443,6 +470,10 @@ export class ConversationHandlers {
           if (subagentInfo[i]?.subagentActive) this.deps.attachSubagentTail?.(c.filePath);
         });
       }
+      conversations.forEach((c, i) => {
+        if (subagentInfo[i]?.subagentActive && c.parentConversationId)
+          this.deps.onActiveSubagent?.(c.parentConversationId);
+      });
       const adapted = conversations.map((c, i) => ({
         id: c.id,
         isSubagent: c.isSubagent,
@@ -454,12 +485,15 @@ export class ConversationHandlers {
             }
           : {}),
         ...subagentInfo[i],
-        title: deriveProjectChatTitle({
-          title: c.title,
-          projectName: c.projectName,
-          projectPath: c.projectPath,
-          id: c.id,
-        }),
+        title: listTitle(
+          c.isSubagent,
+          deriveProjectChatTitle({
+            title: c.title,
+            projectName: c.projectName,
+            projectPath: c.projectPath,
+            id: c.id,
+          }),
+        ),
         sessionName: undefined as string | undefined,
         filePath: c.filePath,
         projectPath: c.projectPath,
@@ -475,7 +509,7 @@ export class ConversationHandlers {
         provider: canonicalizeProviderName(c.provider) ?? c.provider ?? CLAUDE_CODE_PROVIDER,
         ...this.importFlags(c),
         teamName: c.teamName,
-        ...externalTag(external, c.id),
+        ...this.liveTag(external, c.id),
       }));
       json(res, 200, {
         conversations: adapted,
@@ -517,12 +551,15 @@ export class ConversationHandlers {
         id,
         isSubagent: c.isSubagent,
         parentConversationId: c.parentSessionId ?? undefined,
-        title: deriveProjectChatTitle({
-          title: c.sessionName,
-          projectName: c.projectName,
-          projectPath: c.projectPath,
-          id,
-        }),
+        title: listTitle(
+          c.isSubagent,
+          deriveProjectChatTitle({
+            title: c.sessionName,
+            projectName: c.projectName,
+            projectPath: c.projectPath,
+            id,
+          }),
+        ),
         sessionName: c.sessionName || undefined,
         filePath: c.filePath,
         projectPath: c.projectPath,
@@ -538,7 +575,7 @@ export class ConversationHandlers {
         provider: canonicalizeProviderName(c.provider) ?? c.provider ?? CLAUDE_CODE_PROVIDER,
         ...this.importFlags(c),
         teamName: c.teamName ?? null,
-        ...externalTag(external, id),
+        ...this.liveTag(external, id),
       };
     });
     json(res, 200, { conversations: adapted, hasMore: offset + limit < total, offset, total });
@@ -780,6 +817,11 @@ export class ConversationHandlers {
     if (!existsSync(filePath)) return false;
     const stem = basename(filePath).replace(/\.jsonl$/, "");
     if (stem === requestedId || stem.includes(requestedId)) return true;
+    // Grok 1.x leftover: `$GROK_HOME/sessions/<cwd>/<id>/updates.jsonl`.
+    // The stem is always `updates`; the session id is the parent directory.
+    if (stem.toLowerCase() === "updates" && basename(dirname(filePath)) === requestedId) {
+      return true;
+    }
 
     const first = await this.readFirstJsonlEntry(filePath);
     if (!first || first.isSidechain === true) return false;
@@ -1127,6 +1169,7 @@ export class ConversationHandlers {
       role: turn.role,
       text: turn.content,
       timestamp: new Date(turn.timestamp).toISOString(),
+      ...(turn.failed ? { failed: true } : {}),
     }));
     return {
       id,
@@ -1488,10 +1531,9 @@ export class ConversationHandlers {
       !url.searchParams.has("anchor_index") &&
       !url.searchParams.has("after_index");
     if (isFirstPage && ifNoneMatch && ifNoneMatch === etag) {
-      // This is a direct-`ServerResponse` write, so the Hono CORS middleware's
-      // headers don't reach it — set the expose header here so a cross-origin
-      // client can read the validator off the 304 too.
-      res.writeHead(304, { ETag: etag, "Access-Control-Expose-Headers": "ETag" });
+      // No CORS headers here: `corsMiddleware` already set them on this response,
+      // and writing `Access-Control-Expose-Headers` again would replace its list.
+      res.writeHead(304, { ETag: etag });
       res.end();
       return;
     }
@@ -1647,6 +1689,9 @@ export class ConversationHandlers {
           : null;
       // A bounded read never consults the index window, so its "miss" is the
       // index lagging the scanner's total — the backfill still has to run.
+      // An empty window (a client that is already up to date) reads nothing, so
+      // it says nothing about the index: a backfill there rebuilt a healthy one
+      // from byte 0 on every poll.
       if (
         !servesInheritedPrefix &&
         indexFilePath &&
@@ -1656,7 +1701,7 @@ export class ConversationHandlers {
           ? this.cache.getIndexedMessageCount(
               ConversationCache.conversationIdForFile(indexFilePath),
             ) < total
-          : !indexWindow)
+          : scanLimit > 0 && !indexWindow)
       ) {
         // The one line that separates a fast fetch from a slow one. A miss
         // means this request falls through to the scanner and re-parses the
@@ -1677,7 +1722,7 @@ export class ConversationHandlers {
         // background (tracked so close() awaits it) for next time. The current
         // request is served by the scanner path below.
         this.deps.trackCacheWrite(
-          this.cache.backfillIndex(indexFilePath).catch((err) => {
+          this.cache.backfillIndex(indexFilePath, "request-miss").catch((err) => {
             this.log.warn("offset-index.backfill_failed", {
               event: "offset_index.backfill_failed",
               conversationId: id,
@@ -1730,6 +1775,7 @@ export class ConversationHandlers {
     }
 
     const messagesPayload = slice.map((m: any, localIdx: number) => {
+      const clientMessageId = this.deps.clientMessageIds?.forUuid(m.uuid);
       const content: unknown[] = [];
       if (m.isThinking) {
         content.push({
@@ -1763,6 +1809,8 @@ export class ConversationHandlers {
         is_tool_result: m.isToolResult ?? false,
         attachment: m.attachment ?? null,
         content,
+        // Only on a prompt sent with a clientMessageId, so other rows are unchanged.
+        ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
         // Only on a compaction summary row, so every other message's payload
         // is byte-identical to what it was before these fields existed.
         ...(m.isCompactSummary
@@ -1777,6 +1825,8 @@ export class ConversationHandlers {
                 : null,
             }
           : {}),
+        // Only on a multi-agent turn that ended in terminal_failure.
+        ...(m.failed ? { failed: true } : {}),
       };
     });
 
@@ -1872,10 +1922,11 @@ export class ConversationHandlers {
       indexTotal != null && indexTotal > conv.messageCount
         ? (slice.at(-1)?.timestamp ?? conv.timestamp)
         : conv.timestamp;
+    const flow = this.deps.latestFlow?.(id) ?? null;
     const body: Record<string, unknown> = {
       meta: withCamelMetaAliases({
         id,
-        ...externalTag(external, id),
+        ...this.liveTag(external, id),
         isSubagent: this.cache?.getMetaById(id)?.isSubagent,
         parentConversationId: this.cache?.getMetaById(id)?.parentConversationId,
         profile_id: conv.account,
@@ -1893,6 +1944,7 @@ export class ConversationHandlers {
         }),
         // Additive: an older client ignores it and simply sees a longer
         // conversation, which is still the fix. A newer one draws the seam.
+        ...(flow && { flow }),
         ...(inherited && {
           inherited_history: {
             source_id: inherited.sourceId,
@@ -1925,15 +1977,12 @@ export class ConversationHandlers {
         uuid: d.uuid,
       }));
     }
-    // Always expose the ETag on the 200 so the client can store it and send it
-    // back as If-None-Match next time. Old clients ignore the header. This is a
-    // direct-`ServerResponse` write that bypasses the Hono CORS middleware, so
-    // the expose header is set here too — without it a cross-origin client
-    // can't read ETag.
+    // Always send the ETag on the 200 so the client can store it and send it
+    // back as If-None-Match next time. Old clients ignore the header. As on the
+    // 304 above, exposing it to browsers is `corsMiddleware`'s job.
     res.writeHead(200, {
       "Content-Type": "application/json",
       ETag: etag,
-      "Access-Control-Expose-Headers": "ETag",
     });
     res.end(JSON.stringify(body));
   }
@@ -2121,7 +2170,7 @@ export class ConversationHandlers {
     // hold a search response, and an untagged row is the safe fallback.
     const external = await this.externalConversationIds(false);
     json(res, 200, {
-      conversations: page.items.map((r) => ({ ...r, ...externalTag(external, r.id) })),
+      conversations: page.items.map((r) => ({ ...r, ...this.liveTag(external, r.id) })),
       hasMore: page.hasMore,
       offset: page.offset,
       total: page.total,

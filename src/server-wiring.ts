@@ -5,6 +5,7 @@ import type { WebSocket } from "ws";
 import type { AgentClient } from "./agent/agent-client";
 import type { AgentConfig } from "./agent/agent-config";
 import type { ConversationWriter } from "./agent/conversation-writer";
+import type { FlowCatalogue } from "./agent/flow-catalogue";
 import type { ConversationHandlers } from "./api/handlers/conversations.handlers";
 import type { SessionHandlers } from "./api/handlers/sessions.handlers";
 import type { ApiDeps } from "./api/types/api-deps";
@@ -26,6 +27,7 @@ import type { RelayState } from "./relay/connector";
 import type { ScannerManager } from "./scanner-manager";
 import type { Prompt } from "./schemas/prompt.schema";
 import type { CacheIntegrityMonitor } from "./services/cache-integrity/cacheIntegrityMonitor";
+import { isSubagentPath } from "./services/conversations/classification";
 import type {
   ConversationWatcher,
   ConversationWatcherEvents,
@@ -49,6 +51,7 @@ import type {
   AskQuestion,
   PermissionOption,
   PTYManagerOptions,
+  RunRelay,
   ServerWarmupState,
   SessionResponse,
 } from "./types";
@@ -89,7 +92,8 @@ export type PendingPermission = {
   occurrenceId?: string;
   /** Set on a multi-agent sign-off gate: the turn whose workflow takes the answer. */
   agentTurnId?: string;
-};
+  agentQuestion?: boolean;
+} & RunRelay;
 
 /** The AskUserQuestion card currently broadcast for a session. */
 export type PendingQuestion = {
@@ -97,6 +101,12 @@ export type PendingQuestion = {
   questions: AskQuestion[];
   origin: "pty" | "jsonl";
   promptId: string;
+  /**
+   * The streamer typed part of this multi-question form and stopped. Its card is
+   * closed, and the entry stays so composer text is refused while the form may
+   * still be on screen.
+   */
+  partlyAnswered?: boolean;
 };
 
 export type ExpiredPendingPromptDeps = {
@@ -153,6 +163,8 @@ export type ConversationWatcherWiringDeps = {
   trackCacheWrite: (task: Promise<unknown>) => void;
   processJsonlQuestions: (sessionId: string, lines: string[]) => void;
   noteTranscriptLines: (sessionId: string, lines: string[]) => void;
+  /** Adds the sender's clientMessageId to typed prompt lines; same length and order. */
+  tagClientMessageIds: (sessionId: string, lines: string[]) => string[];
   broadcastConversationLines: (
     sessionId: string,
     lines: string[],
@@ -190,14 +202,15 @@ export function createConversationWatcherEvents(
           endOffset,
         );
         if (seqs === null) {
-          // Non-contiguous read (watcher attached at EOF after downtime, or an
-          // append raced a backfill): drop the file's index and rebuild from
-          // scratch. Single-flighted, tracked so close() awaits it. No seqs
-          // are stamped for this read — the client refetches on reconcile.
+          // A read extendMessageIndex could not reconcile (a skipped stretch
+          // over INLINE_GAP_MAX_BYTES, or offsets off a line boundary): drop the
+          // file's index and rebuild from scratch. Single-flighted, tracked so
+          // close() awaits it. No seqs are stamped for this read — the client
+          // refetches on reconcile.
           cache.deleteFileIndex(filePath, ConversationCache.conversationIdForFile(filePath));
           cache.clearIndexParseState(filePath);
           deps.trackCacheWrite(
-            cache.backfillIndex(filePath).catch((err) => {
+            cache.backfillIndex(filePath, "noncontiguous-append").catch((err) => {
               deps.log().warn("offset-index.backfill_failed", {
                 event: "offset_index.backfill_failed",
                 filePath,
@@ -238,7 +251,11 @@ export function createConversationWatcherEvents(
           // Codex rollout lines are normalized to Claude shape here — mobile
           // parseLineToMessage only understands type:user|assistant.
           const seqs = deps.pendingLineSeqs.get(filePath);
-          deps.broadcastConversationLines(sessionId, lines, seqs);
+          deps.broadcastConversationLines(
+            sessionId,
+            deps.tagClientMessageIds(sessionId, lines),
+            seqs,
+          );
           break;
         }
       }
@@ -275,7 +292,14 @@ export function createConversationWatcherEvents(
       // Nobody is tailing it yet — if an external agent is actively writing
       // it, attach a tail so its transcript is pushed instead of silently
       // waiting for the client to poll.
-      if (!tailed) deps.externalTailManager().maybeAttachExternalTail(filePath);
+      if (!tailed) {
+        deps.externalTailManager().maybeAttachExternalTail(filePath);
+        // The tail starts at EOF. Index a new child now so its first write
+        // triggers subagents_changed even if it never appends another line.
+        if (isSubagentPath(filePath) && !deps.cache()?.getIdByFilePath(filePath)) {
+          deps.trackCacheWrite(deps.scannerManager.reconcileStaleFilesFromDisk([filePath]));
+        }
+      }
       deps.externalTailManager().sweepIdleExternalTails();
       // Upsert-or-leave: a change event NEVER deletes the cache row (skipIfTailed).
       // This same append also drives the live-tail watcher's updateFromLines
@@ -367,6 +391,8 @@ export type LiveSessionWiringDeps = {
   idleSessionNotifier?: () => IdleSessionNotifier | null;
   ptyAttachedIds: () => Set<string>;
   cancelPendingQuestion: (sessionId: string) => void;
+  /** Optional so unit tests that stub these deps stay valid. */
+  isFormHeld?: (sessionId: string) => boolean;
   rememberSelfPtyEnded: (conversationId: string) => void;
   maybeFireHoldWhenIdle: (session: { id: string; status: string }) => void;
 };
@@ -468,7 +494,8 @@ export function createLiveSessionOptions(deps: LiveSessionWiringDeps): PTYManage
       });
     },
     onPermissionChange: (sessionId, gate, occurrenceId) => {
-      deps.sessionHandlers().handlePermissionChange(sessionId, gate, occurrenceId);
+      const shown = deps.sessionHandlers().handlePermissionChange(sessionId, gate, occurrenceId);
+      if (shown === false) return;
       if (gate === null) {
         notifyPrompt(sessionId, "permission", false);
       } else {
@@ -481,7 +508,8 @@ export function createLiveSessionOptions(deps: LiveSessionWiringDeps): PTYManage
       }
     },
     onLiveQuestion: (sessionId, questions, occurrenceId) => {
-      deps.sessionHandlers().handleLiveQuestion(sessionId, questions, occurrenceId);
+      const shown = deps.sessionHandlers().handleLiveQuestion(sessionId, questions, occurrenceId);
+      if (shown === false) return;
       // One question: say how many options it offers. Several: say nothing
       // about options, since there is no one count that describes them.
       const optionCount =
@@ -490,6 +518,9 @@ export function createLiveSessionOptions(deps: LiveSessionWiringDeps): PTYManage
     },
     onLiveQuestionGone: (sessionId) => {
       notifyPrompt(sessionId, "question", false);
+      // A form being answered goes through its review screen, which reads as the
+      // menu leaving. The 60 s check releases one the streamer left half done.
+      if (deps.isFormHeld?.(sessionId)) return;
       // The rendered AskUserQuestion menu closed on this streamer's own live
       // PTY — authoritative regardless of whether pendingQuestions still holds
       // the screen-synthesized id or the real toolUseId a JSONL flush swapped
@@ -646,6 +677,7 @@ export function createLiveSessionOptions(deps: LiveSessionWiringDeps): PTYManage
         // pending, but an ANSWERED menu keeps its key with no pending entry
         // (#724) — and that key would suppress the same menu on resume.
         deps.pendingQuestionKey.delete(session.id);
+        deps.sessionHandlers().forgetAnswered(session.id);
         // A gone PTY can never have an open gate; clear silently.
         deps.pendingPermission.delete(session.id);
         deps.pendingPermissionKey.delete(session.id);
@@ -723,6 +755,7 @@ export type ApiDepsWiring = {
   liveActivityPushEnabled: () => boolean;
   expoPushEnabled: () => boolean;
   expoPushSender: ApiDeps["expoPushSender"];
+  waitingInputNotifier: ApiDeps["waitingInputNotifier"];
   devicesRepo: () => DevicesRepository | null;
   projectsRepo: () => ProjectsRepository | null;
   conversationsRepo: () => ConversationsRepository | null;
@@ -732,6 +765,7 @@ export type ApiDepsWiring = {
   managedSessionsRepo: () => ManagedSessionsRepository | null;
   sessionVerdicts: () => Map<string, ReconcileVerdict>;
   relayState: () => RelayState;
+  mcpSelfUrl: ApiDeps["mcpSelfUrl"];
   log: () => Logger;
   ptyAttachedIds: () => Set<string>;
   withReconciledLifecycle: (sessions: readonly SessionResponse[]) => readonly SessionResponse[];
@@ -760,6 +794,7 @@ export type ApiDepsWiring = {
   pendingQuestions: Map<string, PendingQuestion>;
   promptRegistry: PromptRegistry;
   agentClient: AgentClient | null;
+  flowCatalogue: FlowCatalogue | null;
   conversationWriter: ConversationWriter | null;
   agentConfig: AgentConfig;
 };
@@ -800,6 +835,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     liveActivityPushEnabled: () => deps.liveActivityPushEnabled(),
     expoPushEnabled: () => deps.expoPushEnabled(),
     expoPushSender: () => deps.expoPushSender(),
+    waitingInputNotifier: () => deps.waitingInputNotifier(),
 
     devicesRepo: () => deps.devicesRepo(),
     projectsRepo: () => deps.projectsRepo(),
@@ -810,6 +846,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     managedSessionsRepo: () => deps.managedSessionsRepo(),
     sessionVerdicts: () => deps.sessionVerdicts(),
     relayState: () => deps.relayState(),
+    mcpSelfUrl: deps.mcpSelfUrl,
     ptyAttachedIds: () => deps.ptyAttachedIds(),
     handleListSessions: (url, res) => deps.sessionHandlers.handleListSessions(url, res),
     handleSessionsCount: (res) => deps.handleSessionsCount(res),
@@ -831,6 +868,9 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     handlePermissionAnswer: (id, req, res) =>
       deps.sessionHandlers.handlePermissionAnswer(id, req, res),
     handleCancel: (id, res) => deps.sessionHandlers.handleCancel(id, res),
+    handleGetRun: (id, res) => deps.sessionHandlers.handleGetRun(id, res),
+    handleGetRunAttempt: (id, step, attempt, res) =>
+      deps.sessionHandlers.handleGetRunAttempt(id, step, attempt, res),
     handleStopSession: (id, res, opts) => deps.sessionHandlers.handleStopSession(id, res, opts),
     handleKillSession: (id, res, opts) => deps.sessionHandlers.handleKillSession(id, res, opts),
     handleHandoffSession: (id, req, res) => deps.sessionHandlers.handleHandoffSession(id, req, res),
@@ -839,6 +879,7 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
     handleSetSessionEffort: (id, req, res) => deps.applyLiveSessionSetting(id, req, res, "effort"),
     handleUploadFile: (id, req, res) => deps.sessionHandlers.handleUploadFile(id, req, res),
     handleAdopt: (id, res) => deps.sessionHandlers.handleAdopt(id, res),
+    handleAdoptAfterTurn: (id, req, res) => deps.sessionHandlers.handleAdoptAfterTurn(id, req, res),
     handleTerminate: (id, res) => deps.sessionHandlers.handleTerminate(id, res),
     handleFork: (id, req, res) => deps.sessionHandlers.handleFork(id, req, res),
     handleResume: (req, res) => deps.sessionHandlers.handleResume(req, res),
@@ -1031,10 +1072,12 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
               ...(pendingGate.cursor !== undefined ? { cursor: pendingGate.cursor } : {}),
               contentKey: permissionGateKey(pendingGate),
               gateId: pendingGate.gateId,
+              ...(pendingGate.flow && { flow: pendingGate.flow }),
+              ...(pendingGate.step && { step: pendingGate.step }),
             });
           }
           const pendingQuestion = deps.pendingQuestions.get(msg.sessionId);
-          if (pendingQuestion) {
+          if (pendingQuestion && !pendingQuestion.partlyAnswered) {
             deps.log().info(`[ws.replay_question] ${msg.sessionId.slice(0, 8)}`, {
               event: "ws.replay_question",
               sessionId: msg.sessionId,
@@ -1071,6 +1114,9 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
           // runner guards both. A client dragging a window must not have to
           // care whether the session is still alive.
           if (!deps.ptyManager.hasSession(msg.sessionId)) return;
+          // The size is the streamer's while it answers a form; it announces the
+          // restore with its own terminal_resize.
+          if (deps.ptyManager.isInputLocked(msg.sessionId)) return;
           deps.ptyManager.resize(msg.sessionId, msg.cols, msg.rows);
           deps.sessionGeometry.set(msg.sessionId, { cols: msg.cols, rows: msg.rows });
           // Every other subscriber is decoding this session's stream against a
@@ -1171,9 +1217,11 @@ export function createApiDeps(deps: ApiDepsWiring): ApiDeps {
       }
     },
     agentClient: deps.agentClient,
+    flowCatalogue: deps.flowCatalogue,
     conversationWriter: deps.conversationWriter,
     agentConfig: deps.agentConfig,
     pendingPermission: deps.pendingPermission,
     pendingPermissionKey: deps.pendingPermissionKey,
+    promptRegistry: deps.promptRegistry,
   };
 }

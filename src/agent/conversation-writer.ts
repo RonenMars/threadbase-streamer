@@ -21,10 +21,14 @@ export interface AgentTurn {
   content: string;
   /** Epoch milliseconds. */
   timestamp: number;
+  /** Set on an assistant record that holds a failure reason, not an answer. */
+  failed?: true;
 }
 
 export interface ConversationWriter {
   appendAssistantTurn(args: AppendArgs): Promise<void>;
+  /** A turn that ended in `terminal_failure`: its reason, as a flagged answer. */
+  appendFailedTurn(args: { sessionId: string; turnId: string; reason: string }): Promise<void>;
   appendUserTurn(args: Omit<AgentTurn, "role"> & { sessionId: string }): Promise<void>;
   /** Oldest first. Empty for an id with no agent transcript. */
   readTurns(sessionId: string): Promise<AgentTurn[]>;
@@ -69,6 +73,15 @@ export function createConversationWriter(opts: { baseDir: string }): Conversatio
         content: args.content,
         timestamp: Date.now(),
         ...(args.reviewerOverruled ? { reviewerOverruled: true } : {}),
+      });
+    },
+    async appendFailedTurn({ sessionId, turnId, reason }): Promise<void> {
+      await append(sessionId, {
+        role: "assistant",
+        turnId,
+        content: reason,
+        timestamp: Date.now(),
+        failed: true,
       });
     },
     async appendUserTurn({ sessionId, turnId, content, timestamp }): Promise<void> {

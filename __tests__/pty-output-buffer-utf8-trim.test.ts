@@ -3,6 +3,7 @@ import { spawn } from "node-pty";
 import { CodexPtyRunner } from "../src/codex-pty-runner";
 import { CopilotPtyRunner } from "../src/copilot-pty-runner";
 import { CursorPtyRunner } from "../src/cursor-pty-runner";
+import { GrokBuildPtyRunner } from "../src/grok-build-pty-runner";
 import { PTYManager } from "../src/pty-manager";
 import { trimOutputBuffer } from "../src/pty-shared";
 
@@ -23,6 +24,7 @@ vi.mock("node-pty", () => ({
 vi.mock("../src/platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/platform")>()),
   resolveCopilotExe: () => "/bin/copilot",
+  resolveGrokBuildExe: () => "/bin/grok",
 }));
 
 const MAX = 65536;
@@ -61,6 +63,7 @@ describe("PTY output ring trim keeps UTF-8 intact", () => {
     ["codex", () => new CodexPtyRunner()],
     ["cursor", () => new CursorPtyRunner()],
     ["copilot", () => new CopilotPtyRunner()],
+    ["grok-build", () => new GrokBuildPtyRunner()],
   ] as const;
 
   it.each(runners)("%s runner", async (_name, make) => {

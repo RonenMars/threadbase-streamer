@@ -37,7 +37,7 @@ const API_KEY = "tb_test_watch_for_jsonl";
 // Returns the Claude projects dir for a given absolute project path —
 // must match the encoding in watchForJsonl (server.ts line 2059).
 function claudeProjectsDir(projectPath: string): string {
-  const encoded = projectPath.replace(/[/\\:.]/g, "-");
+  const encoded = projectPath.replace(/[^a-zA-Z0-9]/g, "-");
   return join(homedir(), ".claude", "projects", encoded);
 }
 

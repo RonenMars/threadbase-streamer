@@ -13,9 +13,6 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
   const sessionStore = {
     getManaged: vi.fn(() => session),
   };
-  const cache = {
-    getConversationTail: vi.fn(() => null),
-  };
   const agentClient = {
     sendUserInput: vi.fn(async () => undefined),
   };
@@ -24,8 +21,12 @@ function makeDeps(sessionOverrides: Record<string, unknown> = {}) {
     payload: { limitBytes: 1572864, trajectoryLogBytes: 512000, trajectoryLogTurns: 20 },
     sessionBusyRetryMs: 1000,
   };
-  const conversationWriter = { appendUserTurn: vi.fn(async () => undefined) };
-  return { sessionStore, cache, agentClient, agentConfig, conversationWriter, session };
+  const conversationWriter = {
+    appendUserTurn: vi.fn(async () => undefined),
+    readTurns: vi.fn(async () => []),
+  };
+  const agentRuns = { recordTurn: vi.fn(), get: vi.fn(() => null) };
+  return { sessionStore, agentClient, agentConfig, conversationWriter, agentRuns, session };
 }
 
 describe("handleSendAgentInput", () => {
@@ -87,6 +88,16 @@ describe("handleSendAgentInput", () => {
     expect(deps.session.currentTurnId).toBeNull();
   });
 
+  it("releases the lock when the history cannot be read, so the next input can proceed", async () => {
+    const deps = makeDeps();
+    deps.conversationWriter.readTurns.mockRejectedValueOnce(new Error("EACCES"));
+    await expect(handleSendAgentInput("sess_test", { text: "hi" }, deps as any)).rejects.toThrow(
+      "EACCES",
+    );
+    expect(deps.agentClient.sendUserInput).not.toHaveBeenCalled();
+    expect(deps.session.currentTurnId).toBeNull();
+  });
+
   it("returns 503 TEMPORAL_UNAVAILABLE when sendUserInput throws", async () => {
     const deps = makeDeps();
     deps.agentClient.sendUserInput.mockRejectedValueOnce(new Error("temporal down"));
@@ -130,10 +141,109 @@ describe("handleSendAgentInput — an accepted turn", () => {
     expect(deps.session.status).toBe("waiting_input");
   });
 
+  it("records the run in flight, so it is known after a restart", async () => {
+    const deps = makeDeps();
+    const result = await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(deps.agentRuns.recordTurn).toHaveBeenCalledWith("sess_test", result.body.turnId);
+  });
+
+  it("records no run when the signal fails", async () => {
+    const deps = makeDeps();
+    deps.agentClient.sendUserInput.mockRejectedValueOnce(new Error("temporal down"));
+    await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(deps.agentRuns.recordTurn).not.toHaveBeenCalled();
+  });
+
+  it("still answers 202 when the run cannot be recorded", async () => {
+    const deps = makeDeps();
+    deps.agentRuns.recordTurn.mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    const result = await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
+    expect(result.status).toBe(202);
+  });
+
   it("still answers 202 when the prompt cannot be saved", async () => {
     const deps = makeDeps();
     deps.conversationWriter.appendUserTurn.mockRejectedValueOnce(new Error("disk full"));
     const result = await handleSendAgentInput("sess_test", { text: "hi" }, deps as any);
     expect(result.status).toBe(202);
+  });
+});
+
+describe("handleSendAgentInput — a rerun button", () => {
+  it("sends the choice and the run's id, and writes the button's label", async () => {
+    const deps = makeDeps({
+      step: { id: "dev", label: "Developer", kind: "agent", position: 2, attempt: 1 },
+    });
+    const result = await handleSendAgentInput(
+      "sess_test",
+      { rerun: { choice: "continue", runId: "turn_7", extra: "dropped" } } as any,
+      deps as any,
+    );
+    expect(result.status).toBe(202);
+    const signal = deps.agentClient.sendUserInput.mock.calls[0][1] as any;
+    expect(signal.rerun).toEqual({ choice: "continue", runId: "turn_7" });
+    expect(signal.prompt).toBe("Continue from Developer");
+    expect(deps.conversationWriter.appendUserTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "Continue from Developer" }),
+    );
+  });
+
+  it("labels a run from the start", async () => {
+    const deps = makeDeps();
+    await handleSendAgentInput(
+      "sess_test",
+      { rerun: { choice: "start", runId: "turn_7" } },
+      deps as any,
+    );
+    const signal = deps.agentClient.sendUserInput.mock.calls[0][1] as any;
+    expect(signal.rerun).toEqual({ choice: "start", runId: "turn_7" });
+    expect(signal.prompt).toBe("Run again from the start");
+  });
+
+  it("names a step by its English label, or its id", async () => {
+    const en = makeDeps({
+      step: { id: "dev", label: { he: "מפתח", en: "Dev" }, kind: "agent", position: 2, attempt: 1 },
+    });
+    await handleSendAgentInput(
+      "sess_test",
+      { rerun: { choice: "continue", runId: "t" } },
+      en as any,
+    );
+    expect((en.agentClient.sendUserInput.mock.calls[0][1] as any).prompt).toBe("Continue from Dev");
+    const id = makeDeps({
+      step: { id: "dev", label: { he: "מפתח" }, kind: "agent", position: 2, attempt: 1 },
+    });
+    await handleSendAgentInput(
+      "sess_test",
+      { rerun: { choice: "continue", runId: "t" } },
+      id as any,
+    );
+    expect((id.agentClient.sendUserInput.mock.calls[0][1] as any).prompt).toBe("Continue from dev");
+  });
+
+  it.each([
+    [{ choice: "again", runId: "t" }],
+    [{ choice: "start", runId: "" }],
+    [{ choice: "start" }],
+    ["start"],
+    [null],
+  ])("refuses a malformed rerun %j", async (rerun) => {
+    const deps = makeDeps();
+    const result = await handleSendAgentInput(
+      "sess_test",
+      { text: "hi", rerun } as any,
+      deps as any,
+    );
+    expect(result.status).toBe(400);
+    expect(result.body.code).toBe("INPUT_REQUIRED");
+    expect(deps.agentClient.sendUserInput).not.toHaveBeenCalled();
+  });
+
+  it("sends no rerun with a plain message", async () => {
+    const deps = makeDeps();
+    await handleSendAgentInput("sess_test", { text: "hello" }, deps as any);
+    expect(deps.agentClient.sendUserInput.mock.calls[0][1]).not.toHaveProperty("rerun");
   });
 });

@@ -10,6 +10,8 @@ export const PromptOptionSchema = z.object({
   label: MeaningfulStringSchema,
   description: z.string().optional(),
   preview: z.string().optional(),
+  /** The answer may carry a note beside this option (a multi-agent "try again"). */
+  acceptsNote: z.boolean().optional(),
 });
 
 export const PromptQuestionSchema = z
@@ -113,16 +115,32 @@ const OptionResponseSchema = z.object({
     .array(OpaqueIdSchema)
     .min(1)
     .refine((ids) => new Set(ids).size === ids.length, "optionIds must be unique"),
-  text: z.never().optional(),
+  // A note beside the option; the registry accepts it only where the option does.
+  text: z.string().optional(),
+  chatAbout: z.never().optional(),
 });
 
 const TextResponseSchema = z.object({
   questionId: OpaqueIdSchema,
   text: z.string(),
   optionIds: z.never().optional(),
+  chatAbout: z.never().optional(),
 });
 
-export const PromptResponseSchema = z.union([OptionResponseSchema, TextResponseSchema]);
+// Claude Code's own "Chat about this" row: declines the question so the user
+// can talk it through in the composer. Only a question with allowOther offers it.
+const ChatAboutResponseSchema = z.object({
+  questionId: OpaqueIdSchema,
+  chatAbout: z.literal(true),
+  optionIds: z.never().optional(),
+  text: z.never().optional(),
+});
+
+export const PromptResponseSchema = z.union([
+  OptionResponseSchema,
+  TextResponseSchema,
+  ChatAboutResponseSchema,
+]);
 
 export const PromptAnswerSchema = z
   .object({

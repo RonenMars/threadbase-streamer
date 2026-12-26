@@ -66,6 +66,7 @@ function build(
     log: () => ({ info: vi.fn(), warn: vi.fn() }),
     rememberSelfPtyEnded: vi.fn(),
     cancelPendingQuestion: vi.fn(),
+    sessionHandlers: () => ({ forgetAnswered: vi.fn() }),
     pendingQuestionKey: new Map(),
     pendingPermission: new Map(),
     pendingPermissionKey: new Map(),

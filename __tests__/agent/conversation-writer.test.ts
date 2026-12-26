@@ -120,6 +120,40 @@ describe("ConversationWriter", () => {
     expect((await writer.readTurns("o")).map((t) => t.role)).toEqual(["user", "assistant"]);
   });
 
+  it("writes a failed turn as a flagged assistant record holding the reason", async () => {
+    await writer.appendFailedTurn({ sessionId: "f", turnId: "t1", reason: "worker crashed" });
+    const parsed = JSON.parse((await readFile(join(dir, "f.jsonl"), "utf8")).trim());
+    expect(parsed).toMatchObject({
+      role: "assistant",
+      turnId: "t1",
+      content: "worker crashed",
+      failed: true,
+    });
+    expect(typeof parsed.timestamp).toBe("number");
+  });
+
+  it("reads a failed turn back after its prompt, flagged", async () => {
+    await writer.appendUserTurn({ sessionId: "fr", turnId: "t1", content: "q", timestamp: 1 });
+    await writer.appendFailedTurn({ sessionId: "fr", turnId: "t1", reason: "boom" });
+    const turns = await writer.readTurns("fr");
+    expect(turns.map((t) => [t.role, t.content, t.failed])).toEqual([
+      ["user", "q", undefined],
+      ["assistant", "boom", true],
+    ]);
+  });
+
+  it("reads a transcript without failed records exactly as before", async () => {
+    await appendFile(
+      join(dir, "old.jsonl"),
+      '{"role":"user","turnId":"t1","content":"q","timestamp":1}\n' +
+        '{"role":"assistant","turnId":"t1","content":"a","timestamp":2}\n',
+    );
+    expect(await writer.readTurns("old")).toEqual([
+      { role: "user", turnId: "t1", content: "q", timestamp: 1 },
+      { role: "assistant", turnId: "t1", content: "a", timestamp: 2 },
+    ]);
+  });
+
   it("reads nothing for a session with no file", async () => {
     expect(await writer.readTurns("never")).toEqual([]);
   });

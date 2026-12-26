@@ -5,6 +5,8 @@
 // the workflow keeps running in Temporal after the session is gone.
 
 import { WorkflowNotFoundError } from "@temporalio/client";
+import type { AgentRunsRepository } from "../db/repositories/agent-runs.repository";
+import { getLogger } from "../logger";
 import type { ManagedSession } from "../types";
 import type { AgentClient } from "./agent-client";
 import { AgentErrorCode, agentErrorResponse } from "./errors";
@@ -15,7 +17,10 @@ export interface EndAgentSessionDeps {
     updateManaged: (sessionId: string, updates: Partial<ManagedSession>) => ManagedSession | null;
   };
   agentClient: Pick<AgentClient, "endSession">;
+  agentRuns?: Pick<AgentRunsRepository, "recordStatus"> | null;
 }
+
+const log = getLogger("agent.end-session");
 
 export async function handleEndAgentSession(
   sessionId: string,
@@ -46,5 +51,11 @@ export async function handleEndAgentSession(
     completedAt: new Date(),
     currentTurnId: null,
   });
+  try {
+    deps.agentRuns?.recordStatus(sessionId, "ended");
+  } catch (err) {
+    // The session has ended either way; a restart would bring it back.
+    log.warn("could not record the session's end", { sessionId, err });
+  }
   return { status: 200, body: { event: "stopped", sessionId } };
 }

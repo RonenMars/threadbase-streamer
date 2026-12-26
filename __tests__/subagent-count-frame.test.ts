@@ -136,4 +136,71 @@ describe("subagents_changed frame", () => {
       await waitFor(() => countFrames().some((f) => f.parentId === parentId && f.total === 3)),
     ).toBe(true);
   });
+
+  it("pushes the finish when only the sidecar changes, with no list request after it", async () => {
+    await listChildren();
+    expect(await waitFor(() => countFrames().some((f) => f.total === 2 && f.active === 1))).toBe(
+      true,
+    );
+    writeFileSync(
+      activePath.replace(/\.jsonl$/, ".meta.json"),
+      JSON.stringify({ agentType: "general-purpose", finished: true }),
+    );
+    expect(await waitFor(() => countFrames().at(-1)?.active === 0)).toBe(true);
+    expect(countFrames().at(-1)).toMatchObject({ parentId, total: 2, active: 0 });
+  });
+
+  it("announces the active count on /api/info", async () => {
+    const res = await fetch(`http://localhost:${server.port}/api/info`, {
+      headers: { Authorization: `Bearer ${API_KEY}` },
+    });
+    expect((await res.json()).subagentsActive).toBe(true);
+  });
+
+  it("cuts a sub-agent's title to 200 characters and leaves the parent's whole", async () => {
+    const prompt = "🧵".repeat(150) + "x".repeat(150);
+    const other = "dddd4444-0000-0000-0000-00000000f001";
+    writeFileSync(join(projectDir, `${other}.jsonl`), line(other, prompt, projectPath));
+    writeFileSync(
+      join(projectDir, parentId, "subagents", "agent-along00000000001.jsonl"),
+      line(parentId, prompt, projectPath, { isSidechain: true, agentId: "along00000000001" }),
+    );
+    const child = (await listChildren()).find((c) => c.id.includes("along00000000001"));
+    expect(child.title).toBe(`${"🧵".repeat(150)}${"x".repeat(49)}…`);
+
+    const res = await fetch(`http://localhost:${server.port}/api/conversations?refresh=1`, {
+      headers: { Authorization: `Bearer ${API_KEY}` },
+    });
+    const rows = (await res.json()).conversations;
+    expect(rows.find((c: { id: string }) => c.id === other).title).toBe(prompt);
+  });
+
+  it("pushes the finish of a sub-agent that started while nobody was connected", async () => {
+    const board = async () => {
+      const res = await fetch(
+        `http://localhost:${server.port}/api/conversations?include=subagents&limit=100`,
+        { headers: { Authorization: `Bearer ${API_KEY}` } },
+      );
+      return (await res.json()).conversations as { subagentActive: boolean }[];
+    };
+    ws.close();
+    expect(await waitFor(() => (server as any).wsHub.connectionCount === 0)).toBe(true);
+    await listChildren(); // indexes the running child; its pokes find no client
+    await new Promise((r) => setTimeout(r, 800));
+
+    ws = new WebSocket(`ws://localhost:${server.port}/ws?key=${API_KEY}`);
+    ws.on("message", (d) => events.push(JSON.parse(d.toString())));
+    await new Promise<void>((r) => ws.on("open", () => r()));
+    events = [];
+    expect((await board()).filter((c) => c.subagentActive)).toHaveLength(1);
+    expect(await waitFor(() => countFrames().at(-1)?.active === 1)).toBe(true);
+
+    writeFileSync(activePath.replace(/\.jsonl$/, ".meta.json"), JSON.stringify({ finished: true }));
+    expect(await waitFor(() => countFrames().at(-1)?.active === 0)).toBe(true);
+
+    // Nothing runs any more, so listing must not make the server read it again.
+    const poke = vi.spyOn((server as any).subagentCounts, "poke");
+    expect((await board()).filter((c) => c.subagentActive)).toHaveLength(0);
+    expect(poke).not.toHaveBeenCalled();
+  });
 });

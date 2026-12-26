@@ -7,6 +7,8 @@ investigation that produced PR #175 (`perf/refresh-reconcile`) and tb-scanner PR
 > **Status: proposal. Nothing here is implemented.** Present for review; each item
 > below is scoped so it can be landed as its own small PR.
 
+Tracked in [#513](https://github.com/RonenMars/threadbase-streamer/issues/513) (R1–R4).
+
 ---
 
 ## Why this plan exists

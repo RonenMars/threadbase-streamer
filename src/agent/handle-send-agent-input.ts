@@ -3,32 +3,56 @@
 // Pure function for multi-agent user-input. Server.ts wraps this in HTTP
 // plumbing. Implements spec §3.2 + §5 (payload guard) + §6 (lock check).
 
-import type { UserInputSignal } from "@threadbase-sh/agent-types";
+import type {
+  ConversationTurn,
+  RerunChoice,
+  StepRef,
+  UserInputSignal,
+} from "@threadbase-sh/agent-types";
 import { nanoid } from "nanoid";
-import type { ConversationCache } from "../conversation-cache";
+import type { AgentRunsRepository } from "../db/repositories/agent-runs.repository";
 import { getLogger } from "../logger";
 import type { ManagedSession } from "../types";
 import type { AgentClient } from "./agent-client";
 import type { AgentConfig } from "./agent-config";
+import { readAgentHistory } from "./agent-history";
 import type { ConversationWriter } from "./conversation-writer";
 import { AgentErrorCode, agentErrorResponse } from "./errors";
-import { mapTailToConversationTurns } from "./history-mapper";
 import { measureSignalPayload, shouldLogTrajectory } from "./payload-guard";
 
 const log = getLogger("agent.send-input");
 
 export interface SendInputBody {
   text?: string;
+  /** A rerun button, in place of a new message: run a stopped or failed run again, or continue it. */
+  rerun?: RerunChoice;
+}
+
+function isRerun(value: unknown): value is RerunChoice {
+  const v = value as RerunChoice | null;
+  return (
+    (v?.choice === "start" || v?.choice === "continue") &&
+    typeof v.runId === "string" &&
+    v.runId.length > 0
+  );
+}
+
+/** The button's words, which the conversation shows as the person's line. */
+function rerunLabel(rerun: RerunChoice, step: StepRef | undefined): string {
+  if (rerun.choice === "start") return "Run again from the start";
+  const name = typeof step?.label === "string" ? step.label : (step?.label.en ?? step?.id);
+  return name ? `Continue from ${name}` : "Continue";
 }
 
 export interface SendAgentInputDeps {
   sessionStore: {
     getManaged: (sessionId: string) => ManagedSession | null;
   };
-  cache: ConversationCache;
   agentClient: AgentClient;
   agentConfig: AgentConfig;
-  conversationWriter?: Pick<ConversationWriter, "appendUserTurn"> | null;
+  conversationWriter?: Pick<ConversationWriter, "appendUserTurn" | "readTurns"> | null;
+  /** Keeps the run in flight in runtime.db, so it is found again after a restart. */
+  agentRuns?: Pick<AgentRunsRepository, "recordTurn" | "get"> | null;
 }
 
 export interface SendAgentInputResult {
@@ -42,7 +66,17 @@ export async function handleSendAgentInput(
   deps: SendAgentInputDeps,
 ): Promise<SendAgentInputResult> {
   // 1. Validate body
-  if (typeof body.text !== "string" || body.text.length === 0) {
+  const { rerun } = body;
+  if (rerun !== undefined && !isRerun(rerun)) {
+    return {
+      status: 400,
+      body: agentErrorResponse(
+        AgentErrorCode.INPUT_REQUIRED,
+        '`rerun` must be { choice: "start" | "continue", runId }',
+      ),
+    };
+  }
+  if (!rerun && (typeof body.text !== "string" || body.text.length === 0)) {
     return {
       status: 400,
       body: agentErrorResponse(
@@ -77,16 +111,23 @@ export async function handleSendAgentInput(
   // 4. Acquire the lock by setting currentTurnId before any I/O.
   session.currentTurnId = turnId;
 
-  // 5. Build conversation history from cache
-  const conversationId = session.conversationId ?? session.id;
-  const tail = deps.cache.getConversationTail(conversationId);
-  const conversationHistory = mapTailToConversationTurns(tail);
+  // 5. Read the conversation so far
+  let conversationHistory: ConversationTurn[];
+  try {
+    conversationHistory = await readAgentHistory(sessionId, deps);
+  } catch (err) {
+    session.currentTurnId = null; // release lock — no signal will be sent
+    throw err;
+  }
 
-  // 6. Compose signal
+  // 6. Compose signal. A rerun's prompt is its label: the worker runs the
+  // earlier run's message again and does not read it.
+  const prompt = rerun ? rerunLabel(rerun, session.step) : (body.text as string);
   const signal: UserInputSignal = {
     turnId,
-    prompt: body.text,
+    prompt,
     conversationHistory,
+    ...(rerun && { rerun: { choice: rerun.choice, runId: rerun.runId } }),
   };
 
   // 7. Payload-size guard
@@ -131,13 +172,18 @@ export async function handleSendAgentInput(
   }
 
   session.promptCount += 1;
+  try {
+    deps.agentRuns?.recordTurn(sessionId, turnId);
+  } catch (err) {
+    log.warn("could not record the run", { sessionId, turnId, err });
+  }
   // The progress webhook may already have ended this turn.
   if (session.currentTurnId === turnId) session.status = "running";
   try {
     await deps.conversationWriter?.appendUserTurn({
       sessionId,
       turnId,
-      content: body.text,
+      content: prompt,
       timestamp: sentAt,
     });
   } catch (err) {

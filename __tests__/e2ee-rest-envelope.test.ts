@@ -1388,10 +1388,10 @@ describe("REST envelope: both response paths are sealed", () => {
     const ctx = await openRestContext();
     // The one `writeHead(304, …)` in the tree, quoted from
     // `api/handlers/conversations.handlers.ts`:
-    //   res.writeHead(304, { ETag: etag, "Access-Control-Expose-Headers": "ETag" });
+    //   res.writeHead(304, { ETag: etag });
     //   res.end();
     directWrite = (res) => {
-      res.writeHead(304, { ETag: '"abc"', "Access-Control-Expose-Headers": "ETag" });
+      res.writeHead(304, { ETag: '"abc"' });
       res.end();
     };
     const target = "/api/conversations/c1";
@@ -1434,7 +1434,7 @@ describe("REST envelope: both response paths are sealed", () => {
     // single-use for travelling in a header.
     const bodiless = await openRestContext();
     directWrite = (res) => {
-      res.writeHead(304, { ETag: '"abc"', "Access-Control-Expose-Headers": "ETag" });
+      res.writeHead(304, { ETag: '"abc"' });
       res.end();
     };
     const bodilessRes = await sealedCall(bodiless, {

@@ -3,6 +3,7 @@ import { contextRegistry } from "../../e2ee/context";
 import { getLogger } from "../../logger";
 import type { AppEnv } from "../app";
 import type { ApiDeps } from "../types/api-deps";
+import { ROTATE_NOT_PERSISTED_WARNING } from "./misc.routes";
 
 const log = getLogger("e2ee");
 
@@ -18,7 +19,9 @@ const log = getLogger("e2ee");
  * has no reason to hand back a credential, and this endpoint is exactly where
  * an accidental echo would be most damaging.
  */
-export const createDeviceRoutes = (deps: Pick<ApiDeps, "devicesRepo" | "wsHub" | "pushRepo">) => {
+export const createDeviceRoutes = (
+  deps: Pick<ApiDeps, "devicesRepo" | "wsHub" | "pushRepo" | "localNoAuth" | "rotateApiKey">,
+) => {
   const app = new Hono<AppEnv>();
 
   /**
@@ -86,18 +89,35 @@ export const createDeviceRoutes = (deps: Pick<ApiDeps, "devicesRepo" | "wsHub" |
     const existing = repo.get(id);
     if (!existing) return c.json({ error: "Device not found" }, 404);
 
-    // Idempotent: revoking an already-revoked device is not an error, so a
-    // client retrying after a dropped response does not see a spurious failure.
-    if (existing.revoked_at != null) {
-      cutLiveContexts(id);
-      dropPushTokens(id);
-      return c.json({ ok: true, alreadyRevoked: true });
+    // `?rotateApiKey=1` also rotates the shared key (#1319). A device paired
+    // without E2EE was handed that key, and revoking its row does not take it
+    // back: the key authenticates as the legacy principal, which no device row
+    // governs. Same guard as /api/auth/rotate, checked before anything changes.
+    const rotate = c.req.query("rotateApiKey") === "1" || c.req.query("rotateApiKey") === "true";
+    if (rotate && deps.localNoAuth) {
+      return c.json({ error: "key rotation is disabled while localNoAuth is active" }, 403);
     }
 
-    repo.revoke(id);
+    // Idempotent: revoking an already-revoked device is not an error, so a
+    // client retrying after a dropped response does not see a spurious failure.
+    const alreadyRevoked = existing.revoked_at != null;
+    if (!alreadyRevoked) repo.revoke(id);
     cutLiveContexts(id);
     dropPushTokens(id);
-    return c.json({ ok: true, alreadyRevoked: false });
+    if (!rotate) return c.json({ ok: true, alreadyRevoked });
+
+    const { newKey, persisted } = deps.rotateApiKey();
+    return c.json({
+      ok: true,
+      alreadyRevoked,
+      apiKeyRotated: true,
+      persisted,
+      // Only a caller that authenticated with the shared key gets the new one,
+      // so it does not lock itself out. A device keeps its own token and never
+      // needs the shared key again.
+      ...(c.get("principal")?.kind === "legacy" && { apiKey: newKey }),
+      ...(!persisted && { warning: ROTATE_NOT_PERSISTED_WARNING }),
+    });
   });
 
   /**

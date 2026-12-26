@@ -71,6 +71,8 @@ The symmetry across providers is the important part: **turn boundaries are avail
 
 ## Design
 
+Tracked in [#535](https://github.com/RonenMars/threadbase-streamer/issues/535).
+
 A provider-agnostic session event model becomes the source of truth. The terminal becomes one optional view of it rather than the channel state is recovered from.
 
 ```
@@ -133,7 +135,7 @@ Sanitized server lines from those captures are the test fixtures (`__tests__/fix
 - `additionalPaths` are refused, and fork answers 501.
 - `sendKeys`, `sendRawKeys`, `resize` and terminal replay are no-ops or empty, since there is no terminal.
 - The idle reaper's activity stamp is fed by `onOutput`, which this runner never calls.
-- The flag is not honoured under `ptyHost`, whose host process builds its own session manager.
+- Under `ptyHost` the streamer passes the flag to the host it spawns; a host that survived a restart keeps the flags it was started with until it is replaced.
 - The Codex rollout watcher binding and conversation line streaming were not exercised with this runner: the session id is the thread id, and the thread's rollout path is reported by the server but not yet used.
 - A second `turn/start` while a turn is running has not been probed.
 - tb-mobile does not consume `session_event` yet, and nothing was run against a live phone.
@@ -168,7 +170,7 @@ Captured from the interactive Claude Code 2.1.319 in a PTY, the way the streamer
 ### What is left
 
 - `agent_message` and deltas are not emitted for Claude (that needs a headless runner, see "Known limits").
-- The flag is not honoured under `ptyHost`, whose host process builds its own session manager.
+- Under `ptyHost` the streamer passes the flag to the host it spawns; a host that survived a restart keeps the flags it was started with until it is replaced.
 - tb-mobile does not consume `session_event` yet.
 
 ## Costs

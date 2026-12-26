@@ -80,7 +80,7 @@ describe("GET /api/sessions pendingPrompts", () => {
       codexRoots: [],
       cursorRoots: [],
     });
-    await server.listen(0);
+    await server.listen(0, { awaitReady: true });
     port = server.port;
     internals = server as unknown as typeof internals;
   });

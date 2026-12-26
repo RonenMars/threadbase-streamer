@@ -21,6 +21,8 @@ export interface PairBannerDeps {
   identityKey?: () => string;
   /** Overridable for tests; defaults to this machine's LAN address. */
   lanUrl?: (port: number) => string | null;
+  /** Overridable for tests; defaults to whether this process's stdout is a terminal. */
+  isTty?: () => boolean;
 }
 
 const defaultLog: PairBannerLog = {
@@ -136,12 +138,19 @@ export async function printServerBanner(
     apiKey,
     publicUrl,
     includeQr,
+    requireTty = false,
     scheme = "threadbase",
   }: {
     port: number;
     apiKey: string;
     publicUrl: string | null;
     includeQr: boolean;
+    /**
+     * Print the pair link only when stdout is a terminal. Under launchd or
+     * systemd stdout is appended to stdout.log, which would keep a live pair
+     * token on disk; `tb-streamer pair` prints one on demand instead.
+     */
+    requireTty?: boolean;
     /** URL scheme of the app the QR opens: `threadbase-dev` targets the TbDev QA build. */
     scheme?: "threadbase" | "threadbase-dev";
   },
@@ -154,7 +163,8 @@ export async function printServerBanner(
   const url = resolveServerUrl({ publicUrl, port });
   const lanUrl = deps.lanUrl ?? resolveLanUrl;
 
-  if (!includeQr) {
+  const isTty = deps.isTty ?? (() => process.stdout.isTTY === true);
+  if (!includeQr || (requireTty && !isTty())) {
     log.info(printUrlBanner({ url }));
     return;
   }

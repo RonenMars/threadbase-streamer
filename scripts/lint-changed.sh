@@ -19,16 +19,25 @@ fi
 #
 # Biome exits non-zero when every provided path is outside `files.includes`
 # (e.g. a pure .gitignore commit). Skip in that case — there's nothing to lint.
+# package-lock.json matches *.json but Biome ignores it; a lockfile-only
+# change would otherwise run biome and exit non-zero.
+has_lintable() {
+  grep -Ev '(^|/)package-lock\.json$' |
+    grep -Eq '\.(ts|tsx|js|jsx|mjs|cjs|json|css)$|^biome\.jsonc?$'
+}
+
 if ! git diff --cached --quiet; then
-  # package-lock.json matches *.json but Biome ignores it; a lockfile-only
-  # stage would otherwise run `biome check --staged` and exit non-zero.
-  if ! git diff --cached --name-only --diff-filter=ACMR |
-    grep -Ev '(^|/)package-lock\.json$' |
-    grep -Eq '\.(ts|tsx|js|jsx|mjs|cjs|json|css)$|^biome\.jsonc?$'; then
+  if ! git diff --cached --name-only --diff-filter=ACMR | has_lintable; then
     echo "lint-changed: no lintable staged files, skipping biome"
     exit 0
   fi
   exec npx biome check --staged .
 else
+  # Nothing staged is also what `git commit --amend --no-edit` sees, so a
+  # docs-only branch being redated would otherwise fail here.
+  if ! git diff --name-only --diff-filter=ACMR main...HEAD | has_lintable; then
+    echo "lint-changed: no lintable changed files, skipping biome"
+    exit 0
+  fi
   exec npx biome check --changed --since=main .
 fi

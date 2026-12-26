@@ -383,6 +383,12 @@ function truncateFields(
   return { fieldsTruncated: truncateString(serialized, maxLen) };
 }
 
+/** Shown when a rotation lives in memory only and the next restart restores the old key. */
+export const ROTATE_NOT_PERSISTED_WARNING =
+  "Key rotated in memory only. The server was started with --api-key, so the " +
+  "old key will be restored on restart. Remove --api-key and let the server " +
+  "manage the key via ~/.threadbase/server.yaml for rotation to survive restarts.";
+
 export const createMiscRoutes = (
   deps: Pick<
     ApiDeps,
@@ -399,7 +405,10 @@ export const createMiscRoutes = (
     | "expoPushEnabled"
     | "expoPushSender"
     | "featureFlagsConfig"
-  >,
+    | "flowCatalogue"
+  > &
+    // Optional so route tests can leave it out; the server always passes it.
+    Partial<Pick<ApiDeps, "ptyManager">>,
 ) => {
   const app = new Hono<AppEnv>();
 
@@ -417,6 +426,11 @@ export const createMiscRoutes = (
       machineName: hostname(),
       platform: process.platform,
       activeSessions: deps.sessionStore.list(ptyIds).filter((s) => s.status === "running").length,
+      // Whether this run's PTYs live in the pty-host, so a streamer restart
+      // leaves them running. The flag alone does not say: a failed attach
+      // falls back to in-process PTYs, which a restart kills. scripts/deploy.sh
+      // reads this to decide whether live sessions block a redeploy.
+      ptyHost: deps.ptyManager?.isRemote() === true,
       publicUrl: deps.publicUrl,
       // Additive, and absent when the relay is off. A paired client adopts it
       // only from a sealed response, which is what makes it authoritative.
@@ -454,6 +468,10 @@ export const createMiscRoutes = (
       // { other }. Absent on older servers, where the same bodies are refused or
       // decline the question, so mobile hides both rows.
       questionOther: true,
+      // `subagents_changed` carries `active` and is also sent when a sub-agent
+      // stops running. Absent on older servers, where only `total` changes are
+      // pushed, so a client must keep polling to notice a finish.
+      subagentsActive: true,
       // Delivery capability, not endpoint support: whether this server can
       // actually send a push, so mobile can hide an affordance instead of
       // registering tokens nothing will ever send to. Absent on older servers,
@@ -480,6 +498,12 @@ export const createMiscRoutes = (
       // off this polled endpoint. Absent means an older server that never
       // samples. Informational: pressure never holds, kills, or refuses sessions.
       hostPressure: true,
+      // Present only while MULTI_AGENT_FLOW is on, so a client knows to offer a
+      // flow picker. true once a worker answered a catalogue read in this
+      // process, and false again after a read fails: until then only `default`
+      // can start. Absent means no multi-agent runs; a start then makes a
+      // terminal session.
+      ...(deps.flowCatalogue && { flows: deps.flowCatalogue.proven() }),
       // This server lists and fuzzy-searches a session's working tree relative to
       // its cwd: GET /api/sessions/:id/files and /files/search. Absent on older
       // servers, where mobile falls back to absolute-path /api/browse.
@@ -492,7 +516,10 @@ export const createMiscRoutes = (
       // carries RETAINED prompts, terminal ones included — render on `state`,
       // not on presence — and an answer retry after that retention window is
       // answered 404 prompt_not_found rather than the recorded outcome.
-      promptContract: { schemaVersion: 1, atomicAnswer: true },
+      // multiQuestion: /prompt/answer takes a form with several questions. It can
+      // answer 409 partly_answered: some keys went in, so atomicAnswer does not
+      // hold for that one case and the user finishes the form in the terminal.
+      promptContract: { schemaVersion: 1, atomicAnswer: true, multiQuestion: true },
       // POST /api/sessions/:id/handoff works here: macOS, `tb-streamer handoff
       // setup` enabled it, and its tmux still exists (or, with no tmux, the
       // configured terminal app does). Absent otherwise, so
@@ -535,14 +562,7 @@ export const createMiscRoutes = (
     return c.json({
       apiKey: newKey,
       persisted,
-      ...(persisted
-        ? {}
-        : {
-            warning:
-              "Key rotated in memory only. The server was started with --api-key, so the " +
-              "old key will be restored on restart. Remove --api-key and let the server " +
-              "manage the key via ~/.threadbase/server.yaml for rotation to survive restarts.",
-          }),
+      ...(persisted ? {} : { warning: ROTATE_NOT_PERSISTED_WARNING }),
     });
   });
 

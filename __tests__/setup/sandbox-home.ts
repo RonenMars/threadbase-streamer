@@ -11,6 +11,8 @@ import { afterAll, beforeEach } from "vitest";
  *
  *   - `codexRoots` defaults to `~/.codex/sessions`
  *   - `cursorRoots` defaults to `~/.cursor/projects`
+ *   - `grokRoots` defaults to `GROK_HOME` or `~/.grok`. `GROK_HOME` is
+ *     cleared so a developer overlay of the real corpus cannot leak into tests.
  *   - `scanProfiles` unset OR EMPTY falls back to `~/.claude/projects`
  *     (`ScannerManager.projectsDirs()` — an empty array is not isolation)
  *
@@ -51,10 +53,12 @@ const SANDBOX_HOME = mkdtempSync(join(tmpdir(), "tb-test-home-"));
 mkdirSync(join(SANDBOX_HOME, ".claude", "projects"), { recursive: true });
 mkdirSync(join(SANDBOX_HOME, ".codex", "sessions"), { recursive: true });
 mkdirSync(join(SANDBOX_HOME, ".cursor", "projects"), { recursive: true });
+mkdirSync(join(SANDBOX_HOME, ".grok"), { recursive: true });
 
 const REAL_HOME = homedir();
 const originalHome = process.env.HOME;
 const originalUserProfile = process.env.USERPROFILE;
+const originalGrokHome = process.env.GROK_HOME;
 
 /**
  * The developer's real home, published for the ONE assertion that needs it:
@@ -69,6 +73,7 @@ process.env.TB_TEST_REAL_HOME = REAL_HOME;
 function useSandboxHome(): void {
   process.env.HOME = SANDBOX_HOME;
   process.env.USERPROFILE = SANDBOX_HOME;
+  delete process.env.GROK_HOME;
 }
 
 useSandboxHome();
@@ -79,6 +84,8 @@ afterAll(() => {
   else process.env.HOME = originalHome;
   if (originalUserProfile === undefined) delete process.env.USERPROFILE;
   else process.env.USERPROFILE = originalUserProfile;
+  if (originalGrokHome === undefined) delete process.env.GROK_HOME;
+  else process.env.GROK_HOME = originalGrokHome;
   // Retries: on Windows a handle another process briefly holds (an antivirus
   // scanner, an indexer) leaves a deleted entry pending-delete, so the parent
   // rmdir fails ENOTEMPTY/EBUSY/EPERM and fails a file whose tests all passed.

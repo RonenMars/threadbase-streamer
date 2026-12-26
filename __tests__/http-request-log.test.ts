@@ -33,6 +33,8 @@ const deps = {
   // /healthz reads this; without it the route throws and answers 500, which
   // the menubar cases below need to tell apart from a healthy poll.
   cacheMonitor: () => null,
+  devicesRepo: () => null,
+  mcpSelfUrl: () => "http://127.0.0.1:1",
   handleConversationsCount: (_url: URL, res: any) => {
     const body = JSON.stringify({ count: 42 });
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -95,6 +97,22 @@ describe("http.request log line", () => {
   it("reduces an ALL-DIGIT ticket to _ in the http.request line", async () => {
     await fetch(`${baseUrl}/api/conversations/count?ticket=84719203847192`);
     expect(requests()[0].fields.qs).toBe("ticket=_");
+  });
+
+  it("keeps ?key= out of every line an /mcp call logs", async () => {
+    const key = "84719203847192"; // all digits: the numeric rule alone would print it
+    const res = await fetch(`${baseUrl}/mcp?key=${key}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(requests()[0].fields).toMatchObject({ path: "/mcp", qs: "key=_" });
+    expect(JSON.stringify(h.calls)).not.toContain(key);
   });
 
   it("omits qs and bytes when there is nothing to report", async () => {

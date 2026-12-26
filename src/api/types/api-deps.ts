@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
 import type { ConversationWriter } from "../../agent/conversation-writer";
+import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import type { ClaudeFlagValues, FlagDefinition } from "../../claude-flags";
 import type { ConversationCache } from "../../conversation-cache";
 import type { CacheMetadataRepository } from "../../db/repositories/cacheMetadata.repository";
@@ -25,7 +26,9 @@ import type { RelayState } from "../../relay/connector";
 import type { PendingPermission } from "../../server-wiring";
 import type { CacheIntegrityMonitor } from "../../services/cache-integrity/cacheIntegrityMonitor";
 import type { HostPressureMonitor } from "../../services/host-pressure/hostPressure";
+import type { PromptRegistry } from "../../services/prompts/promptRegistry";
 import type { ExpoPushSender } from "../../services/push/expoPushSender";
+import type { WaitingInputNotifier } from "../../services/push/waitingInputNotifier";
 import type { Principal } from "../../services/security/capabilities";
 import type { ReconcileVerdict } from "../../services/sessions/reconcileSessions";
 import type { SessionStore } from "../../session-store";
@@ -89,6 +92,8 @@ export type ApiDeps = {
   expoPushEnabled: () => boolean;
   /** The Expo sender, for the test-push endpoint. Null while notifications are unwired. */
   expoPushSender: () => ExpoPushSender | null;
+  /** Sends the needs-you push for a multi-agent card. Null while notifications are unwired. */
+  waitingInputNotifier: () => WaitingInputNotifier | null;
 
   /** Paired-device registry (C5). Null when the cache DB is unavailable. */
   devicesRepo: () => DevicesRepository | null;
@@ -104,6 +109,8 @@ export type ApiDeps = {
   sessionVerdicts: () => Map<string, ReconcileVerdict>;
   /** The relay connector's state. Optional so focused test harnesses need not supply it. */
   relayState?: () => RelayState;
+  /** This server's own base URL, for `/mcp` to call back on. Absent when `remoteMcp` is off, which leaves `/mcp` unmounted. */
+  mcpSelfUrl?: () => string;
   ptyAttachedIds: () => Set<string>;
   // Session handler delegates — called by Hono handlers, implemented by StreamerServer
   handleListSessions: (url: URL, res: ServerResponse) => Promise<void>;
@@ -129,7 +136,14 @@ export type ApiDeps = {
     req: IncomingMessage,
     res: ServerResponse,
   ) => Promise<void>;
-  handleCancel: (sessionId: string, res: ServerResponse) => void;
+  handleCancel: (sessionId: string, res: ServerResponse) => Promise<void>;
+  handleGetRun: (sessionId: string, res: ServerResponse) => Promise<void>;
+  handleGetRunAttempt: (
+    sessionId: string,
+    step: string,
+    attempt: string,
+    res: ServerResponse,
+  ) => Promise<void>;
   handleStopSession: (
     sessionId: string,
     res: ServerResponse,
@@ -162,6 +176,11 @@ export type ApiDeps = {
   ) => Promise<void>;
   handleUploadFile: (sessionId: string, req: IncomingMessage, res: ServerResponse) => Promise<void>;
   handleAdopt: (sessionId: string, res: ServerResponse) => Promise<void>;
+  handleAdoptAfterTurn: (
+    sessionId: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ) => Promise<void>;
   handleTerminate: (sessionId: string, res: ServerResponse) => Promise<void>;
   handleFork: (sessionId: string, req: IncomingMessage, res: ServerResponse) => Promise<void>;
   handleResume: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -198,9 +217,13 @@ export type ApiDeps = {
   handleWsClose: (ws: WebSocket) => void;
   // Multi-agent mode. Null when MULTI_AGENT_FLOW is OFF.
   agentClient: AgentClient | null;
+  /** The worker's catalogue and whether a read has proven it; null like agentClient. */
+  flowCatalogue: FlowCatalogue | null;
   conversationWriter: ConversationWriter | null;
   agentConfig: AgentConfig;
   /** The open permission card per session; the progress route opens sign-off gates here. */
   pendingPermission: Map<string, PendingPermission>;
   pendingPermissionKey: Map<string, string>;
+  /** Sign-off gates are registered here too, beside the legacy card. */
+  promptRegistry: PromptRegistry;
 };

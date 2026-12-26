@@ -6,6 +6,7 @@ import {
   CODEX_CLI_PROVIDER,
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
+  GROK_BUILD_PROVIDER,
   type ProviderName,
 } from "../../providers";
 import { capabilitiesFor, type ProviderCapabilities, type VerifiedAgainst } from "./capabilities";
@@ -32,6 +33,9 @@ export const VERIFIED_AGAINST: Record<ProviderName, VerifiedAgainst> = {
   // Transcript *shape* era (agent-transcripts JSONL), not a live `agent --version`
   // pin — we have no captured CLI build yet, so any installed version warns.
   [CURSOR_PROVIDER]: { captured: ["2026.1.0"] },
+  // Help/version inspected on 2.0.25; no transcript or TUI capture, so any
+  // installed build is unverified rather than pinned as compatible.
+  [GROK_BUILD_PROVIDER]: { captured: [] },
 };
 
 export type ProviderWarningCode =

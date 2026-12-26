@@ -22,8 +22,12 @@ import type {
   Stage,
 } from "@threadbase-sh/agent-types";
 import { Hono } from "hono";
-import { permissionGateKey } from "../../services/questions/detectPermissionGate";
-import type { SessionStatus, WSMessage } from "../../types";
+import { closeSignoffGate, endSignoffPrompt, showSignoffGate } from "../../agent/signoff-prompt";
+import { agentRunsFor } from "../../db/repositories/agent-runs.repository";
+import { getLogger } from "../../logger";
+import type { PendingPermission } from "../../server-wiring";
+import type { WaitingInputNotifier } from "../../services/push/waitingInputNotifier";
+import type { RunRelay, SessionStatus, WSMessage } from "../../types";
 import type { AppEnv } from "../app";
 import { readRawBody } from "../handlers/http-helpers";
 import type { ApiDeps } from "../types/api-deps";
@@ -34,8 +38,12 @@ interface AgentDeps {
       id: string;
       progressDedupeIds?: { hasSeen: (id: string) => boolean };
       currentTurnId?: string | null;
+      stoppedTurnId?: string;
     } | null;
-    updateManaged: (sessionId: string, updates: { status: SessionStatus }) => unknown;
+    updateManaged: (
+      sessionId: string,
+      updates: { status: SessionStatus } | (RunRelay & { eventTurnId?: string }),
+    ) => unknown;
     get: (sessionId: string, ptyAttachedIds: Set<string>) => unknown;
   };
   wsHub: { broadcast: (m: WSMessage) => void };
@@ -46,6 +54,7 @@ interface AgentDeps {
       content: string;
       reviewerOverruled?: boolean;
     }) => Promise<void>;
+    appendFailedTurn: (a: { sessionId: string; turnId: string; reason: string }) => Promise<void>;
   } | null;
   agentConfig: {
     enabled: boolean;
@@ -53,6 +62,8 @@ interface AgentDeps {
     dedupe: { perSessionCapacity: number };
   };
 }
+
+const log = getLogger("agent.progress");
 
 function verifySignature(
   timestamp: string,
@@ -81,6 +92,7 @@ function isWithinSkew(timestampHeader: string | undefined, skewSeconds: number):
   return Math.abs(now - Number(timestampHeader)) <= skewSeconds;
 }
 
+/** The role an event without a step implies, as a pre-1.2.0 worker sends it. */
 function stageToRole(stage: Stage | string | undefined): "worker" | "reviewer" | "signoff" {
   if (stage === "review") return "reviewer";
   if (stage === "sign-off") return "signoff";
@@ -140,6 +152,37 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       return c.json({ ok: true, deduped: true }, 200);
     }
 
+    // A cancel ended this run itself before it reported (AE25): whatever the
+    // worker sends for it now would reopen a turn the person already left.
+    if (event.turnId === session.stoppedTurnId && event.turnId !== session.currentTurnId) {
+      log.info("dropped an event for a stopped run", {
+        sessionId,
+        turnId: event.turnId,
+        eventId: event.eventId,
+      });
+      return c.json({ ok: true, dropped: true }, 200);
+    }
+
+    // Relayed field for field (KTD16): the streamer names no step id or kind,
+    // so a step the worker invents later reaches the app unchanged.
+    const relay: RunRelay = {
+      ...(event.flow && { flow: event.flow }),
+      ...(event.step && { step: event.step }),
+      ...(event.ending && { ending: event.ending }),
+    };
+    deps.sessionStore.updateManaged(sessionId, { ...relay, eventTurnId: event.turnId });
+    if (event.ending) {
+      try {
+        agentRunsFor(deps.runtimeStore?.() ?? null)?.recordEnding(
+          sessionId,
+          event.turnId,
+          event.ending,
+        );
+      } catch (err) {
+        log.warn("could not record the run's ending", { sessionId, turnId: event.turnId, err });
+      }
+    }
+
     const setStatus = (status: SessionStatus): void => {
       deps.sessionStore.updateManaged(sessionId, { status });
       const updated = deps.sessionStore.get(sessionId, deps.ptyAttachedIds());
@@ -148,11 +191,10 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
     // A sign-off gate is a permission card, held in the same map the PTY gates
     // use, so a phone that subscribes later gets it replayed. `agentTurnId`
     // marks it as the worker's: the answer route signals instead of typing.
-    const closeGate = (): void => {
-      deps.pendingPermission.delete(sessionId);
-      deps.pendingPermissionKey.delete(sessionId);
-      deps.wsHub.broadcast({ type: "permission_cancelled", sessionId });
-    };
+    // The same gate is also a registry prompt (signoff-prompt.ts), ended here
+    // with the card.
+    const closeGate = (state: "resolved" | "expired" | "cancelled", reason: string): void =>
+      closeSignoffGate(deps, sessionId, state, reason);
     const openGateId = (): string | undefined => {
       const gate = deps.pendingPermission.get(sessionId);
       return gate?.agentTurnId ? gate.gateId : undefined;
@@ -172,6 +214,7 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         stage: event.stage,
         reworkAttempt: event.reworkAttempt,
         stalledSinceMs: 0,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
     } else if (event.type === "agent_output") {
@@ -180,12 +223,13 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         type: "agent_output",
         sessionId: event.sessionId,
         turnId: event.turnId,
-        role: stageToRole(event.stage),
+        role: event.step?.role ?? stageToRole(event.stage),
         content: payload.content ?? "",
         partial: payload.partial,
         reviewerOverruled: payload.reviewerOverruled,
         stage: event.stage,
         reworkAttempt: event.reworkAttempt,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
 
@@ -199,6 +243,19 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
         });
       }
 
+      // A finished turn has no gate left to answer, even if its gate_closed
+      // never came. Only the prompt ends: the card is left as it always was.
+      const pending = deps.pendingPermission.get(sessionId);
+      if (event.stage === "done" && pending?.agentTurnId === event.turnId) {
+        endSignoffPrompt(
+          deps.promptRegistry,
+          sessionId,
+          pending.promptId,
+          "cancelled",
+          "turn_done",
+        );
+      }
+
       // Release the session lock when the turn completes (spec §6).
       if (event.stage === "done" && session.currentTurnId === event.turnId) {
         (session as { currentTurnId: string | null }).currentTurnId = null;
@@ -206,35 +263,68 @@ export const createProgressRoutes = (deps: ApiDeps & AgentDeps) => {
       }
     } else if (event.type === "gate_open") {
       const payload = event.payload as unknown as GateOpenPayload;
-      const gate = {
+      const gate: PendingPermission = {
         prompt: payload.prompt,
+        ...(payload.intent === "question" && { agentQuestion: true }),
         ...(payload.detail ? { detail: payload.detail } : {}),
-        options: payload.options.map((label, i) => ({ index: i + 1, label })),
+        options: payload.options.map((label, i) => ({
+          index: i + 1,
+          label,
+          ...(payload.noteOptions?.includes(i) && { acceptsNote: true }),
+        })),
         gateId: payload.gateId,
         agentTurnId: event.turnId,
+        ...relay,
       };
-      const contentKey = permissionGateKey(gate);
-      deps.pendingPermission.set(sessionId, gate);
-      deps.pendingPermissionKey.set(sessionId, contentKey);
-      const { agentTurnId: _, ...card } = gate;
-      deps.wsHub.broadcast({ type: "permission", sessionId, ...card, contentKey });
+      if (showSignoffGate(deps, sessionId, gate)) {
+        // A card that needs the person sends the needs-you push, in the
+        // notifier's fixed copy: never the question, its options, or the
+        // flow's words. Closing first lets a new gate push again.
+        const notifier = deps.waitingInputNotifier?.();
+        const pushSession = notifier && deps.sessionStore.get(sessionId, deps.ptyAttachedIds());
+        if (pushSession) {
+          const session = pushSession as Parameters<WaitingInputNotifier["onPrompt"]>[0];
+          const kind = gate.agentQuestion ? "question" : "permission";
+          void notifier.onPrompt(session, kind, false);
+          void notifier.onPrompt(session, kind, true);
+        }
+      }
       setStatus("waiting_input");
     } else if (event.type === "gate_closed") {
       const payload = event.payload as unknown as GateClosedPayload;
       // A close for an earlier card (rework asks again under a new id) must
       // not retire the one on screen.
       if (openGateId() === payload.gateId) {
-        closeGate();
+        closeGate(
+          payload.timedOut ? "expired" : "resolved",
+          payload.timedOut ? "gate_timeout" : "gate_closed",
+        );
         setStatus("running");
       }
     } else if (event.type === "terminal_failure") {
-      if (openGateId()) closeGate();
+      if (openGateId()) closeGate("cancelled", "turn_failed");
       const reason = (event.payload as { reason?: string } | undefined)?.reason ?? "unknown";
+      // Written before the frame, so a client that refetches on it finds the
+      // row. Only for the running turn: a late failure for an earlier turn,
+      // or one after `done`, is not this session's answer.
+      if (session.currentTurnId === event.turnId && deps.conversationWriter) {
+        try {
+          await deps.conversationWriter.appendFailedTurn({
+            sessionId,
+            turnId: event.turnId,
+            reason,
+          });
+        } catch (err) {
+          // A failed write must not keep the turn lock held.
+          log.warn("could not save the failed turn", { sessionId, turnId: event.turnId, err });
+        }
+      }
       const msg: WSMessage = {
         type: "turn_failure",
         sessionId: event.sessionId,
         turnId: event.turnId,
         reason,
+        ...relay,
       } as WSMessage;
       deps.wsHub.broadcast(msg);
 

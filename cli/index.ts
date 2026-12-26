@@ -439,6 +439,7 @@ program
         apiKey,
         publicUrl,
         includeQr: opts.pairQr !== false,
+        requireTty: true,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -707,16 +708,14 @@ program
 
 program
   .command("mcp")
-  .description(
-    "Run the Threadbase MCP server over stdio against the streamer on this machine (read-only)",
-  )
+  .description("Run the Threadbase MCP server over stdio against the streamer on this machine")
   .option(
     "-p, --port <number>",
     "Port the streamer listens on (default: $THREADBASE_PORT, then 8766)",
   )
   .option("--host <address>", "Loopback address the streamer listens on", "127.0.0.1")
   .action(async (opts) => {
-    const { resolvePort, runMcp } = await import("./mcp");
+    const { resolvePort, runMcp } = await import("../src/mcp");
     try {
       const port = resolvePort(opts.port, process.env.THREADBASE_PORT);
       await runMcp({ host: opts.host, port, apiKey: loadApiKey() });
@@ -884,10 +883,18 @@ program
     "--socket <path>",
     "Unix socket (POSIX) or named pipe (Windows) to listen on. Must match the path derived from the streamer's instance id.",
   )
+  .option(
+    "--feature <id=bool>",
+    "Runner feature flag the streamer resolved (codexAppServer, claudeTurnHooks). Repeatable. The flag's env var still wins.",
+    (value: string, previous: string[] = []) => [...previous, value],
+  )
   .action(async (opts) => {
     const { SessionHost } = await import("../src/pty-host/host");
     const { listenForStreamers } = await import("../src/pty-host/socket");
     const idleReapAfterMs = resolveIdleReapAfterMs();
+    const parsedFeatures = parseFeatureFlagArgs((opts.feature as string[] | undefined) ?? []);
+    for (const error of parsedFeatures.errors) log.warn(`pty-host --feature: ${error}`);
+    const { values: hostFlags } = resolveFeatureFlags({ cli: parsedFeatures.values });
 
     let server: Awaited<ReturnType<typeof listenForStreamers>>;
     let host: InstanceType<typeof SessionHost>;
@@ -896,6 +903,10 @@ program
       // Same knob as the streamer-side reaper. 0 means "never reap" there, but SessionHost
       // reads idleAfterMs 0 as "reap at once", so map it to Infinity.
       idleAfterMs: idleReapAfterMs === 0 ? Number.POSITIVE_INFINITY : idleReapAfterMs,
+      flags: {
+        codexAppServer: hostFlags.codexAppServer,
+        claudeTurnHooks: hostFlags.claudeTurnHooks,
+      },
       onShutdown: () => {
         host.dispose();
         server.close(() => process.exit(0));

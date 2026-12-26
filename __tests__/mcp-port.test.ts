@@ -1,4 +1,4 @@
-import { resolvePort } from "../cli/mcp";
+import { resolvePort } from "../src/mcp";
 
 describe("tb-streamer mcp port resolution", () => {
   it("falls back to 8766 when THREADBASE_PORT is empty, and takes the flag over the env", () => {

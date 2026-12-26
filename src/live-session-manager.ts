@@ -3,6 +3,7 @@ import { CodexAppServerRunner } from "./codex-app-server-runner";
 import { CodexPtyRunner } from "./codex-pty-runner";
 import { CopilotPtyRunner } from "./copilot-pty-runner";
 import { CursorPtyRunner } from "./cursor-pty-runner";
+import { GrokBuildPtyRunner } from "./grok-build-pty-runner";
 import { locateProviderExe } from "./platform";
 import { readGitBranch } from "./process-discovery";
 import {
@@ -11,6 +12,7 @@ import {
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
   commandNameForProvider,
+  GROK_BUILD_PROVIDER,
   type ProviderName,
 } from "./providers";
 import type { HostHeartbeatState, HostTransport } from "./pty-host/protocol";
@@ -35,7 +37,12 @@ async function withGitBranch<T extends { projectPath: string; branch?: string }>
   return { ...options, branch: options.branch || (await readGitBranch(options.projectPath)) };
 }
 
+/** What every other writer gets while a multi-question form is being answered. */
+export const INPUT_LOCKED_MESSAGE =
+  "The streamer is answering a question in this session; try again in a moment";
+
 export class LiveSessionManager {
+  private inputLocks = new Set<string>();
   private runners: Map<ProviderName, SessionRunner>;
   private remoteRunner: RemoteSessionRunner | null = null;
   private options: PTYManagerOptions;
@@ -55,6 +62,7 @@ export class LiveSessionManager {
       ],
       [CURSOR_PROVIDER, new CursorPtyRunner(options)],
       [COPILOT_PROVIDER, new CopilotPtyRunner(options)],
+      [GROK_BUILD_PROVIDER, new GrokBuildPtyRunner(options)],
     ]);
   }
 
@@ -104,10 +112,10 @@ export class LiveSessionManager {
   }
 
   /**
-   * Fork an existing conversation into a new session. Codex-only: `codex fork`
-   * has no Claude Code equivalent, and there is no safe generic fallback — a
-   * silent downgrade to resume would attach to the very writer the caller is
-   * trying to leave alone.
+   * Fork an existing conversation into a new session. Only runners that
+   * implement a native fork verb (Codex `fork`, Grok Build `--fork`) answer;
+   * there is no safe generic fallback — a silent downgrade to resume would
+   * attach to the very writer the caller is trying to leave alone.
    */
   async startFork(
     options: StartForkSessionOptions & { provider?: ProviderName },
@@ -115,7 +123,8 @@ export class LiveSessionManager {
     this.assertNotDisposed();
     const provider = options.provider ?? CODEX_CLI_PROVIDER;
     const runner = this.remoteRunner ?? this.runners.get(provider);
-    if (!(runner instanceof CodexPtyRunner)) {
+    const startFork = runner && "startFork" in runner ? runner.startFork : undefined;
+    if (!startFork) {
       const err = new Error(
         this.remoteRunner
           ? "Forking is not supported while sessions are hosted by the pty-host"
@@ -125,23 +134,47 @@ export class LiveSessionManager {
       throw err;
     }
     this.assertProviderInstalled(provider);
-    return runner.startFork(await withGitBranch(options));
+    return startFork.call(runner, await withGitBranch(options));
   }
 
   sendInput(sessionId: string, input: string): number {
-    return this.runnerFor(sessionId).sendInput(sessionId, input);
+    return this.writableRunner(sessionId).sendInput(sessionId, input);
   }
 
   sendKeys(sessionId: string, keys: string): void {
-    this.runnerFor(sessionId).sendKeys(sessionId, keys);
+    this.writableRunner(sessionId).sendKeys(sessionId, keys);
   }
 
   sendRawKeys(sessionId: string, keys: string): void {
-    this.runnerFor(sessionId).sendRawKeys(sessionId, keys);
+    this.writableRunner(sessionId).sendRawKeys(sessionId, keys);
   }
 
   resize(sessionId: string, cols: number, rows: number): void {
-    this.runnerFor(sessionId).resize(sessionId, cols, rows);
+    this.writableRunner(sessionId).resize(sessionId, cols, rows);
+  }
+
+  isInputLocked(sessionId: string): boolean {
+    return this.inputLocks.has(sessionId);
+  }
+
+  /** Makes the caller the only writer to this session until it calls release. */
+  lockInput(sessionId: string) {
+    this.writableRunner(sessionId);
+    this.inputLocks.add(sessionId);
+    return {
+      sendKeys: (keys: string) => this.runnerFor(sessionId).sendKeys(sessionId, keys),
+      sendRawKeys: (keys: string) => this.runnerFor(sessionId).sendRawKeys(sessionId, keys),
+      resize: (cols: number, rows: number) =>
+        this.runnerFor(sessionId).resize(sessionId, cols, rows),
+      release: () => {
+        this.inputLocks.delete(sessionId);
+      },
+    };
+  }
+
+  private writableRunner(sessionId: string): SessionRunner {
+    if (this.inputLocks.has(sessionId)) throw new Error(INPUT_LOCKED_MESSAGE);
+    return this.runnerFor(sessionId);
   }
 
   cancel(sessionId: string): void {

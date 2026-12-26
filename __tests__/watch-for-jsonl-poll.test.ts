@@ -61,7 +61,7 @@ describe("watchForJsonl with a silent fs.watch", () => {
 
   afterEach(() => {
     hasSession = false;
-    rmSync(join(homedir(), ".claude", "projects", projectPath.replace(/[/\\:.]/g, "-")), {
+    rmSync(join(homedir(), ".claude", "projects", projectPath.replace(/[^a-zA-Z0-9]/g, "-")), {
       recursive: true,
       force: true,
     });
@@ -70,7 +70,7 @@ describe("watchForJsonl with a silent fs.watch", () => {
 
   it("binds the transcript on the poll", async () => {
     watchers.watchForJsonl(SESSION_ID, projectPath);
-    const dir = join(homedir(), ".claude", "projects", projectPath.replace(/[/\\:.]/g, "-"));
+    const dir = join(homedir(), ".claude", "projects", projectPath.replace(/[^a-zA-Z0-9]/g, "-"));
     const jsonlPath = join(dir, `${SESSION_ID}.jsonl`);
     writeFileSync(jsonlPath, `${JSON.stringify({ sessionId: SESSION_ID, type: "user" })}\n`);
 

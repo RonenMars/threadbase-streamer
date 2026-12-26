@@ -132,6 +132,8 @@ Escalation: a worker that reports a blocker it cannot resolve is re-dispatched o
 
 ## Input for the phase 2 spec (not part of this plan)
 
+Tracked in [#1176](https://github.com/RonenMars/threadbase-streamer/issues/1176).
+
 A write surface was drafted before #1176 was read and is kept here as material for the phase 2 spec, which #1176 says comes separately.
 #1176 names three phase 2 tools (`send_input`, `start_session`, `terminate_session`), each blocking on a phone approval that reuses the needs-you notification path, with terminate mapping to the terminate route for External sessions and the stop route for owned ones.
 Candidates beyond those three, as passthroughs with an `idempotencyKey` per call: `resume_session`, `fork_session`, `send_key`, `answer_prompt` (from `PromptAnswerSchema`), `answer_permission` (`gateId` + `optionIndex`), `cancel_turn`, `stop_session`, `rename_session`, `set_model`, `set_effort`.

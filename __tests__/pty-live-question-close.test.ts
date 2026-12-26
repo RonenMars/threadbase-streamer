@@ -59,6 +59,21 @@ describe("PTYManager — AskUserQuestion screen menu open → close", () => {
     mgr.dispose();
   });
 
+  it("fires on Claude Code 2.1.345's multi-select footer when it lands in its own chunk", async () => {
+    const opened: AskQuestion[][] = [];
+    const mgr = new PTYManager({ onLiveQuestion: (_id, qs) => opened.push(qs) });
+    const session = await spawnFresh(mgr);
+    const proc = getMockProc(mgr, session.id);
+
+    proc._emit("data", "Which fruits?\r\n\r\n❯ 1. □ Apple\r\n  2. □ Pear\r\n");
+    await settle();
+    expect(opened).toHaveLength(0);
+    proc._emit("data", "\r\n↑/↓ to navigate · space to toggle · esc to cancel");
+    await waitForOpened(opened);
+    expect(opened[0][0]).toMatchObject({ question: "Which fruits?" });
+    mgr.dispose();
+  });
+
   it("treats an AskUserQuestion menu as a question even when an OSC-777 notify fired (footer wins)", async () => {
     // Claude emits OSC 777 for BOTH permission gates and AskUserQuestion menus.
     // The "Enter to select" footer is the discriminator — with it on screen this
@@ -157,6 +172,33 @@ describe("PTYManager — AskUserQuestion submit confirmation surfaces as a card"
     expect(opened).toHaveLength(1);
     expect(opened[0][0].question).toBe("Ready to submit your answers?");
     expect(opened[0][0].options.map((o) => o.label)).toEqual(["Submit answers", "Cancel"]);
+    mgr.dispose();
+  });
+});
+
+// Claude paints the menu in pieces: before the footer lands it reads as an
+// unboxed picker, so one menu produced a permission card AND a question card.
+describe("PTYManager — a picker claimed off a half-painted question menu", () => {
+  it("closes the permission card once the menu's footer paints", async () => {
+    const opened: AskQuestion[][] = [];
+    const gates: unknown[] = [];
+    const mgr = new PTYManager({
+      onLiveQuestion: (_id, qs) => opened.push(qs),
+      onPermissionChange: (_id, gate) => gates.push(gate),
+    });
+    const session = await spawnFresh(mgr);
+    const proc = getMockProc(mgr, session.id);
+    const footerAt = MENU.indexOf("Enter to select");
+
+    proc._emit("data", MENU.slice(0, footerAt));
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    expect(gates[0]).not.toBeNull();
+
+    proc._emit("data", MENU.slice(footerAt));
+    await waitForOpened(opened);
+
+    expect(gates).toHaveLength(2);
+    expect(gates[1]).toBeNull();
     mgr.dispose();
   });
 });

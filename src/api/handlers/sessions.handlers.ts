@@ -4,14 +4,26 @@ import { existsSync } from "fs";
 import type { IncomingMessage, ServerResponse } from "http";
 import { homedir } from "os";
 import { basename, dirname, join } from "path";
+import { setTimeout as sleep } from "timers/promises";
 import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { AgentClient } from "../../agent/agent-client";
 import type { AgentConfig } from "../../agent/agent-config";
 import type { ConversationWriter } from "../../agent/conversation-writer";
+import { AgentErrorCode, agentErrorResponse } from "../../agent/errors";
+import type { FlowCatalogue } from "../../agent/flow-catalogue";
 import { handleEndAgentSession } from "../../agent/handle-end-agent-session";
+import {
+  handleGetAttempt,
+  handleGetRun,
+  type RunStateDeps,
+  refreshOpenRuns,
+  registerOpenRuns,
+} from "../../agent/handle-run-state";
 import { handleSendAgentInput } from "../../agent/handle-send-agent-input";
 import { handleStartAgentSession } from "../../agent/handle-start-agent-session";
+import { handleStopAgentRun } from "../../agent/handle-stop-agent-run";
+import { bestEffort, closeSignoffGate, endSignoffPrompt } from "../../agent/signoff-prompt";
 import {
   BrowsePathNotFoundError,
   dropCoveredPaths,
@@ -22,6 +34,7 @@ import type { ClaudeFlagValues, EffortLevel, PermissionMode } from "../../claude
 import { listClaudeSkills } from "../../claude-skills";
 import type { ConversationCache } from "../../conversation-cache";
 import type { createPool } from "../../db";
+import type { AgentRunsRepository } from "../../db/repositories/agent-runs.repository";
 import type { SessionPeerNamesRepository } from "../../db/repositories/session-peer-names.repository";
 import { recordUpload } from "../../db/upload-records";
 import { MAX_UPLOAD_RECORD_BYTES } from "../../e2ee/record";
@@ -41,7 +54,8 @@ import {
   openTmuxWindow,
   probeTmux,
 } from "../../handoff/tmux";
-import type { LiveSessionManager } from "../../live-session-manager";
+import { isPidAlive } from "../../lifecycle/process-liveness";
+import { INPUT_LOCKED_MESSAGE, type LiveSessionManager } from "../../live-session-manager";
 import type { Logger } from "../../logger";
 import { locateProviderExe } from "../../platform";
 import { discoverClaudeProcesses } from "../../process-discovery";
@@ -52,16 +66,21 @@ import {
   CURSOR_PROVIDER,
   canonicalizeProviderName,
   coerceProviderForRunner,
+  GROK_BUILD_PROVIDER,
   isProviderName,
   type ProviderName,
 } from "../../providers";
 import { buildSpawnEnv } from "../../pty-manager";
-import { PTY_ROWS } from "../../pty-shared";
+import { PTY_COLS, PTY_ROWS } from "../../pty-shared";
 import { rateLimitKey } from "../../relay/ingress";
 import type { ScannerManager } from "../../scanner-manager";
 import { HandoffSessionSchema } from "../../schemas/handoffSession.schema";
-import { type Prompt, PromptAnswerSchema } from "../../schemas/prompt.schema";
-import { AdditionalPathsSchema, MAX_ADDITIONAL_PATHS } from "../../schemas/sessionStart.schema";
+import { type Prompt, type PromptAnswer, PromptAnswerSchema } from "../../schemas/prompt.schema";
+import {
+  AdditionalPathsSchema,
+  isAgentStartBody,
+  MAX_ADDITIONAL_PATHS,
+} from "../../schemas/sessionStart.schema";
 import type { ResumeFailure, ResumeOutcome } from "../../server";
 import type { PendingPermission, PendingQuestion } from "../../server-wiring";
 import { classifyConversationFile } from "../../services/conversations/classification";
@@ -76,7 +95,11 @@ import {
   questionPromptDraft,
 } from "../../services/prompts/ptyPromptAdapter";
 import { capabilitiesFor } from "../../services/providers/capabilities";
-import { keysForMove } from "../../services/questions/answersToKeystrokes";
+import {
+  type AnswerValue,
+  CHAT_ROW,
+  keysForMove,
+} from "../../services/questions/answersToKeystrokes";
 import { CODEX_ACTIVE_WRITER_CODE } from "../../services/questions/codexScreen";
 import {
   detectGateScreen,
@@ -86,6 +109,7 @@ import {
   scrapePermissionGate,
 } from "../../services/questions/detectPermissionGate";
 import {
+  isChatRowOnScreen,
   isLossyViewOf,
   isQuestionMenuOnScreen,
   questionContentKey,
@@ -93,9 +117,12 @@ import {
 } from "../../services/questions/detectQuestionFromScreen";
 import { detectShellPrompt } from "../../services/questions/detectShellPrompt";
 import { detectStartupChoiceGate } from "../../services/questions/detectStartupChoiceGate";
+import { type DriveResult, driveQuestionForm } from "../../services/questions/driveQuestionForm";
 import { parseStatusLine } from "../../services/questions/parseStatusLine";
 import { permissionAnswerKeys } from "../../services/questions/permissionAnswerKeys";
-import { resolveAnswer } from "../../services/questions/resolveAnswer";
+import { type AnswerResolution, resolveAnswer } from "../../services/questions/resolveAnswer";
+import type { ClientMessageIds } from "../../services/sessions/clientMessageIds";
+import { readClientMessageId } from "../../services/sessions/clientMessageIds";
 import { type CodexOwnerSource, findRolloutOwner } from "../../services/sessions/codexRolloutOwner";
 import {
   type BusySignal,
@@ -104,6 +131,7 @@ import {
 } from "../../services/sessions/conversationBusy";
 import type { IdempotencyStore } from "../../services/sessions/idempotency";
 import { readIdempotencyKey } from "../../services/sessions/idempotency";
+import { readClaudeSessionRegistry } from "../../services/sessions/processSessionIds";
 import {
   listSessionDir,
   OutsideBrowseRootError,
@@ -117,6 +145,7 @@ import type { SessionWatchers } from "../../session-watchers";
 import type {
   AskQuestion,
   DiscoveredProcess,
+  ExternalTurn,
   ManagedSession,
   PermissionOption,
   ServerWarmupState,
@@ -124,6 +153,7 @@ import type {
   WSMessage,
 } from "../../types";
 import { saveUploadFile } from "../../uploads";
+import { canonicalizeProjectPath } from "../../utils/canonicalizeProjectPath";
 import type { WSHub } from "../../ws-hub";
 import { MAX_OUTPUT_LINES } from "../output-lines";
 
@@ -159,6 +189,8 @@ export const RESUME_DISCOVERY_TIMEOUT_MS = 750;
 const DISCOVERY_TTL_MS = 15_000;
 
 export const ADOPT_KILL_TIMEOUT_MS = 5_000;
+/** Wait before the single respawn retry after a kill. */
+export const ADOPT_RESPAWN_RETRY_MS = 1_000;
 const ADOPT_KILL_POLL_MS = 100;
 
 // Hand off to Terminal: SIGINT grace, then the wait after SIGKILL, then how
@@ -180,12 +212,28 @@ const START_READY_TIMEOUT_MS = 10_000;
 const TEXT_FIELD_TIMEOUT_MS = 3_000;
 const TEXT_FIELD_POLL_MS = 25;
 
+// One wait per key of a multi-question form. The slowest repaint measured on
+// Claude Code 2.1.332 was 88 ms. FORM_ROWS is the height a scrolled form gets.
+const FORM_TIMING = { timeoutMs: 3_000, pollMs: 25 };
+const FORM_ROWS = 100;
+
 /**
  * Scope under which `/start` idempotency keys are remembered. The store is
  * keyed per session, but a start has no session yet — one shared scope is
  * enough because the key is a client-minted UUID, unique per tap.
  */
 const START_IDEMPOTENCY_SCOPE = "session-start";
+
+/**
+ * What makes two sweeps' readings the same turn state. The evidence time counts,
+ * so a turn that ended and another that started between sweeps is a change; a
+ * reading dated by the sweep itself (a screen, an `unknown`) moves every time
+ * and is not.
+ */
+function turnKey(turn: ExternalTurn | null): string {
+  if (!turn) return "none";
+  return `${turn.state}:${turn.updatedAt === turn.observedAt ? "" : turn.updatedAt}`;
+}
 
 const RawKeySchema = z.object({
   action: z.enum(["escape", "up", "down", "left", "right", "tab", "shift_tab", "enter"]),
@@ -238,6 +286,64 @@ export async function waitForProcessExit(
     }
     if (Date.now() >= deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
+// A self-requested takeover (`POST /api/sessions/:id/adopt-after-turn`) waits
+// for the requesting turn to end before it kills anything. The hold mirrors
+// TURN_DONE_SETTLE_MS, so the final assistant line reaches the JSONL before
+// `--resume` reads it; the ceiling keeps a forgotten request from killing the
+// session hours later.
+const HANDOFF_POLL_MS = 500;
+const HANDOFF_HOLD_MS = 2_000;
+const HANDOFF_CEILING_MS = 10 * 60_000;
+
+type TurnEndOutcome = "idle" | "turn_ceiling" | "owner_gone" | "aborted";
+
+/**
+ * Wait until a Claude registry entry reports the turn over: `status` reads
+ * `idle`, written after `since`, and stays that way for `holdMs`. Only an
+ * explicit `idle` counts — while a question card is open Claude writes
+ * `waiting`, which keeps waiting, as does a missing status.
+ *
+ * `acceptIdle` also takes an `idle` written before `since`, for a request made
+ * from outside the turn. One made from inside it would be reading a stale entry.
+ */
+export async function waitForTurnEnd(opts: {
+  since: number;
+  acceptIdle?: boolean;
+  read: () => Promise<{ status?: string; statusUpdatedAt?: number } | null>;
+  isAlive: () => boolean;
+  signal: AbortSignal;
+  pollMs?: number;
+  holdMs?: number;
+  ceilingMs?: number;
+}): Promise<TurnEndOutcome> {
+  const {
+    since,
+    acceptIdle = false,
+    read,
+    isAlive,
+    signal,
+    pollMs = HANDOFF_POLL_MS,
+    holdMs = HANDOFF_HOLD_MS,
+    ceilingMs = HANDOFF_CEILING_MS,
+  } = opts;
+  let idleSince: number | null = null;
+  for (;;) {
+    if (signal.aborted) return "aborted";
+    if (!isAlive()) return "owner_gone";
+    const entry = await read().catch(() => null);
+    const now = Date.now();
+    if (entry?.status === "idle" && (acceptIdle || (entry.statusUpdatedAt ?? 0) > since)) {
+      idleSince ??= now;
+      if (now - idleSince >= holdMs) return "idle";
+    } else {
+      idleSince = null;
+    }
+    if (now - since >= ceilingMs) return "turn_ceiling";
+    // Rejects at once on an abort, even one that fired during the read; the loop top returns it.
+    await sleep(pollMs, undefined, { signal }).catch(() => {});
   }
 }
 
@@ -335,6 +441,7 @@ function promptAnswerStatus(code: PromptAnswerErrorCode): number {
     case "unknown_option":
     case "incomplete_answer":
     case "unsupported_prompt_shape":
+    case "note_not_accepted":
       return 400;
     default:
       return 409;
@@ -362,12 +469,17 @@ export type SessionHandlersDeps = {
   ptyManager: LiveSessionManager;
   /** Bound on each wait of the free-text answer sequence; tests shorten it. */
   textFieldTimeoutMs?: number;
+  /** Waits of the multi-question form drive; tests shorten them. */
+  multiAnswerTiming?: { timeoutMs: number; pollMs: number };
+  sessionGeometry: Map<string, { cols: number; rows: number }>;
   wsHub: WSHub;
   scannerManager: ScannerManager;
   sessionWatchers: SessionWatchers;
   registryBoot: SessionRegistryBoot;
   externalTailManager: ExternalTailManager;
   idempotency: IdempotencyStore;
+  /** Optional so test harnesses that predate it keep constructing. */
+  clientMessageIds?: ClientMessageIds;
   sessionStatusBus: EventEmitter;
   sessionFileMap: Map<string, string>;
   promptRegistry: PromptRegistry;
@@ -381,6 +493,9 @@ export type SessionHandlersDeps = {
   agentConfig: AgentConfig;
   agentClient: AgentClient | null;
   conversationWriter: ConversationWriter | null;
+  flowCatalogue: FlowCatalogue | null;
+  /** Late-bound like `cache`: runtime.db opens during listen(). */
+  agentRuns: () => AgentRunsRepository | null;
   defaultSystemPrompt: string;
   codexSystemPromptEnabled: boolean;
   cacheDir: string;
@@ -459,6 +574,9 @@ export type SessionHandlersDeps = {
 export class SessionHandlers {
   constructor(private deps: SessionHandlersDeps) {}
 
+  /** Self-requested takeovers waiting for their turn to end, by session id. */
+  private deferredAdopts = new Map<string, AbortController>();
+
   private get sessionStore(): SessionStore {
     return this.deps.sessionStore;
   }
@@ -536,6 +654,40 @@ export class SessionHandlers {
   // carry prompt content and go ONLY to the session's subscribers — never to
   // every connected socket. A client that subscribes after a prompt opened
   // gets it from the subscribe replay (server-wiring), not from a broadcast.
+  // Questions answered through this server. pendingQuestionKey alone cannot
+  // recognise one coming back: it needs identical option labels, which a screen
+  // card (with the TUI's two extra rows) and its transcript copy never share.
+  private answeredQuestions = new Map<string, { questions: AskQuestion[]; answeredAt: number }[]>();
+
+  private rememberAnswered(sessionId: string, questions: AskQuestion[]): void {
+    const list = this.answeredQuestions.get(sessionId) ?? [];
+    list.push({ questions, answeredAt: Date.now() });
+    this.answeredQuestions.set(sessionId, list);
+  }
+
+  /** The PTY is gone: resume tails from the end of the transcript, so no old copy comes back. */
+  forgetAnswered(sessionId: string): void {
+    this.answeredQuestions.delete(sessionId);
+  }
+
+  /**
+   * True for the transcript copy of an answered question. Claude can flush it
+   * after the answer, but the line is stamped when the question was asked, so
+   * one stamped after the answer is a new question with the same wording.
+   */
+  isAnsweredTranscript(
+    sessionId: string,
+    toolUseId: string,
+    questions: AskQuestion[],
+    lines: string[],
+  ): boolean {
+    const answered = this.answeredQuestions.get(sessionId);
+    if (!answered) return false;
+    const line = lines.find((l) => l.includes(toolUseId) && l.includes('"tool_use"'));
+    const askedAt = Date.parse(line ? (JSON.parse(line).timestamp ?? "") : "");
+    return answered.some((a) => askedAt <= a.answeredAt && isLossyViewOf(a.questions, questions));
+  }
+
   private broadcastToSession(sessionId: string, message: WSMessage): void {
     this.wsHub.broadcastToClients(this.sessionSubscribers.get(sessionId) ?? [], message);
   }
@@ -609,6 +761,31 @@ export class SessionHandlers {
     const warming = this.deps.warmupState?.() ?? null;
 
     await this.refreshDiscovery();
+
+    // "Resume" on a folder: its multi-agent sessions whose latest run did not
+    // finish (stopped, failed, or still running or waiting). A plain array.
+    const unfinishedIn = url.searchParams.get("unfinishedIn");
+    if (unfinishedIn !== null) {
+      const folder = canonicalizeProjectPath(unfinishedIn);
+      const ids = new Set(
+        (this.deps.agentRuns()?.listOpen() ?? [])
+          .filter(
+            (r) =>
+              r.latestEnding !== "finished" && canonicalizeProjectPath(r.projectPath) === folder,
+          )
+          .map((r) => r.sessionId),
+      );
+      json(
+        res,
+        200,
+        this.withPendingPrompts(
+          this.deps.withReconciledLifecycle(
+            this.sessionStore.list(this.deps.ptyAttachedIds()).filter((s) => ids.has(s.id)),
+          ),
+        ),
+      );
+      return;
+    }
 
     // Backwards compat: a bare GET /api/sessions returns the legacy plain
     // array. Any pagination param switches to the new envelope.
@@ -693,6 +870,71 @@ export class SessionHandlers {
     return discovered.filter((d) => !ownedPids.has(d.pid));
   }
 
+  private livenessBaselined = false;
+  private lastScan = 0;
+  private appliedScan = 0;
+  /** Pids terminate dropped, each with the last scan that had started by then. */
+  private readonly droppedPids = new Map<number, number>();
+
+  /**
+   * Store what a scan found, and return it, or null when a later-started scan
+   * was applied first. `scan` is the `++lastScan` taken when the reading began.
+   * A process dropped since then is left out: the scan may have seen it alive.
+   */
+  private applyScan(scan: number, found: DiscoveredProcess[]): DiscoveredProcess[] | null {
+    if (scan < this.appliedScan) return null;
+    this.appliedScan = scan;
+    const current = found.filter((d) => scan > (this.droppedPids.get(d.pid) ?? 0));
+    this.changeDiscovered(() => this.sessionStore.setDiscovered(current));
+    return current;
+  }
+
+  /**
+   * Change the discovered processes and push what that changed, since nothing
+   * else tells a client that an external process started, exited or moved to
+   * another turn state. Every change must come through here: one made directly
+   * on the store would be swallowed. The first sweep has nothing to compare
+   * against, so it announces nothing.
+   */
+  private changeDiscovered(change: () => void): void {
+    const before = this.sessionStore.externalTurns();
+    change();
+    const after = this.sessionStore.externalTurns();
+    if (this.livenessBaselined) {
+      for (const [conversationId, externalTurn] of after) {
+        const previous = before.get(conversationId);
+        if (previous === undefined) {
+          this.broadcastLiveness(conversationId, "alive");
+        } else if (turnKey(previous) !== turnKey(externalTurn)) {
+          this.wsHub.broadcast({ type: "external_turn_changed", conversationId, externalTurn });
+        }
+      }
+      for (const id of before.keys()) if (!after.has(id)) this.broadcastLiveness(id, "gone");
+    }
+    this.livenessBaselined = true;
+  }
+
+  private broadcastLiveness(conversationId: string, processLiveness: "alive" | "gone"): void {
+    let meta: ReturnType<ConversationCache["getMetaById"]> | undefined;
+    try {
+      meta = this.deps.cache()?.getMetaById(conversationId);
+    } catch (err) {
+      // The frame works without it, and terminate has already killed the process.
+      this.log.warn(
+        `[discovery] cache read failed: ${err instanceof Error ? err.message : String(err)}`,
+        { event: "session.liveness_meta_failed", conversationId },
+      );
+    }
+    this.wsHub.broadcast({
+      type: "conversation_updated",
+      conversationId,
+      messageCount: meta?.messageCount ?? 0,
+      lastActivity: meta?.lastActivity ?? new Date().toISOString(),
+      ownership: "external",
+      processLiveness,
+    });
+  }
+
   /**
    * Refresh the discovered-process list, sharing one in-flight enumeration
    * across concurrent callers and honouring the 15s TTL cache.
@@ -709,8 +951,9 @@ export class SessionHandlers {
     let flight!: Promise<DiscoveredProcess[]>;
     flight = (async (): Promise<DiscoveredProcess[]> => {
       try {
-        const discovered = await this.discoverExternalProcesses();
-        this.sessionStore.setDiscovered(discovered);
+        const scan = ++this.lastScan;
+        const discovered = this.applyScan(scan, await this.discoverExternalProcesses());
+        if (!discovered) return this.sessionStore.externalProcesses();
         this.discoveryCache = { entries: discovered, fetchedAt: Date.now() };
         return discovered;
       } catch (err) {
@@ -906,9 +1149,9 @@ export class SessionHandlers {
       }
       return;
     }
-    if (target.provider !== CODEX_CLI_PROVIDER) {
+    if (target.provider !== CODEX_CLI_PROVIDER && target.provider !== GROK_BUILD_PROVIDER) {
       json(res, 501, {
-        error: "Forking is only supported for Codex sessions",
+        error: "Forking is only supported for Codex and Grok Build sessions",
         code: "UNSUPPORTED_PROVIDER",
         provider: target.provider,
       });
@@ -928,7 +1171,7 @@ export class SessionHandlers {
     let session: ManagedSession;
     try {
       session = await this.ptyManager.startFork({
-        provider: CODEX_CLI_PROVIDER,
+        provider: target.provider,
         // The rollout id, never the placeholder the client navigated to — it is
         // the only id `codex fork` accepts.
         forkFromId: target.historyId,
@@ -958,6 +1201,20 @@ export class SessionHandlers {
     session.forkedFromConversationId = target.historyId;
     this.sessionStore.addManaged(session);
     this.registryBoot.recordSessionSpawn(session);
+
+    if (target.provider === GROK_BUILD_PROVIDER) {
+      this.sessionWatchers.watchForGrokTranscript(session.id, target.projectPath);
+      const current = this.sessionStore.get(session.id, this.deps.ptyAttachedIds()) ?? session;
+      if (idempotencyKey) {
+        this.idempotency.set(sessionId, idempotencyKey, {
+          status: 200,
+          body: { session: current },
+        });
+      }
+      this.deps.broadcastOrUnicastSessionList(req);
+      json(res, 200, { session: current });
+      return;
+    }
 
     const { outcome, session: settled } = await this.deps.waitForStartupOutcome(
       session.id,
@@ -1204,7 +1461,9 @@ export class SessionHandlers {
       ...(historyId !== sessionId && { resumeId: historyId }),
       claudeFlags: this.claudeFlags,
       claudeExtraArgs: this.claudeExtraArgs,
-      ...(provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
+      ...(provider !== COPILOT_PROVIDER &&
+        provider !== GROK_BUILD_PROVIDER &&
+        this.deps.spawnFlagOverrides()),
     });
     // Carry the binding onto the live session before it is recorded:
     // recordSpawn writes `bound_conversation_id` from this field, so leaving it
@@ -1249,6 +1508,9 @@ export class SessionHandlers {
 
     // Watch the conversation's JSONL file for structured events
     void this.sessionWatchers.watchConversationFile(sessionId, historyId);
+    if (provider === GROK_BUILD_PROVIDER) {
+      this.sessionWatchers.watchForGrokTranscript(sessionId, projectPath);
+    }
 
     // Enrich session metadata and update DB (best-effort bookkeeping; the
     // conversation history is already in the JSONL). Now runs just before the
@@ -1273,23 +1535,15 @@ export class SessionHandlers {
       json(res, 429, { error: "Too many input requests for this session. Please slow down." });
       return;
     }
-    if (this.agentConfig.enabled) {
+    // A multi-agent session holds a turn lock (null or an id); a PTY one has none.
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const body = await readBody(req);
-      const cache = this.cache;
-      if (!cache) {
-        json(res, 503, {
-          error: "Conversation cache is not available",
-          code: "INTERNAL_ERROR",
-        });
-        return;
-      }
       const result = await handleSendAgentInput(sessionId, body, {
         sessionStore: this.sessionStore,
-        cache,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
         agentConfig: this.agentConfig,
         conversationWriter: this.deps.conversationWriter,
+        agentRuns: this.deps.agentRuns(),
       });
       json(res, result.status, result.body);
       const session = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
@@ -1300,6 +1554,13 @@ export class SessionHandlers {
     }
     const body = await readBody(req);
     const { input, keys } = body;
+    let clientMessageId: string | undefined;
+    try {
+      clientMessageId = readClientMessageId(body as Record<string, unknown>);
+    } catch (err) {
+      json(res, 400, { error: err instanceof Error ? err.message : "Invalid clientMessageId" });
+      return;
+    }
 
     // Idempotency (C4). A retry — flaky network, double-tap, client resend on
     // timeout — must not submit the same prompt to the agent twice. Checked
@@ -1323,6 +1584,19 @@ export class SessionHandlers {
         json(res, replayed.status, replayed.body);
         return;
       }
+    }
+
+    // A form being answered takes no other bytes, raw keys included. Not recorded
+    // in idempotency, so the same send goes through afterwards.
+    if (this.ptyManager.isInputLocked(sessionId)) {
+      json(res, 409, {
+        ok: false,
+        reason: "prompt_pending",
+        promptKind: "question",
+        promptState: "answered",
+        error: INPUT_LOCKED_MESSAGE,
+      });
+      return;
     }
 
     if (typeof keys === "string") {
@@ -1403,7 +1677,9 @@ export class SessionHandlers {
     const openPrompt =
       pendingPermissionEntry && isLive(pendingPermissionEntry.promptId)
         ? "permission"
-        : pendingQuestionEntry && isLive(pendingQuestionEntry.promptId)
+        : pendingQuestionEntry &&
+            // A half-answered form outlives its registry record.
+            (pendingQuestionEntry.partlyAnswered || isLive(pendingQuestionEntry.promptId))
           ? "question"
           : null;
     if (openPrompt) {
@@ -1444,6 +1720,8 @@ export class SessionHandlers {
 
     try {
       const promptCount = this.ptyManager.sendInput(sessionId, input);
+      // Echoed on the transcript line this prompt produces (clientMessageIds.ts).
+      if (clientMessageId) this.deps.clientMessageIds?.enqueue(sessionId, clientMessageId);
       this.sessionStore.updateManaged(sessionId, { promptCount });
       const updated = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
       if (updated) {
@@ -1495,7 +1773,17 @@ export class SessionHandlers {
   // the later JSONL flush of the same question is de-duped. We synthesize a
   // screen-scoped toolUseId; the JSONL path overwrites pendingQuestions with the
   // real toolUseId when it lands, so answering works once JSONL catches up.
-  handleLiveQuestion(sessionId: string, questions: AskQuestion[], occurrenceId?: string): void {
+  // Returns false when the screen is a form this streamer holds, so nothing is
+  // announced for it.
+  handleLiveQuestion(
+    sessionId: string,
+    questions: AskQuestion[],
+    occurrenceId?: string,
+  ): false | undefined {
+    if (this.ptyManager.isInputLocked(sessionId)) return false;
+    const held = this.pendingQuestions.get(sessionId);
+    if (held?.partlyAnswered && isLossyViewOf(questions, held.questions)) return false;
+    if (questions.length === 0) return; // unreadable form: the transcript prompt stands alone
     const key = questionContentKey(questions);
     // Unchanged repaint: same content and, when the pty-host names the
     // occurrence, one we already minted a prompt for (the registry keeps it
@@ -1508,6 +1796,16 @@ export class SessionHandlers {
       (occurrenceId === undefined || this.promptRegistry.get(occurrenceId) !== null)
     ) {
       return; // already shown
+    }
+    // A repaint of an answered menu can differ enough to miss the key above. The
+    // key is held until the menu leaves the screen, so it bounds this check.
+    if (
+      occurrenceId === undefined &&
+      this.pendingQuestionKey.has(sessionId) &&
+      !this.pendingQuestions.has(sessionId) &&
+      this.answeredQuestions.get(sessionId)?.some((a) => isLossyViewOf(questions, a.questions))
+    ) {
+      return;
     }
     const toolUseId = `screen:${sessionId}:${createHash("sha256").update(key).digest("hex").slice(0, 12)}`;
     const prior = this.pendingQuestions.get(sessionId);
@@ -1565,9 +1863,14 @@ export class SessionHandlers {
     questions: AskQuestion[],
     origin: "pty" | "jsonl",
   ): void {
+    // The prompt being answered must not be replaced under the keys.
+    if (this.ptyManager.isInputLocked(sessionId)) return;
     const prior = this.pendingQuestions.get(sessionId);
     const sameQuestion =
-      prior !== undefined && questionContentKey(prior.questions) === questionContentKey(questions);
+      prior !== undefined &&
+      questionContentKey(prior.questions) === questionContentKey(questions) &&
+      // A later call repeating a half-answered form is a new prompt.
+      !(prior.partlyAnswered && prior.toolUseId !== toolUseId);
     let prompt: Prompt;
     if (sameQuestion) {
       const current = this.promptRegistry.get(prior.promptId);
@@ -1594,6 +1897,7 @@ export class SessionHandlers {
       questions,
       origin,
       promptId: prompt.promptId,
+      ...(sameQuestion && prior.partlyAnswered && { partlyAnswered: true }),
     });
     // No broadcast on this path — the card reaches the client on the next
     // GET /api/sessions/:id — so without this the question is pending with
@@ -1619,7 +1923,9 @@ export class SessionHandlers {
       cursor?: number;
     } | null,
     occurrenceId?: string,
-  ): void {
+  ): false | undefined {
+    // The review screen of a form being answered reads as a two-option menu.
+    if (this.ptyManager.isInputLocked(sessionId)) return false;
     if (gate === null) {
       const prior = this.pendingPermission.get(sessionId);
       if (!prior) return;
@@ -1633,7 +1939,7 @@ export class SessionHandlers {
       this.pendingPermission.delete(sessionId);
       this.pendingPermissionKey.delete(sessionId);
       this.broadcastToSession(sessionId, { type: "permission_cancelled", sessionId });
-      return;
+      return undefined;
     }
     const key = permissionContentKey(gate);
     const prior = this.pendingPermission.get(sessionId);
@@ -1776,14 +2082,24 @@ export class SessionHandlers {
           terminal: { state: "unavailable", reason: "provider_prompt_missing" },
         };
       }
-      const answers: Record<string, string | string[]> = {};
+      if (prompt.questions.length > 1) {
+        return this.answerQuestionForm(sessionId, pending, prompt, answer);
+      }
+      const answers: Record<string, AnswerValue> = {};
       for (const question of prompt.questions) {
         const response = answer.responses.find((item) => item.questionId === question.questionId);
-        if (!response?.optionIds) return { ok: false, code: "unsupported_prompt_shape" };
-        answers[question.text] = response.optionIds.map((optionId) => {
-          const option = question.options.find((item) => item.optionId === optionId);
-          return option?.label ?? "";
-        });
+        if (typeof response?.text === "string") {
+          answers[question.text] = { other: response.text };
+        } else if (response?.chatAbout === true) {
+          answers[question.text] = CHAT_ROW;
+        } else if (response?.optionIds) {
+          answers[question.text] = response.optionIds.map((optionId) => {
+            const option = question.options.find((item) => item.optionId === optionId);
+            return option?.label ?? "";
+          });
+        } else {
+          return { ok: false, code: "unsupported_prompt_shape" };
+        }
       }
       const resolution = resolveAnswer(pending, {
         toolUseId: pending.toolUseId,
@@ -1798,8 +2114,7 @@ export class SessionHandlers {
             : "prompt_unavailable";
         return { ok: false, code };
       }
-      // Free text needs the sequenced route; this adapter builds label answers only.
-      if ("freeText" in resolution) return { ok: false, code: "unsupported_prompt_shape" };
+      const keys = await this.keysOnScreen(sessionId, resolution);
       if (!(await this.questionMenuStillOpen(sessionId))) {
         this.pendingQuestions.delete(sessionId);
         this.pendingQuestionKey.delete(sessionId);
@@ -1818,7 +2133,17 @@ export class SessionHandlers {
         return { ok: false, code: "prompt_cancelled" };
       }
       try {
-        this.ptyManager.sendKeys(sessionId, resolution.keys);
+        if ("freeText" in resolution) {
+          const outcome = await this.typeIntoQuestion(
+            sessionId,
+            pending.toolUseId,
+            resolution.freeText,
+          );
+          if (outcome === "gone") return { ok: false, code: "prompt_cancelled" };
+          if (outcome === "timeout") return { ok: false, code: "provider_error" };
+        } else {
+          this.ptyManager.sendKeys(sessionId, keys);
+        }
       } catch {
         return { ok: false, code: "provider_error" };
       }
@@ -1826,6 +2151,7 @@ export class SessionHandlers {
       // it: a menu still painted after its answer must dedupe as a repaint, not
       // re-mint as a fresh open prompt for a question already answered (#724).
       // The menu leaving the screen clears it (onLiveQuestionGone), as does exit.
+      this.rememberAnswered(sessionId, pending.questions);
       this.pendingQuestions.delete(sessionId);
       this.broadcastToSession(sessionId, {
         type: "question_cancelled",
@@ -1834,6 +2160,114 @@ export class SessionHandlers {
       });
       return { ok: true };
     };
+  }
+
+  /** A multi-question form this streamer is typing into, or stopped partway through. */
+  isFormHeld(sessionId: string): boolean {
+    return (
+      this.ptyManager.isInputLocked(sessionId) ||
+      this.pendingQuestions.get(sessionId)?.partlyAnswered === true
+    );
+  }
+
+  /**
+   * Answer a multi-question form one screen-verified key at a time (see
+   * driveQuestionForm). Nothing else may write to the session meanwhile. A form
+   * that does not fit gets a taller terminal, restored on every exit.
+   */
+  private async answerQuestionForm(
+    sessionId: string,
+    pending: PendingQuestion,
+    prompt: Prompt,
+    answer: PromptAnswer,
+  ): Promise<PromptAdapterResult> {
+    // By position: two questions may share a header. The registry has validated
+    // completeness and ids; the driver refuses an empty selection.
+    const selections = prompt.questions.map((question) => {
+      const response = answer.responses.find((item) => item.questionId === question.questionId);
+      return (response?.optionIds ?? []).map((id) =>
+        question.options.findIndex((o) => o.optionId === id),
+      );
+    });
+
+    const { sessionGeometry } = this.deps;
+    const chosen = sessionGeometry.get(sessionId);
+    const before = chosen ?? { cols: PTY_COLS, rows: PTY_ROWS };
+    let rows = before.rows;
+    const input = this.ptyManager.lockInput(sessionId);
+    const resize = (size: { cols: number; rows: number }) => {
+      input.resize(size.cols, size.rows);
+      sessionGeometry.set(sessionId, size);
+      this.wsHub.broadcast({ type: "terminal_resize", sessionId, ...size });
+    };
+    let result: DriveResult;
+    try {
+      result = await driveQuestionForm(
+        {
+          read: () => this.ptyManager.getOutputLines(sessionId, rows),
+          write: (key, submits) => (submits ? input.sendKeys(key) : input.sendRawKeys(key)),
+          grow: () => {
+            rows = Math.max(FORM_ROWS, before.rows);
+            resize({ cols: before.cols, rows });
+          },
+        },
+        pending.questions,
+        selections,
+        this.deps.multiAnswerTiming ?? FORM_TIMING,
+      );
+    } catch {
+      // The driver throws only before its first key.
+      return { ok: false, code: "provider_error" };
+    } finally {
+      input.release();
+      if (rows !== before.rows && this.ptyManager.hasSession(sessionId)) {
+        try {
+          resize(before);
+          if (!chosen) sessionGeometry.delete(sessionId);
+        } catch (err) {
+          // The drive's result stands: the keys are already written or not.
+          this.log.warn(`[question.form] ${sessionId.slice(0, 8)} size not restored`, {
+            event: "question.form_restore_failed",
+            sessionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    this.log.info(`[question.form] ${sessionId.slice(0, 8)} outcome=${result.outcome}`, {
+      event: "question.form",
+      sessionId,
+      questionCount: pending.questions.length,
+      outcome: result.outcome,
+      // Names a step or a refusal, never question or option text.
+      reason: result.outcome === "answered" ? undefined : result.reason,
+    });
+    if (result.outcome === "refused") {
+      // A form the user moved in the terminal can be answered once it is back, so
+      // not `prompt_unavailable`: clients read that as closed.
+      return {
+        ok: false,
+        code: result.reason === "not_on_screen" ? "form_not_ready" : "unsupported_prompt_shape",
+      };
+    }
+    this.broadcastToSession(sessionId, {
+      type: "question_cancelled",
+      sessionId,
+      toolUseId: pending.toolUseId,
+    });
+    if (result.outcome === "partial") {
+      pending.partlyAnswered = true;
+      return {
+        ok: false,
+        code: "partly_answered",
+        terminal: { state: "unavailable", reason: "partly_answered" },
+      };
+    }
+    this.pendingQuestions.delete(sessionId);
+    // The drive saw the form close, so there is no painted menu left to dedupe.
+    this.pendingQuestionKey.delete(sessionId);
+    return { ok: true };
   }
 
   /**
@@ -1878,6 +2312,7 @@ export class SessionHandlers {
     const optionIndex = body?.optionIndex;
     const gateId = body?.gateId;
     const optionLabel = body?.optionLabel;
+    const text = body?.text;
     // contentKey may be left out when gateId is sent: a notification's Allow /
     // Deny buttons answer with gateId alone, because contentKey embeds the
     // gate's detail (the command) and must not travel through a push relay.
@@ -1908,6 +2343,10 @@ export class SessionHandlers {
     }
     if (optionLabel !== undefined && typeof optionLabel !== "string") {
       json(res, 400, { ok: false, reason: "Expected optionLabel to be a string" });
+      return;
+    }
+    if (text !== undefined && typeof text !== "string") {
+      json(res, 400, { ok: false, reason: "Expected text to be a string" });
       return;
     }
 
@@ -1964,12 +2403,21 @@ export class SessionHandlers {
       json(res, 409, { ok: false, reason: "unknown_option" });
       return;
     }
+    // Only an option that tries again takes a note (KTD17); a terminal gate's never does.
+    if (text !== undefined && !option.acceptsNote) {
+      json(res, 400, { ok: false, reason: "note_not_accepted" });
+      return;
+    }
     // A multi-agent sign-off gate has no screen: the worker's turn workflow
     // takes the answer as a signal, and its gate_closed event retires the card.
     if (gate.agentTurnId) {
       try {
         if (!this.agentClient) throw new Error("multi-agent mode not enabled");
-        await this.agentClient.sendGateAnswer(gate.agentTurnId, { gateId, optionIndex });
+        await this.agentClient.sendGateAnswer(gate.agentTurnId, {
+          gateId,
+          optionIndex,
+          ...(text && { text }),
+        });
       } catch (err) {
         json(res, 503, {
           ok: false,
@@ -1977,6 +2425,13 @@ export class SessionHandlers {
         });
         return;
       }
+      endSignoffPrompt(
+        this.promptRegistry,
+        sessionId,
+        gate.promptId,
+        "resolved",
+        "answered_legacy",
+      );
       json(res, 200, { ok: true });
       return;
     }
@@ -2104,7 +2559,7 @@ export class SessionHandlers {
       return;
     }
     const { action, promptId, confirm } = parsed.data;
-    if (!this.ptyManager.hasSession(sessionId)) {
+    if (!this.ptyManager.hasSession(sessionId) || this.ptyManager.isInputLocked(sessionId)) {
       json(res, 409, { ok: false, code: "raw_key_unavailable" });
       return;
     }
@@ -2278,6 +2733,7 @@ export class SessionHandlers {
     // so the client keeps a live-looking card and these keystrokes would be typed
     // into the prompt box instead of the picker. The rendered screen is the only
     // authority on whether the picker is still up.
+    const keys = await this.keysOnScreen(sessionId, resolution);
     if (!(await this.questionMenuStillOpen(sessionId))) {
       this.closeGoneQuestion(sessionId, pending?.promptId, toolUseId);
       json(res, 409, { ok: false, reason: "question_gone" });
@@ -2299,7 +2755,7 @@ export class SessionHandlers {
           return;
         }
       } else {
-        this.ptyManager.sendKeys(sessionId, resolution.keys);
+        this.ptyManager.sendKeys(sessionId, keys);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to send answer";
@@ -2310,6 +2766,7 @@ export class SessionHandlers {
     if (normalized?.state === "open" || normalized?.state === "updated") {
       this.promptRegistry.transition(normalized.promptId, "resolved", "answered_legacy");
     }
+    if (pending) this.rememberAnswered(sessionId, pending.questions);
     this.pendingQuestions.delete(sessionId);
     this.broadcastToSession(sessionId, { type: "question_cancelled", sessionId, toolUseId });
     json(res, 200, { ok: true });
@@ -2407,12 +2864,34 @@ export class SessionHandlers {
     return "ok";
   }
 
+  private questionMenuStillOpen(sessionId: string): Promise<boolean> {
+    return this.screenShows(sessionId, isQuestionMenuOnScreen);
+  }
+
+  /**
+   * The keys for a keystroke answer. "Chat about this" on a CLI that paints no
+   * such row (Claude Code 2.1.345) is Esc, which declines the question and waits
+   * for the user's message. Call it BEFORE questionMenuStillOpen: with no menu
+   * up, Esc would interrupt the turn.
+   */
+  private async keysOnScreen(
+    sessionId: string,
+    resolution: Extract<AnswerResolution, { ok: true }>,
+  ): Promise<string> {
+    if (!("keys" in resolution)) return "";
+    if (!("chatRow" in resolution)) return resolution.keys;
+    return (await this.screenShows(sessionId, isChatRowOnScreen)) ? resolution.keys : "\x1b";
+  }
+
   // Best-effort: a session we don't own a PTY for, or one that raced away
   // mid-read, is not ours to veto — say yes and let the write decide.
-  private async questionMenuStillOpen(sessionId: string): Promise<boolean> {
+  private async screenShows(
+    sessionId: string,
+    check: (lines: string[]) => boolean,
+  ): Promise<boolean> {
     if (!this.ptyManager.hasSession(sessionId)) return true;
     try {
-      return isQuestionMenuOnScreen(await this.ptyManager.getOutputLines(sessionId, PTY_ROWS));
+      return check(await this.ptyManager.getOutputLines(sessionId, PTY_ROWS));
     } catch {
       return true;
     }
@@ -2612,7 +3091,82 @@ export class SessionHandlers {
     }
   }
 
-  handleCancel(sessionId: string, res: ServerResponse): void {
+  private runStateDeps(): RunStateDeps {
+    return {
+      sessionStore: this.sessionStore,
+      agentRuns: this.deps.agentRuns(),
+      agentClient: this.agentClient,
+      getView: (id) => this.sessionStore.get(id, this.deps.ptyAttachedIds()),
+      wsHub: this.wsHub,
+      pendingPermission: this.pendingPermission,
+      pendingPermissionKey: this.pendingPermissionKey,
+      promptRegistry: this.promptRegistry,
+    };
+  }
+
+  /**
+   * Boot, multi-agent mode: the sessions runtime.db still has open go back in
+   * the store at once; their runs are read again in the background.
+   */
+  recoverAgentRuns(): void {
+    const agentRuns = this.deps.agentRuns();
+    if (!this.agentConfig.enabled || !agentRuns) return;
+    const ids = registerOpenRuns({
+      sessionStore: this.sessionStore,
+      agentRuns,
+      dedupeCapacity: this.agentConfig.dedupe.perSessionCapacity,
+    });
+    void refreshOpenRuns(ids, this.runStateDeps());
+  }
+
+  async handleGetRun(sessionId: string, res: ServerResponse): Promise<void> {
+    const result = await handleGetRun(sessionId, this.runStateDeps());
+    json(res, result.status, result.body);
+  }
+
+  async handleGetRunAttempt(
+    sessionId: string,
+    step: string,
+    attempt: string,
+    res: ServerResponse,
+  ): Promise<void> {
+    const result = await handleGetAttempt(sessionId, step, attempt, this.runStateDeps());
+    json(res, result.status, result.body);
+  }
+
+  async handleCancel(sessionId: string, res: ServerResponse): Promise<void> {
+    // A multi-agent session stops its run and stays open; /stop ends it.
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
+      const result = await handleStopAgentRun(sessionId, {
+        sessionStore: this.sessionStore,
+        getView: (id) => this.sessionStore.get(id, this.deps.ptyAttachedIds()),
+        agentClient: this.agentClient,
+        closeGate: (turnId) => {
+          if (this.pendingPermission.get(sessionId)?.agentTurnId !== turnId) return;
+          closeSignoffGate(
+            {
+              promptRegistry: this.promptRegistry,
+              pendingPermission: this.pendingPermission,
+              pendingPermissionKey: this.pendingPermissionKey,
+              wsHub: this.wsHub,
+            },
+            sessionId,
+            "cancelled",
+            "run_stopped",
+          );
+        },
+        recordEnding: (id, turnId, ending) => {
+          try {
+            this.deps.agentRuns()?.recordEnding(id, turnId, ending);
+          } catch (err) {
+            this.log.warn("could not record the run's ending", { sessionId: id, turnId, err });
+          }
+        },
+        broadcast: (msg) => this.wsHub.broadcast(msg),
+      });
+      json(res, result.status, result.body);
+      return;
+    }
     this.discoveryCache = null;
     try {
       this.ptyManager.cancel(sessionId);
@@ -2837,12 +3391,17 @@ export class SessionHandlers {
       return;
     }
     const deleteAfter = opts.delete ?? false;
-    if (this.agentConfig.enabled) {
+    if (this.agentClient && this.sessionStore.getManaged(sessionId)?.currentTurnId !== undefined) {
       const result = await handleEndAgentSession(sessionId, {
         sessionStore: this.sessionStore,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
+        agentRuns: this.deps.agentRuns(),
       });
+      if (result.body.event === "stopped") {
+        bestEffort(sessionId, "session_stopped", () =>
+          this.promptRegistry.invalidateSession(sessionId, "session_stopped", "cancelled"),
+        );
+      }
       if (result.status === 200 && deleteAfter) this.softDeleteConversation(sessionId);
       json(res, result.status, result.body);
       const session = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
@@ -3055,8 +3614,8 @@ export class SessionHandlers {
     sessionId: string,
     action: ExternalAction,
   ): Promise<OwnerResolution> {
-    const discovered = await this.discoverExternalProcesses();
-    this.sessionStore.setDiscovered(discovered);
+    const scan = ++this.lastScan;
+    this.applyScan(scan, await this.discoverExternalProcesses());
     this.discoveryCache = null;
 
     const discSession = this.sessionStore.get(sessionId, this.deps.ptyAttachedIds());
@@ -3299,8 +3858,10 @@ export class SessionHandlers {
     }
 
     // Drop the row now rather than waiting for the next discovery pass, so
-    // every client's list loses the session as soon as it is gone.
-    this.sessionStore.dropDiscovered(pid);
+    // every client's list loses the session as soon as it is gone. Recorded,
+    // so a scan that began while the process was alive cannot undo it.
+    this.droppedPids.set(pid, this.lastScan);
+    this.changeDiscovered(() => this.sessionStore.dropDiscovered(pid));
     this.discoveryCache = null;
     this.wsHub.broadcast({
       type: "session_list",
@@ -3316,12 +3877,47 @@ export class SessionHandlers {
    * under this streamer.
    */
   async handleAdopt(sessionId: string, res: ServerResponse): Promise<void> {
-    const resolved = await this.resolveExternalOwner(sessionId, "adopt");
-    if (!resolved.ok) {
-      json(res, resolved.status, resolved.body);
+    const result = await this.adoptExternal(sessionId);
+    if (!result.ok) {
+      json(res, result.status, result.body);
       return;
     }
+    json(res, 201, { sessionId: result.sessionId });
+  }
+
+  /** Adopt without an HTTP response: shared by `/adopt` and the deferred job. */
+  private async adoptExternal(
+    sessionId: string,
+    deferred?: { pid: number; signal: AbortSignal },
+  ): Promise<
+    { ok: true; sessionId: string } | { ok: false; status: number; body: Record<string, unknown> }
+  > {
+    const resolved = await this.resolveExternalOwner(sessionId, "adopt");
+    if (!resolved.ok) return resolved;
     const { owner } = resolved;
+
+    // A deferred job re-checks at fire time what it checked when scheduled:
+    // the owner is still the pid that asked, and the server is not closing
+    // (a kill after shutdown began could not be followed by a respawn).
+    if (deferred && owner.pid !== deferred.pid) {
+      return { ok: false, status: 400, body: { code: "HANDOFF_SESSION_MISMATCH" } };
+    }
+    if (deferred?.signal.aborted) {
+      return { ok: false, status: 503, body: { code: "aborted" } };
+    }
+    // Make before break: the terminal cannot be brought back once killed, so
+    // what would fail the respawn is checked while it is still running.
+    const provider = owner.provider ?? CLAUDE_CODE_PROVIDER;
+    if (locateProviderExe(provider) === null) {
+      return {
+        ok: false,
+        status: 503,
+        body: {
+          error: `The ${provider} CLI was not found on this server; not stopping the session`,
+          code: "PROVIDER_NOT_INSTALLED",
+        },
+      };
+    }
 
     if (owner.resumeId != null) {
       this.log.info(`[adopt] taking over codex rollout from pid ${owner.pid}`, {
@@ -3335,19 +3931,22 @@ export class SessionHandlers {
     // A process that outlives the grace period aborts the takeover rather than
     // knowingly starting a second agent on the same transcript.
     if (!(await this.terminateExternalOwner(sessionId, owner.pid, "adopt"))) {
-      json(res, 409, {
-        error:
-          "The existing process did not exit; not starting a second agent on this conversation",
-        code: "ADOPT_KILL_TIMEOUT",
-        pid: owner.pid,
-      });
-      return;
+      return {
+        ok: false,
+        status: 409,
+        body: {
+          error:
+            "The existing process did not exit; not starting a second agent on this conversation",
+          code: "ADOPT_KILL_TIMEOUT",
+          pid: owner.pid,
+        },
+      };
     }
 
     // The provider has to be carried: `LiveSessionManager.start` defaults to
     // Claude when it is absent, so adopting a Codex session used to respawn it
     // as Claude against a Codex rollout id.
-    const session = await this.ptyManager.start(owner.spawnId, {
+    const startOptions = {
       provider: owner.provider,
       projectPath: owner.projectPath,
       projectName: owner.projectName,
@@ -3355,19 +3954,185 @@ export class SessionHandlers {
       ...(owner.resumeId != null && { resumeId: owner.resumeId }),
       claudeFlags: this.claudeFlags,
       claudeExtraArgs: this.claudeExtraArgs,
-      ...(owner.provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
-    });
+      ...(owner.provider !== COPILOT_PROVIDER &&
+        owner.provider !== GROK_BUILD_PROVIDER &&
+        this.deps.spawnFlagOverrides()),
+    };
+    // The owner is already gone, so a transient spawn error (EMFILE, EAGAIN)
+    // gets one retry before the conversation is left for a manual resume.
+    const session = await this.ptyManager
+      .start(owner.spawnId, startOptions)
+      .catch(async (err: unknown) => {
+        this.log.warn("adopt: respawn failed after the kill; retrying once", {
+          event: "adopt.respawn_retry",
+          sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        await new Promise((r) => setTimeout(r, ADOPT_RESPAWN_RETRY_MS));
+        return this.ptyManager.start(owner.spawnId, startOptions);
+      });
 
     this.sessionStore.addManaged(session);
     this.registryBoot.recordSessionSpawn(session);
     void this.sessionWatchers.watchConversationFile(session.id);
+    if (owner.provider === GROK_BUILD_PROVIDER) {
+      this.sessionWatchers.watchForGrokTranscript(session.id, owner.projectPath);
+    }
 
     this.wsHub.broadcast({
       type: "session_list",
       sessions: this.sessionStore.list(this.deps.ptyAttachedIds()),
     });
 
-    json(res, 201, { sessionId: session.id });
+    return { ok: true, sessionId: session.id };
+  }
+
+  /**
+   * Take over a terminal Claude session after its current turn ends, for the
+   * MCP `handoff_to_threadbase` tool. Answers 202 at once, so a session that
+   * asked for its own takeover can tell the user before its process is killed.
+   * `acceptIdle` is for a request from outside the session, which may already
+   * be idle (see `waitForTurnEnd`).
+   *
+   * Every refusal is checked before scheduling and carries a `code`, so the
+   * caller can tell a refusal from an older streamer without this route (a
+   * bare 404).
+   */
+  async handleAdoptAfterTurn(
+    sessionId: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const body = await readBody(req).catch(() => null);
+    const pid = body?.pid;
+    if (!Number.isInteger(pid) || pid <= 0) {
+      json(res, 400, { error: "pid must be a positive integer", code: "HANDOFF_INVALID_PID" });
+      return;
+    }
+    const acceptIdle = body.acceptIdle ?? false;
+    if (typeof acceptIdle !== "boolean") {
+      json(res, 400, {
+        error: "acceptIdle must be a boolean",
+        code: "HANDOFF_INVALID_ACCEPT_IDLE",
+      });
+      return;
+    }
+
+    const pending = this.deferredAdopts.get(sessionId);
+    if (pending) {
+      json(res, 202, { scheduled: true, sessionId, ceilingMs: HANDOFF_CEILING_MS });
+      return;
+    }
+
+    // The pid must be the one whose own registry entry names this session, so
+    // a request cannot schedule the takeover of another conversation.
+    const entry = await readClaudeSessionRegistry(pid);
+    if (!entry || entry.sessionId !== sessionId) {
+      json(res, 400, {
+        error: "That process does not own this session",
+        code: "HANDOFF_SESSION_MISMATCH",
+      });
+      return;
+    }
+    if (entry.status === undefined) {
+      json(res, 409, {
+        error: "This Claude Code version does not report turn state; cannot wait for the turn",
+        code: "HANDOFF_NO_TURN_STATE",
+      });
+      return;
+    }
+    if (this.sessionStore.ownsConversation(sessionId)) {
+      json(res, 409, {
+        error: "This session is already managed by the streamer",
+        code: "HANDOFF_ALREADY_MANAGED",
+      });
+      return;
+    }
+
+    // Non-destructive pre-flight: the same checks adopt runs before its kill,
+    // answered now rather than after the agent told the user it is leaving.
+    const resolved = await this.resolveExternalOwner(sessionId, "adopt");
+    if (!resolved.ok) {
+      json(res, resolved.status, {
+        ...resolved.body,
+        code:
+          resolved.body.code ??
+          (resolved.status === 404 ? "HANDOFF_NOT_DISCOVERED" : "HANDOFF_NO_PID"),
+      });
+      return;
+    }
+    if (resolved.owner.pid !== pid) {
+      json(res, 400, {
+        error: "That process does not own this session",
+        code: "HANDOFF_SESSION_MISMATCH",
+      });
+      return;
+    }
+
+    // Re-checked after the awaits above, so two concurrent requests schedule one job.
+    if (this.deferredAdopts.has(sessionId)) {
+      json(res, 202, { scheduled: true, sessionId, ceilingMs: HANDOFF_CEILING_MS });
+      return;
+    }
+    const abort = new AbortController();
+    this.deferredAdopts.set(sessionId, abort);
+    this.log.info(`[adopt] scheduled after-turn takeover of pid ${pid}`, {
+      event: "session.adopt_scheduled",
+      sessionId,
+      pid,
+    });
+    void this.runDeferredAdopt(sessionId, pid, Date.now(), abort.signal, acceptIdle);
+    json(res, 202, { scheduled: true, sessionId, ceilingMs: HANDOFF_CEILING_MS });
+  }
+
+  private async runDeferredAdopt(
+    sessionId: string,
+    pid: number,
+    since: number,
+    signal: AbortSignal,
+    acceptIdle: boolean,
+  ): Promise<void> {
+    const dropped = (reason: string) =>
+      this.log.warn(`[adopt] dropped after-turn takeover of pid ${pid}: ${reason}`, {
+        event: "session.adopt_deferred_dropped",
+        sessionId,
+        pid,
+        reason,
+      });
+    try {
+      const outcome = await waitForTurnEnd({
+        since,
+        acceptIdle,
+        read: () => readClaudeSessionRegistry(pid),
+        isAlive: () => isPidAlive(pid),
+        signal,
+      });
+      if (outcome !== "idle") {
+        dropped(outcome);
+        return;
+      }
+      const result = await this.adoptExternal(sessionId, { pid, signal });
+      if (!result.ok) {
+        dropped(String(result.body.code ?? `status_${result.status}`));
+        return;
+      }
+      this.log.info(`[adopt] took over pid ${pid} after its turn`, {
+        event: "session.adopt_deferred_fired",
+        sessionId,
+        pid,
+      });
+    } catch (err) {
+      dropped(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (this.deferredAdopts.get(sessionId)?.signal === signal)
+        this.deferredAdopts.delete(sessionId);
+    }
+  }
+
+  /** Stop every pending after-turn takeover; server shutdown calls this. */
+  cancelDeferredAdopts(): void {
+    for (const abort of this.deferredAdopts.values()) abort.abort();
+    this.deferredAdopts.clear();
   }
 
   /**
@@ -3480,12 +4245,26 @@ export class SessionHandlers {
       });
       return;
     }
-    if (this.agentConfig.enabled) {
-      const body = await readBody(req);
+    const body = await readBody(req);
+    if (isAgentStartBody(body)) {
+      const agentRuns = this.deps.agentRuns();
+      if (!agentRuns) {
+        json(
+          res,
+          503,
+          agentErrorResponse(
+            AgentErrorCode.INTERNAL_ERROR,
+            "The session registry is not available",
+          ),
+        );
+        return;
+      }
       const result = await handleStartAgentSession(body, {
         sessionStore: this.sessionStore,
-        // biome-ignore lint/style/noNonNullAssertion: agentClient is set when agentConfig.enabled is true
-        agentClient: this.agentClient!,
+        agentClient: this.agentClient,
+        flowCatalogue: this.deps.flowCatalogue,
+        agentRuns,
+        conversationWriter: this.deps.conversationWriter ?? undefined,
         conversationsDir: this.cacheDir ? join(dirname(this.cacheDir), "conversations") : "",
         agentConfig: this.agentConfig,
         resolveProjectPath: (path) =>
@@ -3501,7 +4280,6 @@ export class SessionHandlers {
       }
       return;
     }
-    const body = await readBody(req);
     const { path: relativePath, provider: requestedProvider, systemPrompt: clientPrompt } = body;
 
     let idempotencyKey: string | undefined;
@@ -3600,7 +4378,9 @@ export class SessionHandlers {
         ...(includeSystemPrompt && { systemPrompt: systemPromptParts.join("\n") }),
         claudeFlags: this.claudeFlags,
         claudeExtraArgs: this.claudeExtraArgs,
-        ...(provider !== COPILOT_PROVIDER && this.deps.spawnFlagOverrides()),
+        ...(provider !== COPILOT_PROVIDER &&
+          provider !== GROK_BUILD_PROVIDER &&
+          this.deps.spawnFlagOverrides()),
       });
 
       this.sessionStore.addManaged(session);
@@ -3617,7 +4397,12 @@ export class SessionHandlers {
       // Live-v1 Copilot has no verified TUI readiness detector. The PTY is
       // attachable now (including its trust prompt); do not strand mobile on
       // a pending screen waiting for a session_ready event we cannot emit.
-      if (provider === COPILOT_PROVIDER) {
+      // Live-v1 Grok Build has no captured TUI readiness detector. The PTY is
+      // attachable now; do not strand mobile waiting for session_ready.
+      if (provider === COPILOT_PROVIDER || provider === GROK_BUILD_PROVIDER) {
+        if (provider === GROK_BUILD_PROVIDER) {
+          this.sessionWatchers.watchForGrokTranscript(session.id, resolvedPath);
+        }
         const started = this.sessionStore.get(session.id, this.deps.ptyAttachedIds()) ?? session;
         if (idempotencyKey) {
           this.idempotency.set(START_IDEMPOTENCY_SCOPE, idempotencyKey, {

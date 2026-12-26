@@ -35,6 +35,8 @@ const { connectToHost, hostSocketPath, listenForStreamers } = await import(
 const { RemoteSessionRunner } = await import("../src/pty-host/remote-session-runner");
 const { spawnDetachedHost } = await import("../src/pty-host/spawn-host");
 const { ptyHostLogPath } = await import("../src/lifecycle/constants");
+const { CodexAppServerRunner } = await import("../src/codex-app-server-runner");
+const { CodexPtyRunner } = await import("../src/codex-pty-runner");
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -82,6 +84,52 @@ describe("pty-host log file", () => {
     spawnDetachedHost(join(dir, "s.sock"), entry);
 
     await vi.waitFor(() => expect(existsSync(marker)).toBe(true));
+  });
+});
+
+describe("pty-host runner flags", () => {
+  it("passes the streamer's runner flags to the detached host", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tb-host-log-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    withEnv("THREADBASE_INSTALL_DIR", dir);
+    const marker = join(dir, "argv.json");
+    const entry = join(dir, "fake-entry.js");
+    writeFileSync(
+      entry,
+      `require("fs").writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)));`,
+    );
+
+    spawnDetachedHost(join(dir, "s.sock"), entry, { codexAppServer: true, claudeTurnHooks: false });
+
+    await vi.waitFor(() => expect(existsSync(marker)).toBe(true));
+    expect(JSON.parse(readFileSync(marker, "utf8"))).toEqual([
+      "pty-host",
+      "--socket",
+      join(dir, "s.sock"),
+      "--feature",
+      "codexAppServer=true",
+      "--feature",
+      "claudeTurnHooks=false",
+    ]);
+  });
+
+  it("builds the host's runners from the flags it was given", () => {
+    const runnersOf = (h: InstanceType<typeof SessionHost>) => (h as any).runner.runners;
+    const plain = new SessionHost({ idleSweepMs: 1_000_000, orphanSweepMs: 1_000_000 });
+    const flagged = new SessionHost({
+      idleSweepMs: 1_000_000,
+      orphanSweepMs: 1_000_000,
+      flags: { codexAppServer: true, claudeTurnHooks: true },
+    });
+    cleanups.push(
+      () => plain.dispose(),
+      () => flagged.dispose(),
+    );
+
+    expect(runnersOf(plain).get("codex-cli")).toBeInstanceOf(CodexPtyRunner);
+    expect(runnersOf(flagged).get("codex-cli")).toBeInstanceOf(CodexAppServerRunner);
+    expect(runnersOf(plain).get("claude-code").turnHooks).toBe(false);
+    expect(runnersOf(flagged).get("claude-code").turnHooks).toBe(true);
   });
 });
 

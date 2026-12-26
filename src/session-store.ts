@@ -2,6 +2,7 @@ import { createProgressDedupeLRU } from "./agent/dedupe";
 import { CLAUDE_CODE_PROVIDER, CODEX_CLI_PROVIDER } from "./providers";
 import type {
   DiscoveredProcess,
+  ExternalTurn,
   ManagedSession,
   SessionCursor,
   SessionListPage,
@@ -149,6 +150,31 @@ export class SessionStore {
     return [...this.discovered.values()].filter(
       (d) => d.conversationId == null || !this.ownsConversation(d.conversationId),
     );
+  }
+
+  /** Each external conversation's turn, from the process its session row is built from. */
+  externalTurns(): Map<string, ExternalTurn | null> {
+    const turns = new Map<string, ExternalTurn | null>();
+    for (const d of this.externalProcesses()) {
+      if (d.conversationId && !turns.has(d.conversationId)) {
+        turns.set(d.conversationId, toExternalTurn(d));
+      }
+    }
+    return turns;
+  }
+
+  /**
+   * The status of the managed session working on this conversation, only while
+   * it is running or waiting on the user. A stub with no process behind it
+   * reports nothing, as in `ownsConversation`.
+   */
+  liveManagedStatus(conversationId: string): "running" | "waiting_input" | undefined {
+    for (const s of this.managed.values()) {
+      if (isProcessless(s)) continue;
+      if (s.status !== "running" && s.status !== "waiting_input") continue;
+      if (s.id === conversationId || s.boundConversationId === conversationId) return s.status;
+    }
+    return undefined;
   }
 
   /** The outside process running this conversation, or null. */
@@ -530,7 +556,12 @@ function managedToResponse(
     }),
     ...(s.statusUpdatedAt != null && { statusUpdatedAt: s.statusUpdatedAt.toISOString() }),
     // Only a multi-agent session carries currentTurnId (null between turns).
-    ...(s.currentTurnId !== undefined && { multiAgent: true }),
+    // It is the turn lock itself, so a client can tell a turn is in flight
+    // even while a sign-off card holds the status at waiting_input.
+    ...(s.currentTurnId !== undefined && { multiAgent: true, currentTurnId: s.currentTurnId }),
+    ...(s.flow && { flow: s.flow }),
+    ...(s.step && { step: s.step }),
+    ...(s.ending && { ending: s.ending }),
     ...(s.filePath != null && { filePath: s.filePath }),
     ...(s.failureReason != null && { failureReason: s.failureReason }),
     ...(s.resumedFromConversationId != null && {
@@ -593,17 +624,20 @@ function discoveredToResponse(
     ...(lastActivityAt && { lastActivityAt: lastActivityAt.toISOString() }),
     ...(projectId != null && { projectId }),
     ...(sessionName && { sessionName }),
-    externalTurn: d.turnState
-      ? {
-          state: d.turnState.state,
-          updatedAt: d.turnState.updatedAt.toISOString(),
-          ...(d.turnState.observedAt && { observedAt: d.turnState.observedAt.toISOString() }),
-          source:
-            d.turnState.source ??
-            (d.provider === CODEX_CLI_PROVIDER ? "codex-rollout" : "claude-registry"),
-          confidence: "inferred",
-        }
-      : null,
+    externalTurn: toExternalTurn(d),
+  };
+}
+
+function toExternalTurn(d: DiscoveredProcess): ExternalTurn | null {
+  if (!d.turnState) return null;
+  return {
+    state: d.turnState.state,
+    updatedAt: d.turnState.updatedAt.toISOString(),
+    ...(d.turnState.observedAt && { observedAt: d.turnState.observedAt.toISOString() }),
+    source:
+      d.turnState.source ??
+      (d.provider === CODEX_CLI_PROVIDER ? "codex-rollout" : "claude-registry"),
+    confidence: "inferred",
   };
 }
 

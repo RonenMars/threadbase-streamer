@@ -87,6 +87,13 @@ describe("parseClaudeRegistryEntry", () => {
     ).toMatchObject({
       status: "shell",
     });
+    // Stopped on the user; the file also says what for, which is not read.
+    expect(
+      parseClaudeRegistryEntry(
+        registry({ status: "waiting", waitingFor: "input needed", statusUpdatedAt: at }),
+        PID,
+      ),
+    ).toMatchObject({ status: "waiting", statusUpdatedAt: at });
   });
 
   it("drops a status it does not recognise, or one with no usable timestamp", () => {
@@ -282,6 +289,7 @@ describe("resolveSessionIds", () => {
         throw new Error("codexTurn not stubbed");
       },
       codexScreen: async () => null,
+      cursor: async () => null,
       teammate: async () => null,
       ...overrides,
     };
@@ -560,6 +568,7 @@ describe("resolveSessionIds for a teammate", () => {
     codex: async () => null,
     codexTurn: async () => ({ state: "unknown", updatedAt: new Date(0), observedAt: new Date(0) }),
     codexScreen: async () => null,
+    cursor: async () => null,
     teammate: async () => null,
   };
 

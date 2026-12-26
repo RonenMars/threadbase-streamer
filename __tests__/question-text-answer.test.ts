@@ -2,12 +2,14 @@ import type { IncomingMessage, ServerResponse } from "http";
 import { Readable } from "stream";
 import { describe, expect, it } from "vitest";
 import { SessionHandlers, type SessionHandlersDeps } from "../src/api/handlers/sessions.handlers";
+import type { PromptRegistry } from "../src/services/prompts/promptRegistry";
 import type { AskQuestion, WSMessage } from "../src/types";
 
 // POST /answer for the two terminal-only rows of Claude Code's AskUserQuestion
 // menu (captured on 2.1.328, fixtures in __tests__/fixtures/ask-user-question):
 //
-//  - "Chat about this" is a plain row: DOWN×index then Enter.
+//  - "Chat about this" is a plain row: DOWN×index then Enter. Claude Code 2.1.345
+//    has no such row, and declines the question on Esc.
 //  - "Type something." is a live text field the moment the cursor lands on it.
 //    The text must not go in before the cursor is there, and the closing Enter
 //    must not share a write with the text (a raw CR inside a burst is read as
@@ -23,6 +25,7 @@ const SESSION = "s1";
 const TOOL_USE = "toolu_1";
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
+const ESC = "\x1b";
 
 const option = (label: string) => ({ label, description: "" });
 const colour: AskQuestion = {
@@ -44,8 +47,12 @@ interface FakePtyOptions {
   noMenu?: boolean;
   /** The menu is up but no row carries the `❯` cursor (a render the parser cannot read). */
   noCursorMark?: boolean;
+  /** Claude Code 2.1.345: no "Chat about this" row, and the cursor stops at the last one. */
+  noChatRow?: boolean;
   /** The menu closes as soon as the first key arrives (Esc at the host keyboard). */
   closeOnFirstKeys?: boolean;
+  /** The menu closes on its own after this many screen reads. */
+  closeAfterReads?: number;
   /** The field paints half the text at once and the rest 10 ms later. */
   slowText?: boolean;
   onKeys?: (keys: string) => void;
@@ -53,7 +60,9 @@ interface FakePtyOptions {
 
 function fakePty(o: FakePtyOptions = {}) {
   const real = ["Red", "Green", "Blue"];
-  const rows = [...real, "Type something.", "Chat about this"];
+  const rows = o.noChatRow
+    ? [...real, "Type something else"]
+    : [...real, "Type something.", "Chat about this"];
   const typeRow = real.length;
   const state = {
     cursor: o.startCursor ?? 0,
@@ -63,6 +72,7 @@ function fakePty(o: FakePtyOptions = {}) {
     textAtEnter: "",
   };
   let menuClosed = false;
+  let reads = 0;
   const calls: string[] = [];
   const painted = { cursor: state.cursor };
 
@@ -89,7 +99,11 @@ function fakePty(o: FakePtyOptions = {}) {
 
   const pty = {
     hasSession: () => true,
-    getOutputLines: async () => lines(),
+    isInputLocked: () => false,
+    getOutputLines: async () => {
+      if (o.closeAfterReads !== undefined && ++reads > o.closeAfterReads) menuClosed = true;
+      return lines();
+    },
     sendKeys: (_id: string, keys: string) => {
       calls.push(keys);
       o.onKeys?.(keys);
@@ -147,6 +161,7 @@ function harness(
     },
     ptyManager: fake.pty,
     textFieldTimeoutMs: options.timeoutMs ?? 400,
+    log: () => ({ info: () => {}, warn: () => {}, debug: () => {} }),
   };
   return {
     handlers: new SessionHandlers(deps as unknown as SessionHandlersDeps),
@@ -206,6 +221,63 @@ describe("POST /answer — 'Chat about this'", () => {
     const r = await answer(h, { [Q]: "Chat about this" });
     expect(r.status).toBe(200);
     expect(h.fake.calls).toEqual([`${DOWN.repeat(4)}\r`]);
+  });
+
+  it("a CLI without the row declines the question with Esc", async () => {
+    const h = harness({ noChatRow: true });
+    const r = await answer(h, { [Q]: "Chat about this" });
+    expect(r).toEqual({ status: 200, body: { ok: true } });
+    expect(h.fake.calls).toEqual([ESC]);
+    expect(h.pendingQuestions.has(SESSION)).toBe(false);
+  });
+
+  it("a CLI without the row still takes a real option", async () => {
+    const h = harness({ noChatRow: true });
+    const r = await answer(h, { [Q]: "Blue" });
+    expect(r.status).toBe(200);
+    expect(h.fake.calls).toEqual([`${DOWN.repeat(2)}\r`]);
+  });
+
+  // With no menu up, Esc would interrupt the turn.
+  it("never sends Esc when the menu closes between the two screen reads", async () => {
+    const h = harness({ noChatRow: true, closeAfterReads: 1 });
+    const r = await answer(h, { [Q]: "Chat about this" });
+    expect(r).toMatchObject({ status: 409, body: { reason: "question_gone" } });
+    expect(h.fake.calls).toEqual([]);
+  });
+
+  // The other route: the card offered the row, the screen may not have it.
+  it.each([
+    { noChatRow: true, keys: [ESC] },
+    { noChatRow: false, keys: [`${DOWN.repeat(4)}\r`] },
+  ])("POST /prompt/answer with noChatRow $noChatRow settles the prompt", async (c) => {
+    const h = harness({ noChatRow: c.noChatRow });
+    h.pendingQuestions.delete(SESSION);
+    h.handlers.handleLiveQuestion(SESSION, [
+      {
+        ...colour,
+        options: [...colour.options, option("Type something."), option("Chat about this")],
+      },
+    ]);
+    const { promptRegistry } = h.handlers as unknown as { promptRegistry: PromptRegistry };
+    const prompt = promptRegistry.openPrompts(SESSION)[0];
+    const { questionId, options } = prompt.questions[0];
+    const chat = options.find((o) => o.label === "Chat about this");
+    const body = {
+      promptId: prompt.promptId,
+      revision: prompt.revision,
+      responses: [{ questionId, optionIds: [chat?.optionId] }],
+      idempotencyKey: "k1",
+    };
+    const r = response();
+    await h.handlers.handlePromptAnswer(
+      SESSION,
+      Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage,
+      r.res,
+    );
+    expect(r.status(), JSON.stringify(r.body())).toBe(200);
+    expect(h.fake.calls).toEqual(c.keys);
+    expect(promptRegistry.get(prompt.promptId)?.state).toBe("resolved");
   });
 });
 
@@ -371,5 +443,59 @@ describe("POST /answer — free text for 'Type something.'", () => {
     const r = await answer(h, { [Q]: "Blue" });
     expect(r.status).toBe(200);
     expect(h.fake.calls).toEqual([`${DOWN.repeat(2)}\r`]);
+  });
+});
+
+// The same two rows through POST /prompt/answer, the route the app uses once it
+// has seen a prompt frame: allowOther opens them, and the keys are the legacy
+// route's, row for row.
+describe("POST /prompt/answer — the terminal's own rows", () => {
+  async function promptAnswer(h: Harness, response: Record<string, unknown>) {
+    // The harness seeds a prompt-less pending question; open it as the JSONL path does.
+    h.pendingQuestions.delete(SESSION);
+    h.handlers.handleJsonlQuestion(SESSION, TOOL_USE, [colour], "jsonl");
+    const registry = (h.handlers as unknown as { promptRegistry: PromptRegistry }).promptRegistry;
+    const prompt = registry.openPrompts(SESSION)[0];
+    const questionId = prompt.questions[0].questionId;
+    const body = {
+      promptId: prompt.promptId,
+      revision: prompt.revision,
+      responses: [{ questionId, ...response }],
+      idempotencyKey: "k1",
+    };
+    const r = response_();
+    await h.handlers.handlePromptAnswer(
+      SESSION,
+      Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage,
+      r.res,
+    );
+    return { status: r.status(), body: r.body(), registry, promptId: prompt.promptId };
+  }
+  const response_ = response;
+
+  it("text types into the field and settles the prompt", async () => {
+    const h = harness({ paintDelayMs: 50 });
+    const r = await promptAnswer(h, { text: "purple please" });
+    expect(r.status).toBe(200);
+    expect(h.fake.calls).toEqual([DOWN.repeat(3), "purple please", "\r"]);
+    expect(h.fake.state.cursorAtTextWrite).toBe(3);
+    expect(r.registry.get(r.promptId)?.state).toBe("resolved");
+    expect(h.pendingQuestions.has(SESSION)).toBe(false);
+  });
+
+  it("chatAbout presses the 'Chat about this' row", async () => {
+    const h = harness();
+    const r = await promptAnswer(h, { chatAbout: true });
+    expect(r.status).toBe(200);
+    expect(h.fake.calls).toEqual([`${DOWN.repeat(4)}\r`]);
+    expect(r.registry.get(r.promptId)?.state).toBe("resolved");
+  });
+
+  it("a field that never paints the text leaves the prompt open and presses no Enter", async () => {
+    const h = harness({ dropText: true, timeoutMs: 120 });
+    const r = await promptAnswer(h, { text: "lost" });
+    expect(r.status).not.toBe(200);
+    expect(h.fake.calls).not.toContain("\r");
+    expect(r.registry.get(r.promptId)?.state).toBe("open");
   });
 });

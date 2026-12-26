@@ -649,7 +649,11 @@ To pin one binary, set an absolute path in `server.yaml` and restart the streame
 cursor_executable: /absolute/path/to/cursor-agent
 ```
 
-`claude_executable` and `codex_executable` are the same knob for the other providers.
+`claude_executable`, `codex_executable` and `grok_build_executable` are the same knob for the other providers.
+
+A PATH `grok` that is `@vibe-kit/grok-cli` (Node, `--version` like `1.0.1`) is **not** Grok Build.
+Discovery skips shebang Node scripts and `grok-cli/dist` paths so an explicit `provider: "grok-build"` start does not spawn that CLI with Grok Build flags.
+Install or pin the native Grok Build binary (`grok 2.x … [unified]`).
 A missing key keeps automatic discovery.
 A relative path, a missing file, a non-executable file, or a path with arguments fails that provider with 503 `PROVIDER_EXECUTABLE_INVALID` and does not fall back to another binary.
 The value is the executable only.
@@ -678,7 +682,8 @@ Use the expanded absolute home path in a launchd plist; `~` and `$HOME` are not 
 
 **When:** A Codex session shows `waiting_input` (mobile: "Needs you", no loader, 0 messages) and the terminal's last line is `› <your prompt>`. The log has `codex.input.submit … waitedMs=16` and then `codex.submit_stale` 2 s later. One more Enter from `POST /api/sessions/:id/input` with `{"keys":"\r"}` submits it and Codex answers normally.
 **Cause:** Codex reads text and an Enter that arrive close together as one paste, and inserts that Enter as a newline instead of submitting. The compose box then holds the prompt and the cursor sits on a second line under it. Measured on codex-cli 0.168.0 through the API: an Enter written 0–5 ms after the text was lost 8 of 8 times, and 16 ms or more submitted every time on a fresh session. A long-lived session still lost the Enter at 16 ms twice, which was not reproduced, so the delay alone is not a guarantee.
-**Fix:** `writeSubmit` waits 100 ms (`CODEX_SUBMIT_DELAY_MS`) before the `\r`. If the 2 s stale watch still finds the submitted prompt in the compose box (`codexComposeHoldsText`: the last `›` line starts with it), `retrySwallowedEnter` writes one more `\r`, once per submit, on both the timer and the chunk-driven stale path. A key press (`sendKeys`) never gets the retry, so a draft typed by hand is not submitted. An Enter absorbed twice still ends in `submit-stale`.
+**Fix:** `writeSubmit` waits 100 ms (`CODEX_SUBMIT_DELAY_MS`) before the `\r`. If the 2 s stale watch still finds the submitted prompt in the compose box (`codexComposeHoldsText`: the last `›` line starts with it), `retrySwallowedEnter` writes one more `\r`, up to `CODEX_SUBMIT_MAX_RETRIES` (3) times per submit, one stale window apart, on both the timer and the chunk-driven stale path; each is logged as `codex.submit_retry` with its `attempt`. A key press (`sendKeys`) never gets the retry, so a draft typed by hand is not submitted. An Enter still absorbed after the last retry ends in `submit-stale`. A 15 KB prompt on 2026-12-15 once stayed in compose through the first retry with Codex painting nothing at all, which is why one retry is not enough; it did not reproduce in four later sessions.
+**A prompt taller than the screen (14 KB from the phone, 2026-12-04):** `/input` answered 200, the log shows `codex.input_write` with `byteLen: 14054`, the `\r` 102 ms later, and `codex.submit_stale` 2 s after that, with no `codex.submit_retry` line. The retry never fired because the PTY screen is 40 rows (`PTY_ROWS`) and the compose box was far taller: its first line had scrolled off, so the last `›` row showed a line from the middle of the prompt, and `codexComposeHoldsText` only compared that row with the prompt's first line. It now also matches any line of 12 or more characters (shorter lines are too weak a probe), so the retry runs. A streamer older than that fix still leaves such a prompt unsent. To recover, send any short input (`{"input":"go"}`): it is appended to the unsent text and its Enter submits the whole prompt. `POST /api/sessions/:id/raw-key` with `{"action":"enter"}` is refused with 409 `raw_key_stale` here, since it only passes while a prompt card is open.
 **Not this bug:** A session that is `waiting_input` before Codex has booted is the silent-boot case, where the prompt is typed before the TUI is in raw mode.
 
 ---
@@ -1475,7 +1480,7 @@ and install `pm2-logrotate` so no single log can grow unbounded.
 
 **Why rotation is not the fix here.** The supervisor holds the descriptor via `StandardOutPath`/`StandardErrorPath`. Renaming or unlinking the file leaves the daemon writing to an unlinked inode nobody can read while the visible file stays frozen at zero bytes — so log rotation *by rename*, which is what `newsyslog` and `logrotate` do by default, silently breaks logging instead of bounding it. Only truncation-in-place preserves the inode.
 
-**Why the cap runs at boot and only under `--prod`.** `truncate(2)` resets the inode size but not any open writer's seek offset, so emptying a live daemon's log leaves its next write landing at the old offset with the kernel filling `0..N` with NULs — the sparse-log symptom in `docs/BACKLOG.md`. At boot the process has written nothing, so its own fd is still at 0 and no gap can form. An ad-hoc `serve` logs to its terminal, so truncating prod's file from one would both destroy history and race the live daemon's offset.
+**Why the cap runs at boot and only under `--prod`.** `truncate(2)` resets the inode size but not any open writer's seek offset, so emptying a live daemon's log leaves its next write landing at the old offset with the kernel filling `0..N` with NULs — the sparse-log symptom fixed by [#259](https://github.com/RonenMars/threadbase-streamer/pull/259). At boot the process has written nothing, so its own fd is still at 0 and no gap can form. An ad-hoc `serve` logs to its terminal, so truncating prod's file from one would both destroy history and race the live daemon's offset.
 
 **Manual escape hatch:** `tb-streamer service logs --clear` truncates both files in place and kickstarts so the descriptors reopen at 0.
 

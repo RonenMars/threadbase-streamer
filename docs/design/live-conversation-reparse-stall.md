@@ -72,4 +72,6 @@ The detail handler already has a tail fallback for missing files (`getConversati
 
 ## Recommendation
 
+Tracked in [#516](https://github.com/RonenMars/threadbase-streamer/issues/516).
+
 Ship **A** now (stops the herd, in-repo, testable), file **B** upstream as the real durable fix.
