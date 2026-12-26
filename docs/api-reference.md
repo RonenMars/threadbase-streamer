@@ -11,6 +11,10 @@ With the `remoteMcp` flag on, the streamer also serves it at `POST /mcp`.
 | GET | `/api/sessions` | List active sessions; `?unfinishedIn=<folder>` lists that folder's multi-agent sessions whose latest run did not finish |
 | GET | `/api/sessions/:id` | Get a session |
 | POST | `/api/sessions/start` | Start a terminal session or [start a multi-agent session](#start-a-multi-agent-session) |
+| POST | `/api/run-requests` | [Request approval](#request-approval-for-a-run) before starting a run |
+| GET | `/api/run-requests` | List pending requests in `requests`, oldest first |
+| GET | `/api/run-requests/:requestId` | Read a request and its current status |
+| POST | `/api/run-requests/:requestId/answer` | Approve or refuse from a paired device |
 | POST | `/api/sessions/resume` | Resume a conversation |
 | POST | `/api/sessions/:id/input` | Send input |
 | GET | `/api/sessions/:id/run` | A multi-agent session's latest run: steps, attempt records, open card and ending, read from the worker, or the stored ending marked `stale: true` when the worker cannot answer (see [multi-agent-mode.md](multi-agent-mode.md)) |
@@ -63,3 +67,23 @@ If no worker can supply the catalogue, the streamer returns 503 `FLOWS_UNAVAILAB
 An invalid definition returns 400 `INVALID_FLOW_DEFINITION` with a `faults` array containing every fault's `path`, `code` and `message`.
 Neither rejection creates a session or reserves the retry key, so you can correct the request and reuse the key.
 The worker checks the definition again when the session starts.
+
+## Request approval for a run
+
+Send `projectPath`, `message`, `idempotencyKey` and exactly one of `flow` or `definition` to `POST /api/run-requests`.
+The same path rules, rate limit and flow validation apply as for a direct session start.
+Reads require `history:read`. Both writes require `session:control`.
+
+A new request returns `requestId`, `status: "awaiting_approval"`, the resolved project path, full message, flow name and version, and `expiresAt` in epoch milliseconds.
+A submitted definition includes the full steps with their kinds, roles and instructions.
+The streamer sends a fixed localized notification and broadcasts `run_request_changed` with the request ID so clients can fetch the details.
+No session starts until approval.
+
+A paired device sends `{"answer":"approve"}` or `{"answer":"refuse"}` to the answer route.
+The shared key and unauthenticated loopback cannot answer (403 `PAIRED_DEVICE_REQUIRED`).
+Approval rechecks the stored request and returns `started` with a session ID or `failed_to_start` with a code and reason.
+Refusal returns `refused`. Unanswered requests expire after 30 minutes, including time spent offline.
+
+Repeating a request with the same key returns its current state without a second notification.
+Changing the project, message or flow under that key returns 409 `IDEMPOTENCY_KEY_CONFLICT`.
+Use a new key after refusal, expiry or a failed start.

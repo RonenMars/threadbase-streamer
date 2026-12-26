@@ -23,6 +23,63 @@
         "total": { "type": "integer", "minimum": 0 }
       }
     },
+    "RunRequest": {
+      "type": "object",
+      "required": ["requestId", "status", "flow"],
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["awaiting_approval", "started", "refused", "expired", "failed_to_start"] },
+        "flow": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "type": "string" },
+            "version": { "type": ["string", "null"] }
+          }
+        },
+        "expiresAt": { "type": "integer" },
+        "projectPath": { "type": "string" },
+        "message": { "type": "string" },
+        "definition": {
+          "type": "object",
+          "required": ["name", "steps"],
+          "properties": {
+            "name": { "type": "string" },
+            "steps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "kind"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "kind": { "enum": ["agent", "check", "decision"] },
+                  "role": { "type": "string" },
+                  "instructions": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "sessionId": { "type": "string" },
+        "code": { "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "oneOf": [
+        { "properties": { "status": { "const": "awaiting_approval" } }, "required": ["expiresAt", "projectPath", "message"] },
+        { "properties": { "status": { "const": "started" } }, "required": ["sessionId"] },
+        { "properties": { "status": { "const": "failed_to_start" } }, "required": ["code", "reason"] },
+        { "properties": { "status": { "enum": ["refused", "expired"] } } }
+      ]
+    },
+    "RunRequestChanged": {
+      "type": "object",
+      "required": ["type", "requestId"],
+      "properties": {
+        "type": { "const": "run_request_changed" },
+        "requestId": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "ServerInfo": {
       "type": "object",
       "required": ["version", "machineName", "platform", "activeSessions"],

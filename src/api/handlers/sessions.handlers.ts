@@ -3111,6 +3111,7 @@ export class SessionHandlers {
   recoverAgentRuns(): void {
     const agentRuns = this.deps.agentRuns();
     if (!this.agentConfig.enabled || !agentRuns) return;
+    agentRuns.expireRequests();
     const ids = registerOpenRuns({
       sessionStore: this.sessionStore,
       agentRuns,
@@ -4237,9 +4238,36 @@ export class SessionHandlers {
     }
   }
 
+  allowSessionStart(req: IncomingMessage): boolean {
+    return this.deps.checkSessionStartRateLimit(rateLimitKey(req));
+  }
+
+  agentStartDeps() {
+    const agentRuns = this.deps.agentRuns();
+    if (!agentRuns) return null;
+    return {
+      sessionStore: this.sessionStore,
+      agentClient: this.agentClient,
+      flowCatalogue: this.deps.flowCatalogue,
+      agentRuns,
+      conversationWriter: this.deps.conversationWriter ?? undefined,
+      conversationsDir: this.cacheDir ? join(dirname(this.cacheDir), "conversations") : "",
+      agentConfig: this.agentConfig,
+      resolveProjectPath: (path: string) =>
+        this.browseRoot
+          ? resolveBrowsePath(this.browseRoot, path, this.deps.browseUnrestricted())
+          : Promise.reject(
+              new Error("File browsing not configured. Set browseRoot on the server."),
+            ),
+    };
+  }
+
+  announceSessionStart(req: IncomingMessage): void {
+    this.deps.broadcastOrUnicastSessionList(req);
+  }
+
   async handleStartSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const ip = rateLimitKey(req);
-    if (!this.deps.checkSessionStartRateLimit(ip)) {
+    if (!this.allowSessionStart(req)) {
       json(res, 429, {
         error: "Too many session start requests. Please wait before trying again.",
       });
@@ -4247,8 +4275,8 @@ export class SessionHandlers {
     }
     const body = await readBody(req);
     if (isAgentStartBody(body)) {
-      const agentRuns = this.deps.agentRuns();
-      if (!agentRuns) {
+      const startDeps = this.agentStartDeps();
+      if (!startDeps) {
         json(
           res,
           503,
@@ -4259,24 +4287,10 @@ export class SessionHandlers {
         );
         return;
       }
-      const result = await handleStartAgentSession(body, {
-        sessionStore: this.sessionStore,
-        agentClient: this.agentClient,
-        flowCatalogue: this.deps.flowCatalogue,
-        agentRuns,
-        conversationWriter: this.deps.conversationWriter ?? undefined,
-        conversationsDir: this.cacheDir ? join(dirname(this.cacheDir), "conversations") : "",
-        agentConfig: this.agentConfig,
-        resolveProjectPath: (path) =>
-          this.browseRoot
-            ? resolveBrowsePath(this.browseRoot, path, this.deps.browseUnrestricted())
-            : Promise.reject(
-                new Error("File browsing not configured. Set browseRoot on the server."),
-              ),
-      });
+      const result = await handleStartAgentSession(body, startDeps);
       json(res, result.status, result.body);
       if (result.status === 200) {
-        this.deps.broadcastOrUnicastSessionList(req);
+        this.announceSessionStart(req);
       }
       return;
     }
