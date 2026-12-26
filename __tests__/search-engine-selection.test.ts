@@ -209,6 +209,7 @@ describe("/api/search engine", () => {
 describe("loadSearchEngine", () => {
   let home: string;
   let originalHome: string | undefined;
+  let originalUserProfile: string | undefined;
   const load = async (yaml?: string) => {
     if (yaml !== undefined) writeFileSync(join(home, ".threadbase", "server.yaml"), yaml);
     vi.resetModules();
@@ -218,10 +219,14 @@ describe("loadSearchEngine", () => {
     home = mkdtempSync(join(tmpdir(), "tb-search-engine-"));
     mkdirSync(join(home, ".threadbase"));
     originalHome = process.env.HOME;
+    originalUserProfile = process.env.USERPROFILE;
     process.env.HOME = home;
+    process.env.USERPROFILE = home;
   });
   afterEach(() => {
     process.env.HOME = originalHome;
+    if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = originalUserProfile;
     rmSync(home, { recursive: true, force: true });
   });
 
