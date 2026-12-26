@@ -176,11 +176,18 @@ export class MuseRunner implements SessionRunner {
       ((cwd) => spawnAppServerTransport(resolveMuseExe(), cwd, ["serve"]));
     const transport = spawn(options.projectPath);
     const holder: { live?: Live } = {};
+    // Muse still talks while it shuts down, and nothing it says then may touch the ended session.
+    const current = () =>
+      holder.live && this.sessions.get(holder.live.id) === holder.live ? holder.live : undefined;
     const client = new JsonRpcClient(transport, {
-      onNotification: (method, params) =>
-        holder.live && this.onNotification(holder.live, method, params),
-      onServerRequest: (method, params, reply) =>
-        holder.live && this.onServerRequest(holder.live, method, params, reply),
+      onNotification: (method, params) => {
+        const s = current();
+        if (s) this.onNotification(s, method, params);
+      },
+      onServerRequest: (method, params, reply) => {
+        const s = current();
+        if (s) this.onServerRequest(s, method, params, reply);
+      },
       onClose: () => holder.live && this.end(holder.live, "process-exit"),
     });
     try {
@@ -329,6 +336,7 @@ export class MuseRunner implements SessionRunner {
     const emit = (e: SessionEvent) => this.options.onSessionEvent?.(s.id, e);
     switch (method) {
       case "turn/started":
+        this.interruptOpenTurn(s);
         s.turnId = params.turnId;
         s.failureReason = undefined;
         this.setStatus(s, "running");
@@ -336,10 +344,11 @@ export class MuseRunner implements SessionRunner {
         break;
       case "turn/completed": {
         const { turnId, terminal } = params;
+        this.dropCards(s, (c) => c.turnId === turnId);
+        if (turnId !== s.turnId) break; // already closed: its end must not settle the turn after it
         const failed = terminal === "failed";
         const error = failed ? (params.error?.message ?? params.reason) : undefined;
         s.turnId = null;
-        this.dropCards(s, (c) => c.turnId === turnId);
         if (error) s.failureReason = error;
         this.setStatus(s, "waiting_input");
         emit({
@@ -414,18 +423,19 @@ export class MuseRunner implements SessionRunner {
     this.options.onStatusChange?.(this.pub(s));
   }
 
+  /** Every turn_started gets one turn_completed, also when Muse reports no end for the turn. */
+  private interruptOpenTurn(s: Live): void {
+    if (!s.turnId) return;
+    const turnId = s.turnId;
+    this.dropCards(s, (c) => c.turnId === turnId);
+    this.options.onSessionEvent?.(s.id, { type: "turn_completed", turnId, status: "interrupted" });
+  }
+
   private end(s: Live, source: "process-exit" | "shutdown"): void {
     if (this.sessions.get(s.id) !== s) return;
     this.sessions.delete(s.id);
     this.dropCards(s, () => true);
-    // A session that ends mid-turn ends that turn too: every turn_started gets one turn_completed.
-    if (s.turnId) {
-      this.options.onSessionEvent?.(s.id, {
-        type: "turn_completed",
-        turnId: s.turnId,
-        status: "interrupted",
-      });
-    }
+    this.interruptOpenTurn(s);
     s.status = "idle";
     s.statusSource = source;
     s.statusUpdatedAt = new Date();

@@ -50,6 +50,8 @@ Muse reports a missing login only when a turn runs: the session starts, and the 
 ## Status
 
 `running` and `waiting_input` come only from `turn/started` and `turn/completed`, both `statusSource: "turn-signal"`.
+Every `turn_started` event gets exactly one `turn_completed`: a turn still open when the next one starts, or when the session ends, closes as `interrupted`, and an end that arrives for it afterwards is ignored.
+The `turnId` is Muse's own and is the `run_id` in the session log, so a reader that has only the log can match the turns (all 13 turns recorded on 1.5.5).
 `session/statusChanged` is ignored, because it reports `idle` while an approval is open.
 
 - **The turn ends later than the reply.** Muse finished a turn 4 to 17 seconds after the last message was on screen, so a client shows `running` for that long with the answer already there.

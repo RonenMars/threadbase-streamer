@@ -624,16 +624,53 @@ describe("MuseRunner endings", () => {
     ["Muse exits", (_r: MuseRunner, t: ScriptedTransport) => t.crash(1)],
     ["the session is held", (r: MuseRunner) => r.putOnHold(SESSION)],
   ])("ends the open turn once when %s", async (_name, end) => {
-    const { runner, transport, events } = build(new ScriptedTransport());
+    const { runner, transport, events, statuses, gates } = build(new ScriptedTransport());
     await runner.startFresh({ projectPath: project });
     transport.notify("turn/started", { turnId: "turn-1" });
     transport.notify("turn/completed", { turnId: "turn-1", terminal: "completed" });
     transport.notify("turn/started", { turnId: "turn-2" });
     end(runner, transport);
+    const after = statuses.length;
+    // Muse can still report on its way out.
+    transport.notify("turn/completed", { turnId: "turn-2", terminal: "cancelled" });
+    transport.notify("turn/started", { turnId: "turn-3" });
+    transport.ask("approval/request", approval());
+    expect(statuses).toHaveLength(after);
+    expect(gates).toEqual([]);
     expect(events.filter((e) => e.type === "turn_completed")).toEqual([
       { type: "turn_completed", turnId: "turn-1", status: "completed" },
       { type: "turn_completed", turnId: "turn-2", status: "interrupted" },
     ]);
+  });
+
+  it("closes a turn that is still open when the next one starts, and ignores its late end", async () => {
+    const { runner, transport, events, statuses } = build(new ScriptedTransport());
+    await runner.startFresh({ projectPath: project });
+    transport.notify("turn/started", { turnId: "turn-1" });
+    transport.notify("turn/started", { turnId: "turn-2" });
+    const before = statuses.length;
+    transport.notify("turn/completed", { turnId: "turn-1", terminal: "completed" });
+    expect(statuses).toHaveLength(before); // turn-2 is still running, so nothing has finished
+    transport.notify("turn/completed", { turnId: "turn-2", terminal: "completed" });
+    expect(events).toEqual([
+      { type: "turn_started", turnId: "turn-1" },
+      { type: "turn_completed", turnId: "turn-1", status: "interrupted" },
+      { type: "turn_started", turnId: "turn-2" },
+      { type: "turn_completed", turnId: "turn-2", status: "completed" },
+    ]);
+    expect(statuses.at(-1)?.status).toBe("waiting_input");
+  });
+
+  it("takes a turn's card down when the turn closes, whichever way it closes", async () => {
+    const { runner, transport, gates } = build(new ScriptedTransport());
+    await runner.startFresh({ projectPath: project });
+    transport.notify("turn/started", { turnId: "turn-1" });
+    transport.ask("approval/request", approval());
+    transport.notify("turn/started", { turnId: "turn-2" });
+    expect(gates).toEqual([expect.anything(), null]);
+    transport.ask("approval/request", approval()); // late, for the closed turn
+    transport.notify("turn/completed", { turnId: "turn-1", terminal: "cancelled" });
+    expect(gates).toEqual([expect.anything(), null, expect.anything(), null]);
   });
 
   it("holds a session on request", async () => {
