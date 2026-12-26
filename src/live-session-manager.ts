@@ -15,7 +15,7 @@ import {
   GROK_BUILD_PROVIDER,
   type ProviderName,
 } from "./providers";
-import type { HostHeartbeatState, HostTransport } from "./pty-host/protocol";
+import type { HostFeatures, HostHeartbeatState, HostTransport } from "./pty-host/protocol";
 import { RemoteSessionRunner } from "./pty-host/remote-session-runner";
 import { PTYManager } from "./pty-manager";
 import type { ReplayLines } from "./pty-shared";
@@ -46,6 +46,8 @@ export class LiveSessionManager {
   private runners: Map<ProviderName, SessionRunner>;
   private remoteRunner: RemoteSessionRunner | null = null;
   private options: PTYManagerOptions;
+  /** The flags this manager was built with; a pty-host reports them in `status`. */
+  readonly features: HostFeatures;
   private disposed = false;
   private remoteLostHandler: ((lost: ManagedSession[]) => void) | null = null;
 
@@ -54,6 +56,10 @@ export class LiveSessionManager {
     flags: { codexAppServer?: boolean; claudeTurnHooks?: boolean } = {},
   ) {
     this.options = options;
+    this.features = {
+      codexAppServer: flags.codexAppServer === true,
+      claudeTurnHooks: flags.claudeTurnHooks === true,
+    };
     this.runners = new Map<ProviderName, SessionRunner>([
       [CLAUDE_CODE_PROVIDER, new PTYManager(options, { claudeTurnHooks: flags.claudeTurnHooks })],
       [
@@ -67,7 +73,7 @@ export class LiveSessionManager {
   }
 
   async useRemoteRunner(transport: HostTransport): Promise<ManagedSession[]> {
-    const remote = await RemoteSessionRunner.connect(transport, this.options);
+    const remote = await RemoteSessionRunner.connect(transport, this.options, this.features);
     remote.onConnectionLost = this.remoteLostHandler;
     await Promise.all(
       remote.listSessions().map((session) => remote.hydrateInputHistory(session.id)),

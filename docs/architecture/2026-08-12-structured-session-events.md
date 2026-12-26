@@ -150,7 +150,7 @@ Sanitized server lines from those captures are the test fixtures (`__tests__/fix
 - `additionalPaths` are refused, and fork answers 501.
 - `sendKeys`, `sendRawKeys`, `resize` and terminal replay are no-ops or empty, since there is no terminal.
 - The idle reaper's activity stamp is fed by `onOutput`, which this runner never calls.
-- Under `ptyHost` the streamer passes the flag to the host it spawns; a host that survived a restart keeps the flags it was started with until it is replaced.
+- Under `ptyHost` the streamer passes the flag to the host it spawns; a host that survived a restart keeps the flags it was started with until it is replaced, and the streamer logs `pty_host.flags_mismatch` when they differ from its own.
 - The Codex rollout watcher binding and conversation line streaming were not exercised with this runner: the session id is the thread id, and the thread's rollout path is reported by the server but not yet used.
 - A second `turn/start` while a turn is running has not been probed.
 - tb-mobile does not consume `session_event` yet, and nothing was run against a live phone.
@@ -186,7 +186,7 @@ Captured from the interactive Claude Code 2.1.319 in a PTY, the way the streamer
 ### What is left
 
 - `agent_message` and deltas are not emitted for Claude (that needs a headless runner, see "Known limits").
-- Under `ptyHost` the streamer passes the flag to the host it spawns; a host that survived a restart keeps the flags it was started with until it is replaced.
+- Under `ptyHost` the streamer passes the flag to the host it spawns; a host that survived a restart keeps the flags it was started with until it is replaced, and the streamer logs `pty_host.flags_mismatch` when they differ from its own.
 - tb-mobile does not consume `session_event` yet.
 
 ## Costs

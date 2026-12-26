@@ -131,6 +131,17 @@ describe("pty-host runner flags", () => {
     expect(runnersOf(plain).get("claude-code").turnHooks).toBe(false);
     expect(runnersOf(flagged).get("claude-code").turnHooks).toBe(true);
   });
+
+  it("reports its flags in status, so a streamer can tell a host started with others", async () => {
+    const host = new SessionHost({
+      idleSweepMs: 1_000_000,
+      orphanSweepMs: 1_000_000,
+      flags: { claudeTurnHooks: true },
+    });
+    cleanups.push(() => host.dispose());
+    const status = await (host as any).handle(null, { id: 1, type: "status" });
+    expect(status.features).toEqual({ codexAppServer: false, claudeTurnHooks: true });
+  });
 });
 
 describe("pty-host events reach the log", () => {
