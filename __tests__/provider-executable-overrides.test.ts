@@ -28,6 +28,9 @@ const providers = [
   ["grok-build", "grok_build_executable", "resolveGrokBuildExe"],
 ] as const;
 
+// Muse runs over child_process, not node-pty, so the spawn assertions below do not see it.
+const muse = ["muse", "muse_executable", "resolveMuseExe"] as const;
+
 let root: string;
 let manager: LiveSessionManager | undefined;
 
@@ -72,15 +75,25 @@ it.each(providers)(
   },
 );
 
-it.each(providers)("refuses an invalid %s override before spawning", async (provider, key) => {
-  configure(key, join(root, "missing-cli"));
-  await expect(start(provider)).rejects.toMatchObject({
-    statusCode: 503,
-    code: "PROVIDER_EXECUTABLE_INVALID",
-    message: expect.stringContaining(key),
-  });
-  expect(spawn).not.toHaveBeenCalled();
+it("uses the muse override for discovery", async () => {
+  configure("muse_executable", process.execPath);
+  const platform = await import("../src/platform");
+  expect(platform.resolveMuseExe()).toBe(process.execPath);
+  expect(platform.locateProviderExe("muse")).toBe(process.execPath);
 });
+
+it.each([...providers, muse])(
+  "refuses an invalid %s override before spawning",
+  async (provider, key) => {
+    configure(key, join(root, "missing-cli"));
+    await expect(start(provider)).rejects.toMatchObject({
+      statusCode: 503,
+      code: "PROVIDER_EXECUTABLE_INVALID",
+      message: expect.stringContaining(key),
+    });
+    expect(spawn).not.toHaveBeenCalled();
+  },
+);
 
 it.each(["", "agent", "./agent", "~/bin/agent"])(
   "rejects a non-absolute override %j without consuming the next config line",

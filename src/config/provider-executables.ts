@@ -9,6 +9,7 @@ const CONFIG_KEYS: Record<ProviderName, string> = {
   copilot: "copilot_executable",
   cursor: "cursor_executable",
   "grok-build": "grok_build_executable",
+  muse: "muse_executable",
 };
 
 export class ProviderExecutableError extends Error {

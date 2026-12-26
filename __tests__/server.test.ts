@@ -3347,6 +3347,7 @@ describe("StreamerServer", () => {
         "copilot",
         "cursor",
         "grok-build",
+        "muse",
       ]);
 
       for (const p of body.providers) {

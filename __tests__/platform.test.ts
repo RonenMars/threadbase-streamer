@@ -21,7 +21,8 @@ vi.mock("fs", async () => {
       p === "/opt/homebrew/bin/codex" ||
       p === "/opt/homebrew/bin/agent" ||
       p === "/opt/homebrew/bin/copilot" ||
-      p === "/opt/homebrew/bin/grok",
+      p === "/opt/homebrew/bin/grok" ||
+      p === "/opt/homebrew/bin/muse",
   };
 });
 
@@ -62,6 +63,14 @@ describe("resolveGrokBuildExe (macOS fallback)", () => {
         "/Users/x/.nvm/versions/node/v24.15.0/lib/node_modules/@vibe-kit/grok-cli/dist/index.js",
       ),
     ).toBe(false);
+  });
+});
+
+describe("resolveMuseExe (macOS fallback)", () => {
+  it("finds the muse binary when which fails but the binary exists", async () => {
+    vi.resetModules();
+    const { resolveMuseExe } = await import("../src/platform");
+    expect(resolveMuseExe()).toBe("/opt/homebrew/bin/muse");
   });
 });
 

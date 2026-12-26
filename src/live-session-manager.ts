@@ -4,6 +4,7 @@ import { CodexPtyRunner } from "./codex-pty-runner";
 import { CopilotPtyRunner } from "./copilot-pty-runner";
 import { CursorPtyRunner } from "./cursor-pty-runner";
 import { GrokBuildPtyRunner } from "./grok-build-pty-runner";
+import { MuseRunner } from "./muse-runner";
 import { locateProviderExe } from "./platform";
 import { readGitBranch } from "./process-discovery";
 import {
@@ -13,6 +14,7 @@ import {
   CURSOR_PROVIDER,
   commandNameForProvider,
   GROK_BUILD_PROVIDER,
+  MUSE_PROVIDER,
   type ProviderName,
 } from "./providers";
 import type { HostFeatures, HostHeartbeatState, HostTransport } from "./pty-host/protocol";
@@ -69,6 +71,7 @@ export class LiveSessionManager {
       [CURSOR_PROVIDER, new CursorPtyRunner(options)],
       [COPILOT_PROVIDER, new CopilotPtyRunner(options)],
       [GROK_BUILD_PROVIDER, new GrokBuildPtyRunner(options)],
+      [MUSE_PROVIDER, new MuseRunner(options)],
     ]);
   }
 

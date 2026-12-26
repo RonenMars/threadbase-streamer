@@ -7,6 +7,7 @@ import {
   clearCodexExeCache,
   clearCopilotExeCache,
   clearCursorExeCache,
+  clearMuseExeCache,
 } from "../platform";
 import { permissionGateKey } from "../services/questions/detectPermissionGate";
 import { questionContentKey } from "../services/questions/detectQuestionFromScreen";
@@ -269,6 +270,7 @@ export class SessionHost {
         clearCodexExeCache();
         clearCopilotExeCache();
         clearCursorExeCache();
+        clearMuseExeCache();
         this.subscribers.add(transport);
         this.log.info("[pty-host] streamer subscribed", {
           event: "pty_host.streamer_subscribed",

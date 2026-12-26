@@ -5,6 +5,7 @@ import {
   CURSOR_PROVIDER,
   coerceProviderForRunner,
   GROK_BUILD_PROVIDER,
+  MUSE_PROVIDER,
 } from "../providers";
 import type { ManagedSession } from "../types";
 
@@ -52,6 +53,9 @@ export function handoffArgv(
         resumeId,
         ...(session.additionalPaths ?? []).flatMap((d) => ["--add-dir", d]),
       ];
+    // `muse resume` takes one directory; the extra ones have to be added again there.
+    case MUSE_PROVIDER:
+      return ["resume", resumeId, "--workspace", p];
     default:
       return [
         "--resume",
