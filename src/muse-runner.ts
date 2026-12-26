@@ -418,6 +418,14 @@ export class MuseRunner implements SessionRunner {
     if (this.sessions.get(s.id) !== s) return;
     this.sessions.delete(s.id);
     this.dropCards(s, () => true);
+    // A session that ends mid-turn ends that turn too: every turn_started gets one turn_completed.
+    if (s.turnId) {
+      this.options.onSessionEvent?.(s.id, {
+        type: "turn_completed",
+        turnId: s.turnId,
+        status: "interrupted",
+      });
+    }
     s.status = "idle";
     s.statusSource = source;
     s.statusUpdatedAt = new Date();

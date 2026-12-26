@@ -607,14 +607,33 @@ describe("MuseRunner endings", () => {
       (t: ScriptedTransport) => t.notify("session/closed", { reason: "idle" }),
     ],
   ])("goes idle when %s", async (_name, end) => {
-    const { runner, transport, statuses } = build(new ScriptedTransport());
+    const { runner, transport, statuses, events } = build(new ScriptedTransport());
     await runner.startFresh({ projectPath: project });
+    transport.notify("turn/started", { turnId: "turn-1" });
+    transport.notify("turn/completed", { turnId: "turn-1", terminal: "completed" });
     end(transport);
+    expect(events.filter((e) => e.type === "turn_completed")).toHaveLength(1);
     expect(statuses.at(-1)).toMatchObject({ status: "idle", statusSource: "process-exit" });
     expect(statuses.at(-1).completedAt).toBeInstanceOf(Date);
     expect(statuses.filter((s) => s.status === "idle")).toHaveLength(1);
     expect(runner.hasSession(SESSION)).toBe(false);
     if (_name !== "the process exits") expect(transport.killed).not.toBeNull();
+  });
+
+  it.each([
+    ["Muse exits", (_r: MuseRunner, t: ScriptedTransport) => t.crash(1)],
+    ["the session is held", (r: MuseRunner) => r.putOnHold(SESSION)],
+  ])("ends the open turn once when %s", async (_name, end) => {
+    const { runner, transport, events } = build(new ScriptedTransport());
+    await runner.startFresh({ projectPath: project });
+    transport.notify("turn/started", { turnId: "turn-1" });
+    transport.notify("turn/completed", { turnId: "turn-1", terminal: "completed" });
+    transport.notify("turn/started", { turnId: "turn-2" });
+    end(runner, transport);
+    expect(events.filter((e) => e.type === "turn_completed")).toEqual([
+      { type: "turn_completed", turnId: "turn-1", status: "completed" },
+      { type: "turn_completed", turnId: "turn-2", status: "interrupted" },
+    ]);
   });
 
   it("holds a session on request", async () => {
