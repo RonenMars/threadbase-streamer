@@ -1,3 +1,9 @@
+## [1.180.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.5...v1.180.0) (2026-12-26)
+
+### Features
+
+* **agent:** require paired-device approval for run requests ([#1499](https://github.com/RonenMars/threadbase-streamer/issues/1499)) ([ec2cf33](https://github.com/RonenMars/threadbase-streamer/commit/ec2cf3377906b176deea6917f2dab7599f9072a5))
+
 ## [1.179.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.4...v1.179.5) (2026-12-26)
 
 ### Bug Fixes
