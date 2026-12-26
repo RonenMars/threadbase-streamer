@@ -26,6 +26,7 @@ function build() {
     wsHub: { broadcast, broadcastToClients: vi.fn() },
     sessionSubscribers: new Map(),
     ptyAttachedIds: () => new Set([ID]),
+    lastAgentChunkAt: new Map(),
   } as unknown as LiveSessionWiringDeps;
   return { store, broadcast, options: createLiveSessionOptions(deps) };
 }
