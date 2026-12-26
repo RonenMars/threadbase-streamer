@@ -1,3 +1,9 @@
+## [1.180.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.180.0...v1.180.1) (2026-12-26)
+
+### Bug Fixes
+
+* **sessions:** pair every hook-opened turn_started with a turn_completed ([#1514](https://github.com/RonenMars/threadbase-streamer/issues/1514)) ([ee4a25e](https://github.com/RonenMars/threadbase-streamer/commit/ee4a25e7af26c21bda4b33607957805919aebb31)), closes [#535](https://github.com/RonenMars/threadbase-streamer/issues/535) [#535](https://github.com/RonenMars/threadbase-streamer/issues/535)
+
 ## [1.180.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.5...v1.180.0) (2026-12-26)
 
 ### Features
