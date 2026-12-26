@@ -2,6 +2,7 @@ import {
   type ConversationMeta,
   SEARCH_DOC_VERSION,
   type SearchDocument,
+  toMatchQuery,
 } from "@threadbase-sh/scanner";
 import type Database from "better-sqlite3";
 import { existsSync, readFileSync, statSync } from "fs";
@@ -21,6 +22,48 @@ const LOCK_WAIT_MS = 50;
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 60_000;
 const MIGRATION = "034_create_conversation_fts.sql";
+
+const HIT_OPEN = "\u0002";
+const HIT_CLOSE = "\u0003";
+
+export interface SearchQueryOptions {
+  query: string;
+  limit: number;
+  offset: number;
+  // Same meaning as the /api/search filters; `since`/`until` are epoch ms.
+  provider?: string;
+  projectPath?: string;
+  branch?: string;
+  since?: number;
+  until?: number;
+}
+
+export interface SearchHit {
+  id: string;
+  meta: ConversationMeta;
+  /** Higher is better. */
+  score: number;
+  /** One FTS snippet per body column, hit terms wrapped in control characters. Empty without a hit. */
+  snippets: { text: string; thinking: string; tools: string };
+}
+
+/** Turns an FTS snippet's control-character markers into offsets into the clean text. */
+export function parseFtsSnippet(raw: string): {
+  snippet: string;
+  highlights: Array<{ start: number; end: number }>;
+} {
+  let snippet = "";
+  let start = -1;
+  const highlights: Array<{ start: number; end: number }> = [];
+  for (const ch of raw) {
+    if (ch === HIT_OPEN) start = snippet.length;
+    else if (ch === HIT_CLOSE) {
+      if (start >= 0) highlights.push({ start, end: snippet.length });
+      start = -1;
+    } else snippet += ch;
+  }
+  return { snippet, highlights };
+}
 
 // Subagent and teammate transcripts are never returned by search.
 function isSearchable(meta: ConversationMeta): boolean {
@@ -87,6 +130,46 @@ export class SearchIndex {
          RETURNING doc_version AS version`,
       ),
       clearMarker: db.prepare("DELETE FROM conversation_fts_state"),
+      // Rank, filter and cut the page first; only the page's rows then pay for
+      // snippet(), which reads the stored text. The same visibility rule as the
+      // list: a deleted, subagent or known-empty conversation is never a hit.
+      query: db.prepare(
+        `WITH page AS (
+           SELECT f.rowid AS doc_id, m.id AS id, m.scanner_meta_json AS json, f.rank AS rank,
+                  count(*) OVER () AS total
+           FROM conversation_fts f
+           JOIN conversation_fts_docs d ON d.doc_id = f.rowid
+           JOIN conversation_meta m ON m.file_path = d.file_path
+           WHERE conversation_fts MATCH @match
+             AND m.deleted_at IS NULL AND m.is_subagent IS NOT 1 AND m.has_messages IS NOT 0
+             AND (@provider IS NULL OR m.provider = @provider)
+             AND (@projectPath IS NULL OR m.project_path = @projectPath)
+             AND (@branch IS NULL OR m.branch = @branch)
+             AND (@since IS NULL OR m.last_activity >= @since)
+             AND (@until IS NULL OR m.last_activity <= @until)
+           ORDER BY f.rank LIMIT @limit OFFSET @offset
+         )
+         SELECT p.id, p.json, p.rank, p.total,
+                snippet(conversation_fts, 0, char(2), char(3), '…', 16) AS text,
+                snippet(conversation_fts, 1, char(2), char(3), '…', 16) AS thinking,
+                snippet(conversation_fts, 2, char(2), char(3), '…', 16) AS tools
+         FROM page p JOIN conversation_fts ON conversation_fts.rowid = p.doc_id
+         WHERE conversation_fts MATCH @match
+         ORDER BY p.rank`,
+      ),
+      queryTotal: db.prepare(
+        `SELECT count(*) AS total
+         FROM conversation_fts f
+         JOIN conversation_fts_docs d ON d.doc_id = f.rowid
+         JOIN conversation_meta m ON m.file_path = d.file_path
+         WHERE conversation_fts MATCH @match
+           AND m.deleted_at IS NULL AND m.is_subagent IS NOT 1 AND m.has_messages IS NOT 0
+           AND (@provider IS NULL OR m.provider = @provider)
+           AND (@projectPath IS NULL OR m.project_path = @projectPath)
+           AND (@branch IS NULL OR m.branch = @branch)
+           AND (@since IS NULL OR m.last_activity >= @since)
+           AND (@until IS NULL OR m.last_activity <= @until)`,
+      ),
     };
     this.writeBatch = db.transaction((batch: Array<[string, PendingDoc | null]>) => {
       for (const [path, entry] of batch) this.writeOne(path, entry);
@@ -98,6 +181,54 @@ export class SearchIndex {
   /** Every searchable conversation has a document, so search can rely on the index. */
   get ready(): boolean {
     return !this.stopped && this.markerVersion >= SEARCH_DOC_VERSION;
+  }
+
+  /**
+   * Ranked, filtered, paged search over the index. Null when the index is not
+   * complete, so the caller can answer from the in-memory engine; a query that
+   * throws is the caller's to catch for the same reason.
+   */
+  query(opts: SearchQueryOptions): { hits: SearchHit[]; total: number } | null {
+    if (!this.ready) return null;
+    const match = toMatchQuery(opts.query);
+    if (!match) return { hits: [], total: 0 };
+    const params = {
+      match,
+      provider: opts.provider ?? null,
+      projectPath: opts.projectPath ?? null,
+      branch: opts.branch ?? null,
+      since: opts.since ?? null,
+      until: opts.until ?? null,
+    };
+    const rows = this.stmts.query.all({
+      ...params,
+      limit: opts.limit,
+      offset: opts.offset,
+    }) as Array<{
+      id: string;
+      json: string | null;
+      rank: number;
+      total: number;
+      text: string;
+      thinking: string;
+      tools: string;
+    }>;
+    const hits = rows.flatMap((r) => {
+      if (!r.json) return [];
+      return [
+        {
+          id: r.id,
+          meta: JSON.parse(r.json) as ConversationMeta,
+          score: -r.rank,
+          snippets: { text: r.text, thinking: r.thinking, tools: r.tools },
+        },
+      ];
+    });
+    // A page past the end has no row to carry the count.
+    const total =
+      rows[0]?.total ??
+      (opts.offset > 0 ? (this.stmts.queryTotal.get(params) as { total: number }).total : 0);
+    return { hits, total };
   }
 
   /**

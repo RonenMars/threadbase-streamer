@@ -208,6 +208,7 @@ import type {
   AskQuestion,
   DiscoveredProcess,
   ManagedSession,
+  SearchEngine,
   ServerConfig,
   ServerWarmingUpResponse,
   ServerWarmupState,
@@ -510,6 +511,7 @@ export class StreamerServer {
   private sessionStartAttempts = new Map<string, number[]>();
   private sessionInputAttempts = new Map<string, number[]>();
   private ptyGracePeriodMs: number;
+  private searchEngine: SearchEngine;
   // Resolved once at boot; 0 = the idle reaper never holds a session.
   private idleReapAfterMs = resolveIdleReapAfterMs();
   private defaultSystemPrompt: string;
@@ -679,6 +681,7 @@ export class StreamerServer {
     ];
     this.grokRoots = config.grokRoots ?? defaultGrokRoots();
     this.ptyGracePeriodMs = config.ptyGracePeriodMs ?? DEFAULT_PTY_GRACE_PERIOD_MS;
+    this.searchEngine = config.searchEngine ?? "auto";
     this.defaultSystemPrompt = config.defaultSystemPrompt ?? DEFAULT_SYSTEM_PROMPT;
     // env > CLI > server.yaml > registry default, then the legacy explicit
     // field on top (see ServerConfig.codexSystemPromptEnabled).
@@ -994,6 +997,7 @@ export class StreamerServer {
     this.conversationHandlers = new ConversationHandlers({
       clientMessageIds: this.clientMessageIds,
       includeSubagentSessions: () => this.featureFlags.subagentSessions,
+      searchEngine: () => this.searchEngine,
       scannerManager: this.scannerManager,
       sessionStore: this.sessionStore,
       ptyManager: this.ptyManager,

@@ -5,6 +5,7 @@ import {
   applySort,
   type Conversation,
   type ConversationMeta,
+  generateMatches,
   type SearchMatch,
   type SortOrder,
   search,
@@ -38,6 +39,7 @@ import {
 } from "../../services/conversations/inheritedHistory";
 import { readSubagentInfo } from "../../services/conversations/subagentInfo";
 import { deriveProjectChatTitle } from "../../services/projectChats/deriveProjectChatTitle";
+import { parseFtsSnippet, type SearchHit } from "../../services/search/search-index";
 import {
   applyFilters,
   MAX_QUERY_LENGTH,
@@ -49,7 +51,7 @@ import {
 import type { ClientMessageIds } from "../../services/sessions/clientMessageIds";
 import type { SessionStore } from "../../session-store";
 import { TRANSCRIPT_WATCH_DEADLINE_MS } from "../../session-watchers";
-import type { ManagedSession, ServerWarmupState } from "../../types";
+import type { ManagedSession, SearchEngine, ServerWarmupState } from "../../types";
 import { canonicalizeProjectPath } from "../../utils/canonicalizeProjectPath";
 import { toolResultText } from "../../utils/claudeShapedLine";
 import {
@@ -174,6 +176,8 @@ export type ConversationHandlersDeps = {
   /** Ids clients sent with their input, by transcript uuid (clientMessageIds.ts). */
   clientMessageIds?: ClientMessageIds;
   includeSubagentSessions?: () => boolean;
+  /** `search_engine` in server.yaml; absent means `auto`. */
+  searchEngine?: () => SearchEngine;
   scannerManager: ScannerManager;
   sessionStore: SessionStore;
   ptyManager: LiveSessionManager;
@@ -2121,6 +2125,47 @@ export class ConversationHandlers {
     const { q, limit, offset, filters } = parsed;
     const startedAt = Date.now();
 
+    const engine = this.deps.searchEngine?.() ?? "auto";
+    if (engine !== "memory") {
+      let reason = "index_not_ready";
+      try {
+        const answer = this.cache?.searchIndex.query({
+          query: q,
+          limit,
+          offset,
+          ...filters,
+        });
+        if (answer) {
+          const items = answer.hits.map((hit) => this.adaptSearchResult(this.ftsResult(hit, q)));
+          this.deps.log().info("search", { event: "search.engine", engine: "fts" });
+          await this.sendSearch(res, startedAt, items, {
+            total: answer.total,
+            offset,
+            hasMore: offset + items.length < answer.total,
+          });
+          return;
+        }
+      } catch (err) {
+        reason = "query_failed";
+        this.deps.log().warn("search", {
+          event: "search.fts_failed",
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      if (engine === "fts") {
+        json(res, 503, {
+          error: "The search index is not available",
+          code: "SEARCH_INDEX_UNAVAILABLE",
+        });
+        return;
+      }
+      this.deps.log().info("search", { event: "search.engine", engine: "memory", reason });
+    } else {
+      this.deps
+        .log()
+        .info("search", { event: "search.engine", engine: "memory", reason: "setting" });
+    }
+
     const scanner = await this.scannerManager.get();
     const results = await search(
       q,
@@ -2141,7 +2186,16 @@ export class ConversationHandlers {
       const meta = this.publicScannerMeta(r.meta);
       return meta ? [{ ...r, meta }] : [];
     });
-    const adapted = publicResults.map((r: any) => ({
+    const adapted = publicResults.map((r: any) => this.adaptSearchResult(r));
+
+    const visible = adapted.filter((r) => this.cache?.isVisible(r.id) ?? true);
+    const page = paginate(applyFilters(visible, filters), offset, limit);
+    await this.sendSearch(res, startedAt, page.items, page);
+  }
+
+  /** One search result in the response shape, from either engine's `{ meta, score, matches }`. */
+  private adaptSearchResult(r: { meta: ConversationMeta; score: number; matches?: SearchMatch[] }) {
+    return {
       // Use sessionId so the id matches /api/conversations and resolves via
       // findConversationByUuid — a client can round-trip a search result into
       // GET /api/conversations/:id or the search-target QUERY. The old
@@ -2172,15 +2226,41 @@ export class ConversationHandlers {
             highlights: m.highlights,
           }))
         : [],
-    }));
+    };
+  }
 
-    const visible = adapted.filter((r) => this.cache?.isVisible(r.id) ?? true);
-    const page = paginate(applyFilters(visible, filters), offset, limit);
+  /**
+   * An index hit as the scanner would have returned it: the first body column
+   * with a hit becomes the `content` match, then the metadata matches. A hit
+   * only in a metadata column has no snippet, so `matches` falls back to the
+   * metadata matches, and `generateMatches` ends on the preview: never empty.
+   */
+  private ftsResult(hit: SearchHit, q: string) {
+    const { meta } = hit;
+    const raw = [hit.snippets.text, hit.snippets.thinking, hit.snippets.tools].find((snippet) =>
+      snippet.includes("\u0002"),
+    );
+    const metadata = generateMatches(meta, q);
+    const matches: SearchMatch[] = raw
+      ? [
+          { field: "content", ...parseFtsSnippet(raw) },
+          ...metadata.filter((m) => m.field !== "preview"),
+        ]
+      : metadata;
+    return { meta, score: hit.score, matches };
+  }
+
+  private async sendSearch(
+    res: ServerResponse,
+    startedAt: number,
+    items: Array<{ id: string }>,
+    page: { total: number; offset: number; hasMore: boolean },
+  ): Promise<void> {
     // Same non-blocking read as the single view: a cold process scan must not
     // hold a search response, and an untagged row is the safe fallback.
     const external = await this.externalConversationIds(false);
     json(res, 200, {
-      conversations: page.items.map((r) => ({ ...r, ...this.liveTag(external, r.id) })),
+      conversations: items.map((r) => ({ ...r, ...this.liveTag(external, r.id) })),
       hasMore: page.hasMore,
       offset: page.offset,
       total: page.total,

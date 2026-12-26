@@ -932,6 +932,13 @@ export interface ServerConfig {
   // dependent cache writes are skipped, so /api/conversations serves an empty
   // cache rather than throwing.
   skipStartupWarmup?: boolean;
+  /**
+   * Which engine answers `/api/search`: `auto` reads the full-text index once it
+   * is complete and the in-memory engine until then or when a query throws;
+   * `fts` never falls back (503 while the index is unavailable); `memory` never
+   * reads the index. `search_engine:` in server.yaml; default `auto`.
+   */
+  searchEngine?: SearchEngine;
   ptyGracePeriodMs?: number; // ms to wait after WS disconnect before killing PTY (default 270000, 4.5 minutes); 0 disables the auto-hold timer (explicit hold_session still works)
   /**
    * Re-start interrupted sessions at boot instead of listing them for the user
@@ -1147,3 +1154,6 @@ export interface SessionRunner {
   listSessions(): ManagedSession[];
   dispose(): void;
 }
+
+export const SEARCH_ENGINES = ["auto", "fts", "memory"] as const;
+export type SearchEngine = (typeof SEARCH_ENGINES)[number];
