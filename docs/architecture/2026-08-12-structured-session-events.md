@@ -166,6 +166,7 @@ Captured from the interactive Claude Code 2.1.319 in a PTY, the way the streamer
 - The transcript's interrupt line for the open `prompt_id` emits `turn_completed { status: "interrupted" }` and settles the session as `turn-signal` (`transcript:interrupted`). A bare Esc sent through the streamer also releases the hold, so the marker settles the turn when the transcript line is late or missed.
 - Claude's on-screen interrupt line releases the hold too, which covers an Esc or Ctrl+C typed into a terminal attached outside the streamer. Live on 2.1.319 with no transcript feed, that turn settled 0.6 s after the key and stayed `running` without this. Only the chunk is checked, not the viewport, so an older interrupt line repainted in a later turn's full redraw would release that turn's hold early, back to the marker guess.
 - The first signal to end a turn wins.
+- Every `turn_started` gets exactly one `turn_completed`. A turn still open when the next `UserPromptSubmit` arrives, or when the session is killed or exits, ends as `interrupted` (an Esc the screen settled leaves no transcript line to report it). A `Stop` or interrupt line for a turn already ended emits nothing.
 
 ### What is left
 

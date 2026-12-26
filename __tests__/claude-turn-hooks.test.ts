@@ -363,6 +363,64 @@ describe("Claude turn boundaries from hooks", () => {
   });
 });
 
+describe("every hook-opened turn gets exactly one turn_completed", () => {
+  const proc = (mgr: PTYManager, id: string) => (mgr as any).sessions.get(id).process;
+  const A = promptId(INTERRUPTED_UPS);
+
+  it("a turn the screen settled, with no interrupt line, ends as interrupted at the next prompt", async () => {
+    const { mgr, id, events, hook, statuses } = await bootWaiting();
+    hook(INTERRUPTED_UPS);
+    await vi.waitFor(() => expect(statuses()).toEqual([["running", "turn-signal"]]));
+    proc(mgr, id)._emit("data", INTERRUPT_SCREEN);
+    proc(mgr, id)._emit("data", MARKER_CHUNK);
+    await vi.waitFor(() => expect(statuses().at(-1)?.[0]).toBe("waiting_input"));
+    expect(events).toHaveLength(1);
+    hook(UPS);
+    await vi.waitFor(() => expect(events).toHaveLength(3));
+    expect(events).toEqual([
+      { type: "turn_started", turnId: A },
+      { type: "turn_completed", turnId: A, status: "interrupted" },
+      { type: "turn_started", turnId: promptId(UPS) },
+    ]);
+    mgr.dispose();
+  });
+
+  it("a turn already ended by its interrupt line is not ended again", async () => {
+    const { mgr, id, events, hook, statuses } = await bootWaiting();
+    hook(INTERRUPTED_UPS);
+    await vi.waitFor(() => expect(statuses()).toEqual([["running", "turn-signal"]]));
+    mgr.settleFromTranscript(id, [interruptLineFor(A)]);
+    hook(UPS);
+    await vi.waitFor(() => expect(events).toHaveLength(3));
+    await sleep(300);
+    expect(events.map((e) => e.type)).toEqual(["turn_started", "turn_completed", "turn_started"]);
+    mgr.dispose();
+  });
+
+  it("a turn Stop ended is not ended again by the next prompt", async () => {
+    const { mgr, events, hook } = await bootWaiting();
+    hook(UPS, STOP);
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    hook(FAIL_UPS);
+    await vi.waitFor(() => expect(events).toHaveLength(3));
+    await sleep(300);
+    expect(events.map((e) => e.type)).toEqual(["turn_started", "turn_completed", "turn_started"]);
+    mgr.dispose();
+  });
+
+  it("a session that ends mid-turn ends the turn as interrupted", async () => {
+    const { mgr, id, events, hook } = await bootWaiting();
+    hook(INTERRUPTED_UPS);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    mgr.putOnHold(id);
+    expect(events).toEqual([
+      { type: "turn_started", turnId: A },
+      { type: "turn_completed", turnId: A, status: "interrupted" },
+    ]);
+    mgr.dispose();
+  });
+});
+
 describe("a hook-opened turn holds off the screen-marker guess", () => {
   const proc = (mgr: PTYManager, id: string) => (mgr as any).sessions.get(id).process;
 
