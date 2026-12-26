@@ -91,6 +91,8 @@ Worked example: `cursor` live runner is PR #892 (shipped as `cursor-cli`; the wi
 
 `grok-build` is a separate live runner (`GrokBuildPtyRunner`, CLI `grok`). Do not reuse Cursor `--workspace`/`--trust` or Cursor transcript watching. History (`GROK_HOME`, default `~/.grok`) is indexed by `@threadbase-sh/scanner` `^0.30.1`; see [grok-build.md](grok-build.md).
 
+`muse` has no PTY: `MuseRunner` drives `muse serve` over JSON-RPC, like the Codex app-server runner. Copy it, not a PTY runner, when a CLI offers a structured protocol. Its history is not indexed yet; see [muse.md](muse.md).
+
 `copilot` follows the same path: scanner `CopilotProvider` + streamer `copilotRoots`, default `$COPILOT_HOME/session-state` (`~/.copilot/session-state`). Lines are `{ type, data, id, timestamp, parentId }` in `<root>/<sessionId>/events.jsonl`; `user.message` and `assistant.message` are the only chat events, and the classifier recognises the file by that path.
 
 ### 7. Verify

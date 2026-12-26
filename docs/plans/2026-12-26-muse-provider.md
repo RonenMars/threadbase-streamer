@@ -1,13 +1,13 @@
 # Muse Code as a streamer provider — plan
 
 **Date:** 2026-12-26.
-**Status:** proposal, nothing implemented.
+**Shipped contract:** [muse.md](../compatibility/muse.md). Where the build changed the design, the section below says so.
 **Repos:** tb-streamer (this plan), then tb-mobile (a provider chip), then tb-scanner (history).
 
 Searched before writing: `muse` in `src/`, `docs/` and `__tests__/` of this repo (no hits, while `grok-build` hits), and issues and PRs matching "muse" in the streamer, mobile, scanner and umbrella repos (none).
 
 Code references are to `main` at `46a23d1e`.
-Muse facts were measured on Muse Code 1.5.5 for macOS against a scripted model, unless a line says otherwise.
+Muse facts were measured on Muse Code 1.5.5 for macOS against a scripted model first, and then with a real account.
 §9 lists what was not tested.
 
 ---
@@ -79,35 +79,39 @@ Fork with extra folders is untested, and fork is out of scope.
 
 ## 4. The runner
 
-New files: `src/muse-runner.ts` and `src/muse-client.ts`.
+New file: `src/muse-runner.ts`.
 
 ### 4.1 Client
 
-Copy the shape of `src/codex-app-server-client.ts`, with two differences that matter:
+Reuse `src/codex-app-server-client.ts`, with two additive changes:
 
-- **Server requests get a handler.** The Codex client answers every server request with error -32601. Muse sends approvals and questions as server requests as well as notifications, so ours must hand them to the runner.
-- **Errors keep their code.** The Codex client rejects with a bare message. We need the code to recognise `-32021 sessionInUse`.
+- **Server requests get a handler.** Without one the client still answers every server request with error -32601, as Codex needs. Muse sends approvals and questions as server requests, so its runner takes them and acknowledges each before acting.
+- **Errors keep their code.** We need it to recognise `-32021 sessionInUse`.
+
+The first draft planned a separate `src/muse-client.ts`; the two would have been the same file apart from these lines.
 
 Every command carries a `commandId`, also a UUIDv7.
-No v7 helper exists in `src/`, so add a small one.
-
-Do not refactor the Codex client into a shared base in this change.
-Merge them later if a third stdio JSON-RPC provider appears.
+No v7 helper existed in `src/`, so the runner has a small one.
 
 ### 4.2 Start and resume
 
 1. Spawn `muse serve` in the project directory, then `initialize` and `initialized`.
-2. `session/start` with our id, `workspaceRoots: [projectPath, ...additionalPaths]` and permission profile `:ask-me`; or `session/resume` with the id.
+2. `session/start` with our id, `workspaceRoots: [projectPath, ...additionalPaths]` as canonical paths (Muse refuses a symlinked or missing folder) and permission profile `:ask-me`; or `session/resume` with the id.
 3. Settle on `waiting_input` with `statusSource: "thread-ready"`, which sends no push.
 
 `:ask-me` has to be explicit.
-Muse's default profile, `:auto-review`, decides by itself and never raises an approval, so the phone would never see one.
+Muse's default profile, `:auto-review`, lets a model judge decide, so most approvals would never reach the phone.
+
+`--trust-workspace` is not passed: trusting a folder's own Muse configuration is the user's decision, made in Muse.
 
 ### 4.3 Status
 
 - `turn/started` → `running`, `statusSource: "turn-signal"`.
 - `turn/completed` → `waiting_input`, `statusSource: "turn-signal"`, whether it completed, failed or was cancelled.
 - Process exit → `idle`.
+
+`turn/completed` came 4 to 17 seconds after the last message, so a client shows `running` for that long with the answer already on screen.
+Nothing earlier in the protocol says the turn is over, and guessing is what this runner avoids.
 
 **Never use `session/statusChanged` to end a turn.**
 It reports `idle` while an approval is open, which would send "finished" while Muse is waiting on the user.
@@ -127,10 +131,11 @@ The existing card path carries this with no new route, host verb or protocol cha
 
 1. Muse sends `approval/request`. The runner calls `onPermissionChange` with one option per choice, using Muse's label and an opaque `answerKeys` token.
 2. The user taps. `/answer` calls `sendKeys(sessionId, answerKeys)`, which already crosses the pty-host.
-3. The runner's `sendKeys` matches the token to the open card and sends `approval/decide`. Any string that does not match the open card is dropped.
+3. The runner's `sendKeys` matches the token to the open card and sends `approval/decide`. A token that is not on the open card is refused.
 
-The token contains the approval id and its `currentRequirementId`.
-An approval can have several stages (`approval/updated`), and a tap meant for the first must not approve the second.
+The token is a per-session counter, valid only for the card on screen.
+A chained command is approved step by step, and a tap meant for the first must not approve the second.
+Muse sends a new `approval/request` for each step that needs an answer. `approval/updated` only reports the step just decided; the first build made a card of it and asked every question twice.
 
 `runnerOwnsGates()` in `src/api/handlers/sessions.handlers.ts` must include `muse`.
 Without it the handler looks for the card on a screen that does not exist and refuses every answer as closed.
@@ -174,31 +179,33 @@ The runner lives in the host like every other one, so sessions survive a deploy.
 The phone reads chat from the file tail, not from runner events, so the log file is the single source for both the live stream and the refetch.
 Building live lines from MSP messages and refetched lines from the file would number the same conversation two ways.
 
-- **Binding.** The id is known and the file exists at start, so this is a lookup, not a race. Follow the Grok binding in `src/session-watchers.ts`. A UUIDv7 holds its creation time, so look in that day's folder and the days either side instead of walking the tree.
+- **Binding.** The id is known and the file exists at start, so this is a lookup, not a race. The existing file watcher is bound to it directly. A UUIDv7 holds its creation time, so look in that day's folder and the days either side instead of walking the tree.
 - **Live lines.** New `src/utils/museConversationLine.ts` returns `message`, `ignored` or `unknown`, and `toClientConversationLines` uses it.
-- **Refetch.** `src/conversation-cache.ts` and `src/services/conversations/classification.ts` pick a parser by provider. Add a Muse branch to both, using one local parser until the scanner exports one.
+- **Refetch.** The log is found by id and read with the same parser, in an early branch of `findConversationByUuid` (`conversations.handlers.ts`). The cache and its classifier stay as they are until the scanner knows Muse.
 - **Resume lookup.** The registry row is enough to find the workspace, as with Copilot (`src/server.ts`, near `grokHistoryPath`).
 
-Records that become messages: `runtime.user_intent.accepted` or `run/started` for the user, and `run/assistant_message_committed` for the assistant.
-Tool calls and results are `ignored` in v1.
-Line 0 has a different shape (`retained_frame`) and is also `ignored`.
+The user's text comes from `runtime.user_intent.accepted` only; `run/started` repeats it.
+Replies, tool calls and tool results are shown, in the shapes the other providers use.
+Lines with a different shape (`retained_frame`, `retained_marker`) hold session setup and are `ignored`.
+The folder follows `XDG_DATA_HOME` when it is set.
 
 The log format is not documented by Meta, so an unrecognised record must be reported as `unknown`, never dropped.
 
 ## 6. Files
 
-New: `src/muse-runner.ts`, `src/muse-client.ts`, `src/utils/museConversationLine.ts`, `docs/compatibility/muse.md`.
+New: `src/muse-runner.ts`, `src/utils/museConversationLine.ts`, `docs/compatibility/muse.md`.
 
 Changed, following the list PR #1484 touched for Grok Build:
 
 - Name and binary: `src/providers.ts`, `src/platform.ts`, `src/config/provider-executables.ts`.
 - Capabilities and health: `src/services/providers/capabilities.ts`, `providerHealth.ts`.
-- Sessions: `src/live-session-manager.ts`, `src/session-watchers.ts`, `src/server.ts`, `src/api/handlers/sessions.handlers.ts`.
-- Transcript: `src/conversation-cache.ts`, `src/services/conversations/classification.ts`, `src/utils/codexConversationLine.ts`.
+- Sessions: `src/live-session-manager.ts`, `src/server-wiring.ts`, `src/server.ts`, `src/api/handlers/sessions.handlers.ts`.
+- Client: `src/codex-app-server-client.ts`.
+- Transcript: `src/api/handlers/conversations.handlers.ts`, `src/utils/codexConversationLine.ts`.
 - pty-host: `src/pty-host/host.ts`, `protocol.ts`, `remote-session-runner.ts`.
 - Wording and exports: `src/services/push/notificationCopy.ts`, `src/handoff/command.ts` (`muse resume <id>`), `src/mcp/`, `src/types.ts`, `src/index.ts`.
 
-`src/process-discovery.ts` changes only to make sure our own `muse serve` child is never listed as an external session.
+`src/process-discovery.ts` is unchanged: it lists only the CLIs it knows, so our own `muse serve` child never shows as an external session.
 `src/scanner-manager.ts` belongs to the history PR.
 
 ## 7. Tests
@@ -251,8 +258,8 @@ Before the streamer PR is merged, run one real session from the phone: a normal 
 
 ## 9. Not verified, and risks
 
-- **No real model reply has been seen.** Every real turn so far failed at Meta's billing check (402), so all behaviour above comes from a scripted model. The phone run in §8 needs an account that can run turns.
-- **Usage-limit errors** are assumed to arrive as failed turns, like the billing error.
+- **Nothing has run on a phone.** A real account was used through the REST API and WebSocket: a reply, a tool call, one-step and two-step approvals, a refetch, a streamer restart, a refused resume and a resume. The phone run in §8 is still to do.
+- **Usage-limit errors** are assumed to arrive as failed turns, like the billing and login errors.
 - **How the phone shows `failureReason`** on a session that is still alive needs a check before relying on it.
 - **`userInput/cancel` reason:** Muse documents that the model sees a cancelled result, not that it sees our reason text.
 - **Question timeout:** whether a client can turn it off is unknown. If not, a question can expire before a phone user reads it.
