@@ -392,13 +392,12 @@ describe("MuseRunner cards", () => {
   it("gives a second stage its own card, so a late tap cannot approve it", async () => {
     const { runner, transport, gates } = await running();
     transport.ask("approval/request", approval());
-    // No toolName or rawArgs on this one, and the text on the card is identical.
-    const { toolName: _t, rawArgs: _r, ...rest } = approval();
-    transport.notify("approval/updated", {
-      ...rest,
-      change: { kind: "requirementAdvanced" },
-      currentRequirementId: { approvalId: "ap-1", sourceIndex: 1 },
-    });
+    // What Muse 1.5.5 sends once step 1 is answered: a report on that step, then a new request.
+    const next = { currentRequirementId: { approvalId: "ap-1", sourceIndex: 1 } };
+    const { toolName: _t, rawArgs: _r, ...report } = approval(next);
+    transport.notify("approval/updated", { ...report, change: { kind: "stageResolved" } });
+    expect(gates).toHaveLength(1);
+    transport.ask("approval/request", approval(next));
     // The null is what makes the server mint a new card id: it ignores a gate
     // whose visible text did not change.
     expect(gates).toHaveLength(3);
@@ -410,6 +409,17 @@ describe("MuseRunner cards", () => {
     expect(decides(transport)).toEqual([]);
     runner.sendKeys(SESSION, keyOf(second, "Allow once"));
     expect(decides(transport)[0].requirementId).toEqual({ approvalId: "ap-1", sourceIndex: 1 });
+  });
+
+  it("does not ask again about a step that was just answered", async () => {
+    const { runner, transport, gates } = await running();
+    transport.ask("approval/request", approval());
+    runner.sendKeys(SESSION, keyOf(gates[0], "Allow once"));
+    // The other steps needed no answer, so the report still names the answered one.
+    transport.notify("approval/updated", { ...approval(), change: { kind: "stageResolved" } });
+    expect(gates).toHaveLength(1);
+    transport.notify("approval/resolved", { approvalId: "ap-1", turnId: "turn-1" });
+    expect(gates.slice(1)).toEqual([null]);
   });
 
   it("sends a double tap once", async () => {

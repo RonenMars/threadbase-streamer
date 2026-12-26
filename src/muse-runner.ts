@@ -53,8 +53,6 @@ interface Card {
   prompt: string;
   detail?: string;
   choices: Array<{ label: string; description?: string; call: Call }>;
-  /** The original approval: an `approval/updated` leaves out the tool name and arguments. */
-  request?: any;
 }
 
 interface Live extends ManagedSession {
@@ -119,7 +117,6 @@ function approvalCard(p: any): Card {
         },
       },
     })),
-    request: p,
   };
 }
 
@@ -365,11 +362,8 @@ export class MuseRunner implements SessionRunner {
           emit({ type: "agent_message", itemId: params.item.itemId, text: params.item.text });
         }
         break;
-      case "approval/updated": {
-        const open = s.cards.get(params.approvalId);
-        if (open) this.putCard(s, approvalCard({ ...open.request, ...params }));
-        break;
-      }
+      // `approval/updated` is not handled: it reports a decided step, and a step
+      // that still needs an answer comes as its own `approval/request`.
       case "approval/resolved":
         this.dropCards(s, (c) => c.id === params.approvalId);
         break;
