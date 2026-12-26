@@ -1,3 +1,9 @@
+## [1.181.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.180.1...v1.181.0) (2026-12-26)
+
+### Features
+
+* **pty-host:** warn when a surviving host runs with other feature flags ([#1517](https://github.com/RonenMars/threadbase-streamer/issues/1517)) ([d2880b7](https://github.com/RonenMars/threadbase-streamer/commit/d2880b73979fded6b3168500a966404cd8e117df)), closes [#1511](https://github.com/RonenMars/threadbase-streamer/issues/1511) [#535](https://github.com/RonenMars/threadbase-streamer/issues/535) [#1511](https://github.com/RonenMars/threadbase-streamer/issues/1511) [#535](https://github.com/RonenMars/threadbase-streamer/issues/535)
+
 ## [1.180.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.180.0...v1.180.1) (2026-12-26)
 
 ### Bug Fixes
