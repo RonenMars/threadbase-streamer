@@ -112,7 +112,9 @@ describe("rendered lines of a real Claude capture", () => {
     const mgr = new PTYManager({});
     const session = await mgr.startFresh({ projectPath: "/tmp", projectName: "p" });
     const proc = (
-      mgr as unknown as { sessions: Map<string, { process: { _emit: Function } }> }
+      mgr as unknown as {
+        sessions: Map<string, { process: { _emit: (event: string, data: string) => void } }>;
+      }
     ).sessions.get(session.id)?.process;
     for (const [, d] of cap.chunks) proc?.["_emit"]("data", d);
     const h = handlersWith(mgr);

@@ -122,9 +122,9 @@ describe("managed session projectId", () => {
   }
 
   it("a session with no prompt yet (no transcript, nothing linked) reports its path's project", async () => {
-    const { server, port, internals } = await makeServer();
+    const { server, port, internals, projectsRepo } = await makeServer();
     try {
-      const project = internals.projectsRepo!.upsertProjectByPath(projectDir);
+      const project = projectsRepo.upsertProjectByPath(projectDir);
       internals.sessionStore.addManaged(mkSession("no-prompt", projectDir, { promptCount: 0 }));
 
       expect((await getOne(port, "no-prompt")).projectId).toBe(project.id);
@@ -138,9 +138,9 @@ describe("managed session projectId", () => {
   // never links a project: the record it leaves is this one, prompted and
   // bound to nothing.
   it("an adopted session (prompted, never linked) reports its path's project", async () => {
-    const { server, port, internals } = await makeServer();
+    const { server, port, internals, projectsRepo } = await makeServer();
     try {
-      const project = internals.projectsRepo!.upsertProjectByPath(projectDir);
+      const project = projectsRepo.upsertProjectByPath(projectDir);
       internals.sessionStore.addManaged(
         mkSession("adopted", projectDir, { promptCount: 9, status: "idle" }),
       );
@@ -152,9 +152,8 @@ describe("managed session projectId", () => {
   }, 30_000);
 
   it("sessions at one path agree on projectId, and a read never creates a project", async () => {
-    const { server, port, internals } = await makeServer();
+    const { server, port, internals, projectsRepo: repo } = await makeServer();
     try {
-      const repo = internals.projectsRepo!;
       const project = repo.upsertProjectByPath(projectDir);
       internals.sessionStore.addManaged(mkSession("linked", projectDir, { projectId: project.id }));
       internals.sessionStore.addManaged(mkSession("unlinked", projectDir));
@@ -230,11 +229,11 @@ describe("managed session projectId", () => {
   }, 30_000);
 
   it("linking a session to its project persists project_id, so a restart rehydrates it", async () => {
-    const { server, internals } = await makeServer();
+    const { server, internals, projectsRepo, managedSessionsRepo } = await makeServer();
     try {
       const session = mkSession("bound", projectDir);
       internals.sessionStore.addManaged(session);
-      internals.managedSessionsRepo!.recordSpawn({
+      managedSessionsRepo.recordSpawn({
         session,
         pid: null,
         cmdline: "claude",
@@ -243,12 +242,14 @@ describe("managed session projectId", () => {
 
       internals.sessionWatchers.linkSessionToProject("bound", projectDir, "/tmp/bound.jsonl");
 
-      const project = internals.projectsRepo!.getProjectByPath(projectDir);
+      const project = projectsRepo.getProjectByPath(projectDir);
       expect(project).not.toBeNull();
-      const row = internals.managedSessionsRepo!.get("bound");
-      expect(row?.project_id).toBe(project!.id);
+      if (!project) throw new Error("expected a project");
+      const row = managedSessionsRepo.get("bound");
+      expect(row?.project_id).toBe(project.id);
       // What the next boot builds from that row.
-      expect(rowToStubSession(row!).projectId).toBe(project!.id);
+      if (!row) throw new Error("expected a stored session");
+      expect(rowToStubSession(row).projectId).toBe(project.id);
     } finally {
       await server.close();
     }
@@ -288,11 +289,11 @@ describe("managed session projectId", () => {
   }, 60_000);
 
   it("resume enrichment persists project_id", async () => {
-    const { server, internals } = await makeServer();
+    const { server, internals, managedSessionsRepo } = await makeServer();
     try {
       const session = mkSession("resumed", projectDir);
       internals.sessionStore.addManaged(session);
-      internals.managedSessionsRepo!.recordSpawn({
+      managedSessionsRepo.recordSpawn({
         session,
         pid: null,
         cmdline: "claude",
@@ -306,7 +307,7 @@ describe("managed session projectId", () => {
 
       internals.enrichResumedSessionAsync("resumed", projectDir, null);
 
-      expect(internals.managedSessionsRepo!.get("resumed")?.project_id).toBe("proj-cached");
+      expect(managedSessionsRepo.get("resumed")?.project_id).toBe("proj-cached");
     } finally {
       await server.close();
     }
@@ -339,8 +340,10 @@ describe("ManagedSessionsRepository.recordProjectId", () => {
 
     repo.recordProjectId("s1", "proj-1");
 
-    expect(repo.get("s1")?.project_id).toBe("proj-1");
-    expect(rowToStubSession(repo.get("s1")!).projectId).toBe("proj-1");
+    const stored = repo.get("s1");
+    expect(stored?.project_id).toBe("proj-1");
+    if (!stored) throw new Error("expected a stored session");
+    expect(rowToStubSession(stored).projectId).toBe("proj-1");
   });
 });
 

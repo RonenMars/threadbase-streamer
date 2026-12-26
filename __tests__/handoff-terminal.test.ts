@@ -164,10 +164,11 @@ describe("handoff terminal", () => {
     expect(calls[0].file).toBe("/usr/bin/osascript");
     const cmd = calls[0].args[1].match(/profile command "\/bin\/zsh -l (\S+[\\/]run\.zsh)"$/);
     expect(cmd).not.toBeNull();
+    if (cmd === null) throw new Error("expected an iTerm script path");
     // the quoting lives in a script file, which removes its own directory before it runs the line
-    const script = readFileSync(cmd![1], "utf8");
+    const script = readFileSync(cmd[1], "utf8");
     expect(script).toMatch(/^rm -rf '.*tb-handoff-it-.*'\n'\/opt\/homebrew\/bin\/tmux' attach/);
-    rmSync(dirname(cmd![1]), { recursive: true, force: true });
+    rmSync(dirname(cmd[1]), { recursive: true, force: true });
   });
 
   it("finds a macOS terminal app in ~/Applications when /Applications has none", () => {
@@ -263,9 +264,10 @@ describe("handoff terminal", () => {
         /^tell application "iTerm" to create window with default profile command "\/bin\/zsh -l (\S+[\\/]run\.zsh)"$/,
       );
       expect(cmd).not.toBeNull();
-      const script = readFileSync(cmd![1], "utf8");
+      if (cmd === null) throw new Error("expected an iTerm script path");
+      const script = readFileSync(cmd[1], "utf8");
       expect(script).toMatch(/exec \/bin\/zsh -lc .*\/work\/app.*\/bin\/claude/);
-      rmSync(dirname(cmd![1]), { recursive: true, force: true });
+      rmSync(dirname(cmd[1]), { recursive: true, force: true });
     });
 
     it("rejects when the agent is already gone after settling", async () => {
