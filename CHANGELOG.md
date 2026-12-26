@@ -1,3 +1,9 @@
+## [1.179.5](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.4...v1.179.5) (2026-12-26)
+
+### Bug Fixes
+
+* **pty-host:** honour codexAppServer and claudeTurnHooks inside the pty-host ([#1511](https://github.com/RonenMars/threadbase-streamer/issues/1511)) ([f441e6b](https://github.com/RonenMars/threadbase-streamer/commit/f441e6bbc589a542546515bdb97108f23009315f))
+
 ## [1.179.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.3...v1.179.4) (2026-12-26)
 
 ## [1.179.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.2...v1.179.3) (2026-12-26)
