@@ -88,7 +88,7 @@ const cleanups: (() => unknown)[] = [];
 beforeEach(async () => {
   museExe = process.execPath;
   muse = new FakeMuse();
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "tb-muse-sessions-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "tb-muse-sessions-"))); // the server reports the long form of a Windows short path
   project = join(root, "project");
   mkdirSync(project);
   const { StreamerServer } = await import("../src/server");
