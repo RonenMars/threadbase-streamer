@@ -1799,7 +1799,13 @@ export class StreamerServer {
       // A second pass means a host was just told to stop. It is still
       // listening when it says so, and connecting now would reach it.
       if (attempt > 0) await waitForHostToStop(instanceId);
-      const transport = await connectOrSpawnHost({ instanceId });
+      const transport = await connectOrSpawnHost({
+        instanceId,
+        features: {
+          codexAppServer: this.featureFlags.codexAppServer,
+          claudeTurnHooks: this.featureFlags.claudeTurnHooks,
+        },
+      });
       try {
         return await this.ptyManager.useRemoteRunner(transport);
       } catch (err) {
