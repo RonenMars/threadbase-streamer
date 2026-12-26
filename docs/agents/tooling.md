@@ -115,7 +115,7 @@ How it behaves:
 
 - It is stateless Streamable HTTP: `POST` only, no session id, and `GET` and `DELETE` answer 405.
 - A paired device's token works in place of the API key, and each tool call then runs under that device's own permissions.
-  A device paired as read-only can use every tool but `handoff_to_threadbase`, which needs `session:control`.
+  A device paired as read-only can use every tool but `start_session` and `handoff_to_threadbase`, which need `session:control`.
   A device that has paired with end-to-end encryption is refused in the clear with 426, here as everywhere else, so use the API key.
 - It is not served over the end-to-end-encrypted envelope (501 `MCP_E2EE_UNSUPPORTED`), and so not through the Threadbase relay either: no MCP client speaks that envelope.
 - A login page in front of the tunnel (Cloudflare Access) refuses the request before it reaches the streamer, so the client must also get past that gate.
@@ -189,6 +189,15 @@ Every tool returns JSON except `tail_terminal`, which returns the terminal lines
   - An External session's `status` is always `idle`, so the tool reads the turn state its own CLI reports instead, which can be about 15 s old.
     `unknown` means that state cannot be seen (Cursor and Copilot never report one); it is returned at once, because waiting would not change it.
   - It polls `GET /api/sessions/:id` once a second (every 5 s for an External session) and stops when the client cancels the call. An unknown id is the error `Session not found.`
+- `start_session`: starts a **new** managed session and submits its first prompt in the same call.
+  - Inputs: `path` (string, required), `provider` (`claude-code` | `codex-cli` | `cursor` | `copilot`, required), `prompt` (string, required) and `name` (string, optional).
+  - It calls `POST /api/sessions/start` with `{ path, provider }` only — never resume, never `additionalPaths` (Cursor and Copilot refuse those).
+  - Copilot (and a 202 start) is attachable before the TUI will take composer text, so the tool waits until `waiting_input` with no open card, then `POST /api/sessions/:id/input` with `{ input: prompt }`.
+    An optional `name` is `PATCH /api/sessions/:id/name`.
+  - Returns `{ id, status, projectPath }`. After it returns, call `wait_for_turn` with `id`.
+  - It does not resume an existing Claude or Codex conversation; that would keep writing the original chat.
+  - It is not read-only (`readOnlyHint: false`, `destructiveHint: true`), so Claude Code asks for permission before running it, except in auto or bypass permission mode.
+  - A read-only device is refused with `MISSING_CAPABILITY`. An open card, a boot that never settles, or a session that exits before the prompt, come back as one-line tool errors that name the session id when one exists.
 - `handoff_to_threadbase`: hands the calling Claude Code session over to Threadbase, to continue it on the phone.
   - Over stdio it has no inputs: the session identifies itself by walking up from the MCP server to the first process with a `~/.claude/sessions/<pid>.json` entry.
     Anything else (another agent, Windows) is refused before any request.
@@ -200,13 +209,13 @@ Every tool returns JSON except `tail_terminal`, which returns the terminal lines
     A question card keeps the wait going, a turn that has not ended in 10 minutes drops the job, and either way the terminal keeps running.
   - The adopted session is resumed with the server's own Claude flags, not the terminal's CLI flags or `--add-dir` directories.
   - Refusals (already managed, no turn state in this Claude Code version, not yet discovered, project directory gone) come back as one-line tool errors; a streamer without the route says it is too old.
-  - It is the only tool that is not read-only (`destructiveHint: true`), so Claude Code asks for permission before running it, except in auto or bypass permission mode.
+  - It is not read-only (`destructiveHint: true`), so Claude Code asks for permission before running it, except in auto or bypass permission mode.
   - Claude Code also lists it as the slash command `/mcp__threadbase__handoff_to_threadbase`, an MCP prompt that asks the agent to call the tool. Only the stdio server offers that prompt.
 
 ### Notes
 
-- Every tool but `handoff_to_threadbase` is read-only.
-  None can send input to or start a session, and the handoff stops only one terminal session: over stdio the one that calls it, over `/mcp` the one it names.
+- Every tool but `start_session` and `handoff_to_threadbase` is read-only.
+  `start_session` creates a new session and sends its first prompt; the handoff stops only one terminal session: over stdio the one that calls it, over `/mcp` the one it names.
 - Results carry conversation and terminal content unredacted, so the MCP client sees whatever your sessions contain.
 - The stdio server reads the key from the existing local config and never creates one; if it is missing, run `tb-streamer set-key`.
 - Sessions Threadbase did not start are "External".

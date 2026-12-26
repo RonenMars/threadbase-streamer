@@ -92,6 +92,14 @@ export class StreamerClient {
     });
   }
 
+  patch<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>(path, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (!this.apiKey) throw new Error(KEY_MISSING);
     let res: Response;

@@ -33,8 +33,10 @@ const TOOL_NAMES = [
   "search_conversations",
   "list_projects",
   "wait_for_turn",
+  "start_session",
 ];
 const HANDOFF = "handoff_to_threadbase";
+const WRITE = new Set([HANDOFF, "start_session"]);
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
 // The streamer is in-process, so real discovery would list this host's agents.
@@ -159,15 +161,18 @@ describe("/mcp with the remoteMcp flag on", () => {
     expect(await res.text()).toBe(await api.text());
   });
 
-  it("lists exactly the stdio shim's read-only tools, and the handoff", async () => {
+  it("lists exactly the stdio shim's tools, with start_session and the handoff as writes", async () => {
     const { client } = await connectRemote(baseUrl);
     const local = await connectLocal(port);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([...TOOL_NAMES, HANDOFF]);
-    const readOnly = tools.filter((t) => t.name !== HANDOFF);
+    const readOnly = tools.filter((t) => !WRITE.has(t.name));
     for (const tool of readOnly) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
+    const start = tools.find((t) => t.name === "start_session");
+    expect(start?.annotations?.readOnlyHint).toBe(false);
+    expect(start?.annotations?.destructiveHint).toBe(true);
     const localTools = (await local.listTools()).tools;
-    expect(readOnly).toEqual(localTools.filter((t) => t.name !== HANDOFF));
+    expect(readOnly).toEqual(localTools.filter((t) => !WRITE.has(t.name)));
   });
 
   // Here the server is not below the caller's agent, so "this session" means nothing.
