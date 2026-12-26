@@ -2129,6 +2129,7 @@ export class ConversationHandlers {
     if (engine !== "memory") {
       let reason = "index_not_ready";
       try {
+        await this.scannerManager.refreshForSearch();
         const answer = this.cache?.searchIndex.query({
           query: q,
           limit,

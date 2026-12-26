@@ -58,6 +58,7 @@ const hit = (id: string, text = "") => ({
 });
 
 let query: ReturnType<typeof vi.fn>;
+let refreshForSearch: ReturnType<typeof vi.fn>;
 let engine: SearchEngine | undefined;
 let log: { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn> };
 
@@ -73,7 +74,12 @@ function handlers() {
     }),
     sessionStore: { list: () => [] },
     searchEngine: engine === undefined ? undefined : () => engine as SearchEngine,
-    scannerManager: { get: async () => ({}), codexScanOpts: () => ({}), reconcileMode: () => null },
+    scannerManager: {
+      get: async () => ({}),
+      codexScanOpts: () => ({}),
+      reconcileMode: () => null,
+      refreshForSearch,
+    },
     resolveConversationLookupId: (id: string) => id,
     rejectIfWarmingUp: () => false,
     findLiveSessionFilePath: () => null,
@@ -88,6 +94,7 @@ const get = async (path = "q=needle") => {
 
 beforeEach(() => {
   query = vi.fn();
+  refreshForSearch = vi.fn(async () => {});
   engine = undefined;
   log = { info: vi.fn(), warn: vi.fn() };
   vi.mocked(search).mockResolvedValue([{ meta: meta("mem"), score: 1, matches: [] }] as any);
@@ -112,6 +119,34 @@ describe("/api/search engine", () => {
     expect(query).toHaveBeenCalledWith(expect.objectContaining({ query: "needle", limit: 1 }));
     expect(search).not.toHaveBeenCalled();
     expect(log.info).toHaveBeenCalledWith("search", { event: "search.engine", engine: "fts" });
+  });
+
+  it("applies pending file changes before it reads the index", async () => {
+    const order: string[] = [];
+    refreshForSearch.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      order.push("refresh");
+    });
+    query.mockImplementation(() => {
+      order.push("query");
+      return { hits: [], total: 0 };
+    });
+    await get();
+    expect(order).toEqual(["refresh", "query"]);
+  });
+
+  it("answers from the in-memory engine when applying the changes fails", async () => {
+    refreshForSearch.mockRejectedValue(new Error("boom"));
+    const res = await get();
+    expect(res.code).toBe(200);
+    expect(search).toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("leaves the pending changes to the scanner when the engine is memory", async () => {
+    engine = "memory";
+    await get();
+    expect(refreshForSearch).not.toHaveBeenCalled();
   });
 
   it("passes the filters and the page to the index", async () => {

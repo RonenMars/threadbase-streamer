@@ -395,6 +395,25 @@ export class ScannerManager {
     return paths;
   }
 
+  // Search reads the index, not the scanner, so nothing else applies the files a
+  // directory event named: do it here, once the scan that is already running (or
+  // the one that failed) is out of the way. Search must not wait for that scan.
+  async refreshForSearch(): Promise<void> {
+    const scanner = this.scanner;
+    const ready = this.scannerReady;
+    if (!scanner || this.stalePaths.size === 0) return;
+    const pending = Symbol("pending");
+    // A settled promise wins this race and a running one loses it. A failed scan
+    // rejects here, and its paths stay for whoever builds the next scanner.
+    const settled = await Promise.race([ready, Promise.resolve(pending)]).then(
+      (value) => value !== pending,
+      () => false,
+    );
+    if (!settled || scanner !== this.scanner) return;
+    await this.refreshStaleFiles(scanner, this.takeStaleFiles());
+    this.deps.cache()?.searchIndex.flushNow();
+  }
+
   // Reconcile exactly the JSONLs a directory event named. Failures are logged
   // and swallowed per file: one unreadable transcript must not abort the
   // others, and the file simply stays on its previous snapshot until the next
