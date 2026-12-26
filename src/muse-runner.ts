@@ -31,6 +31,8 @@ const PERMISSION_PROFILE = ":ask-me";
 
 /** `sessionInUse`: another Muse process is the writer of this session. */
 const SESSION_IN_USE = -32021;
+/** The `code` on the error `start` throws for it. */
+export const MUSE_ACTIVE_WRITER_CODE = "MUSE_SESSION_ACTIVE";
 
 const CARD_KEY = "muse:";
 const FORM_REFUSAL =
@@ -234,7 +236,7 @@ export class MuseRunner implements SessionRunner {
       transport.kill();
       if ((err as { code?: unknown }).code === SESSION_IN_USE) {
         throw Object.assign(new Error("This Muse session is open in another Muse process"), {
-          code: "MUSE_SESSION_ACTIVE",
+          code: MUSE_ACTIVE_WRITER_CODE,
         });
       }
       throw err;

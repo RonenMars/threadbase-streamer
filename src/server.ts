@@ -351,6 +351,13 @@ export type ResumeFailure =
       ownerPid?: number;
       ownerSource?: CodexOwnerSource;
     }
+  /** Muse's own single-writer lock said no. `force` cannot bypass it either. */
+  | {
+      ok: false;
+      reason: "muse_session_active";
+      detectedBy: BusySignal[];
+      lastActivityMs: number | null;
+    }
   /** Codex exited or errored during startup for some other reason. */
   | { ok: false; reason: "codex_start_failed"; failureReason: string }
   /** The request's `additionalPaths` failed validation; nothing was spawned. */

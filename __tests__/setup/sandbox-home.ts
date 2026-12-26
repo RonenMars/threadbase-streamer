@@ -13,6 +13,7 @@ import { afterAll, beforeEach } from "vitest";
  *   - `cursorRoots` defaults to `~/.cursor/projects`
  *   - `grokRoots` defaults to `GROK_HOME` or `~/.grok`. `GROK_HOME` is
  *     cleared so a developer overlay of the real corpus cannot leak into tests.
+ *     `XDG_DATA_HOME` (Muse's session logs) is cleared for the same reason.
  *   - `scanProfiles` unset OR EMPTY falls back to `~/.claude/projects`
  *     (`ScannerManager.projectsDirs()` — an empty array is not isolation)
  *
@@ -59,6 +60,7 @@ const REAL_HOME = homedir();
 const originalHome = process.env.HOME;
 const originalUserProfile = process.env.USERPROFILE;
 const originalGrokHome = process.env.GROK_HOME;
+const originalXdgDataHome = process.env.XDG_DATA_HOME;
 
 /**
  * The developer's real home, published for the ONE assertion that needs it:
@@ -74,6 +76,7 @@ function useSandboxHome(): void {
   process.env.HOME = SANDBOX_HOME;
   process.env.USERPROFILE = SANDBOX_HOME;
   delete process.env.GROK_HOME;
+  delete process.env.XDG_DATA_HOME;
 }
 
 useSandboxHome();
@@ -86,6 +89,8 @@ afterAll(() => {
   else process.env.USERPROFILE = originalUserProfile;
   if (originalGrokHome === undefined) delete process.env.GROK_HOME;
   else process.env.GROK_HOME = originalGrokHome;
+  if (originalXdgDataHome === undefined) delete process.env.XDG_DATA_HOME;
+  else process.env.XDG_DATA_HOME = originalXdgDataHome;
   // Retries: on Windows a handle another process briefly holds (an antivirus
   // scanner, an indexer) leaves a deleted entry pending-delete, so the parent
   // rmdir fails ENOTEMPTY/EBUSY/EPERM and fails a file whose tests all passed.

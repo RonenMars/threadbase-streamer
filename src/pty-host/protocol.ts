@@ -129,7 +129,8 @@ export type HostRequestType = HostRequest["type"];
  */
 export type HostResponse =
   | { id: number; ok: true; result: unknown }
-  | { id: number; ok: false; error: string };
+  // `code` is the error's own `code`, when it has one (additive).
+  | { id: number; ok: false; error: string; code?: string };
 
 /**
  * Unsolicited host → streamer messages. One per `PTYManagerOptions` callback,

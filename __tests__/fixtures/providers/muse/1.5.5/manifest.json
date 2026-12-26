@@ -1,0 +1,33 @@
+{
+  "provider": "muse",
+  "providerVersion": "1.5.5",
+  "capturedAt": "2026-12-26",
+  "sanitized": true,
+  "envelopeTypes": [
+    "approval_wait.effect.started",
+    "approval_wait.effect.terminal",
+    "reminder.cleanup_effect.started",
+    "reminder.cleanup_effect.terminal",
+    "run.model.configured",
+    "runtime.approval_command_intake.received",
+    "runtime.approval_command_intake.settled",
+    "runtime.command_intake.received",
+    "runtime.command_intake.session_name.received",
+    "runtime.command_intake.settled",
+    "runtime.retained_fact",
+    "runtime.session",
+    "runtime.session.capture_selection",
+    "runtime.session.metadata",
+    "runtime.session.task",
+    "runtime.user_input_command_intake.received",
+    "runtime.user_input_command_intake.settled",
+    "runtime.user_intent.accepted",
+    "runtime.user_intent.materialized",
+    "session.end",
+    "session.name.changed",
+    "session.opened.observed",
+    "session.started",
+    "tool_batch.effect.started",
+    "tool_batch.effect.terminal"
+  ]
+}

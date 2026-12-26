@@ -186,8 +186,10 @@ export class SessionHost {
         },
         onUserMessage: (sessionId, text, ts) =>
           this.emit({ type: "event", event: "user-message", sessionId, text, ts }),
-        onSessionEvent: (sessionId, sessionEvent) =>
-          this.emit({ type: "event", event: "session-event", sessionId, sessionEvent }),
+        onSessionEvent: (sessionId, sessionEvent) => {
+          this.lastAgentChunkAt.set(sessionId, Date.now());
+          this.emit({ type: "event", event: "session-event", sessionId, sessionEvent });
+        },
       },
       options.flags,
     );
@@ -249,11 +251,13 @@ export class SessionHost {
       // A failure is always a response. Staying silent would leave the
       // streamer's promise pending forever — a hung session start rather than
       // an error it can report.
+      const code = (err as { code?: unknown } | null)?.code;
       transport.send(
         encodeMessage({
           id: request.id,
           ok: false,
           error: err instanceof Error ? err.message : String(err),
+          ...(typeof code === "string" && { code }),
         }),
       );
     }
