@@ -883,10 +883,18 @@ program
     "--socket <path>",
     "Unix socket (POSIX) or named pipe (Windows) to listen on. Must match the path derived from the streamer's instance id.",
   )
+  .option(
+    "--feature <id=bool>",
+    "Runner feature flag the streamer resolved (codexAppServer, claudeTurnHooks). Repeatable. The flag's env var still wins.",
+    (value: string, previous: string[] = []) => [...previous, value],
+  )
   .action(async (opts) => {
     const { SessionHost } = await import("../src/pty-host/host");
     const { listenForStreamers } = await import("../src/pty-host/socket");
     const idleReapAfterMs = resolveIdleReapAfterMs();
+    const parsedFeatures = parseFeatureFlagArgs((opts.feature as string[] | undefined) ?? []);
+    for (const error of parsedFeatures.errors) log.warn(`pty-host --feature: ${error}`);
+    const { values: hostFlags } = resolveFeatureFlags({ cli: parsedFeatures.values });
 
     let server: Awaited<ReturnType<typeof listenForStreamers>>;
     let host: InstanceType<typeof SessionHost>;
@@ -895,6 +903,10 @@ program
       // Same knob as the streamer-side reaper. 0 means "never reap" there, but SessionHost
       // reads idleAfterMs 0 as "reap at once", so map it to Infinity.
       idleAfterMs: idleReapAfterMs === 0 ? Number.POSITIVE_INFINITY : idleReapAfterMs,
+      flags: {
+        codexAppServer: hostFlags.codexAppServer,
+        claudeTurnHooks: hostFlags.claudeTurnHooks,
+      },
       onShutdown: () => {
         host.dispose();
         server.close(() => process.exit(0));

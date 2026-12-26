@@ -64,6 +64,8 @@ export interface SessionHostOptions {
   heartbeatTimeoutMs?: number;
   orphanSweepMs?: number;
   onOrphaned?: () => void;
+  /** Which runners the host's session manager builds, as the streamer resolved them. */
+  flags?: { codexAppServer?: boolean; claudeTurnHooks?: boolean };
 }
 
 export class SessionHost {
@@ -95,95 +97,99 @@ export class SessionHost {
 
     // Every runner callback becomes an event. The detectors run here, so a
     // callback with no event is a feature that silently stops working.
-    this.runner = new LiveSessionManager({
-      logger: this.log,
-      onOutput: (sessionId, data) => {
-        this.lastAgentChunkAt.set(sessionId, Date.now());
-        this.emit({ type: "event", event: "output", sessionId, data });
-      },
-      onStatusChange: (session) => {
-        if (session.status === "idle") this.promptSnapshots.delete(session.id);
-        // One line per agent exit, whatever ended it: its own exit ("process-exit")
-        // or a stop the streamer asked for ("shutdown"). putOnHold drops the session
-        // before the child dies, so handleExit finds nothing and never reports it.
-        if (
-          session.status === "idle" &&
-          (session.statusSource === "process-exit" || session.statusSource === "shutdown")
-        ) {
-          this.log.info(`[pty-host] agent process exited for ${session.id}`, {
-            event: "pty_host.session_exit",
-            reason: session.statusSource,
-            // `reason` is only process-exit vs shutdown; `cause` says who asked.
-            cause:
-              this.killCauses.get(session.id) ??
-              (session.statusSource === "process-exit" ? "process-exit" : "unknown"),
-            sessionId: session.id,
-            ranMs: (session.completedAt ?? new Date()).getTime() - session.startedAt.getTime(),
-            ...(session.failureCode ? { failureCode: session.failureCode } : {}),
+    this.runner = new LiveSessionManager(
+      {
+        logger: this.log,
+        onOutput: (sessionId, data) => {
+          this.lastAgentChunkAt.set(sessionId, Date.now());
+          this.emit({ type: "event", event: "output", sessionId, data });
+        },
+        onStatusChange: (session) => {
+          if (session.status === "idle") this.promptSnapshots.delete(session.id);
+          // One line per agent exit, whatever ended it: its own exit ("process-exit")
+          // or a stop the streamer asked for ("shutdown"). putOnHold drops the session
+          // before the child dies, so handleExit finds nothing and never reports it.
+          if (
+            session.status === "idle" &&
+            (session.statusSource === "process-exit" || session.statusSource === "shutdown")
+          ) {
+            this.log.info(`[pty-host] agent process exited for ${session.id}`, {
+              event: "pty_host.session_exit",
+              reason: session.statusSource,
+              // `reason` is only process-exit vs shutdown; `cause` says who asked.
+              cause:
+                this.killCauses.get(session.id) ??
+                (session.statusSource === "process-exit" ? "process-exit" : "unknown"),
+              sessionId: session.id,
+              ranMs: (session.completedAt ?? new Date()).getTime() - session.startedAt.getTime(),
+              ...(session.failureCode ? { failureCode: session.failureCode } : {}),
+            });
+          }
+          this.emit({ type: "event", event: "status-change", session });
+        },
+        onReady: (session) => this.emit({ type: "event", event: "ready", session }),
+        onPermissionChange: (sessionId, gate) => {
+          const prior = this.promptSnapshots.get(sessionId);
+          if (gate === null) {
+            this.promptSnapshots.delete(sessionId);
+            this.emit({
+              type: "event",
+              event: "permission-change",
+              sessionId,
+              gate,
+              ...(prior ? { occurrenceId: prior.occurrenceId } : {}),
+            });
+            return;
+          }
+          const occurrenceId =
+            prior?.kind === "permission" &&
+            permissionGateKey(prior.gate) === permissionGateKey(gate)
+              ? prior.occurrenceId
+              : randomUUID();
+          this.promptSnapshots.set(sessionId, {
+            kind: "permission",
+            sessionId,
+            occurrenceId,
+            gate,
           });
-        }
-        this.emit({ type: "event", event: "status-change", session });
-      },
-      onReady: (session) => this.emit({ type: "event", event: "ready", session }),
-      onPermissionChange: (sessionId, gate) => {
-        const prior = this.promptSnapshots.get(sessionId);
-        if (gate === null) {
-          this.promptSnapshots.delete(sessionId);
           this.emit({
             type: "event",
             event: "permission-change",
             sessionId,
             gate,
-            ...(prior ? { occurrenceId: prior.occurrenceId } : {}),
+            occurrenceId,
           });
-          return;
-        }
-        const occurrenceId =
-          prior?.kind === "permission" && permissionGateKey(prior.gate) === permissionGateKey(gate)
-            ? prior.occurrenceId
-            : randomUUID();
-        this.promptSnapshots.set(sessionId, {
-          kind: "permission",
-          sessionId,
-          occurrenceId,
-          gate,
-        });
-        this.emit({
-          type: "event",
-          event: "permission-change",
-          sessionId,
-          gate,
-          occurrenceId,
-        });
+        },
+        onPhaseChange: (sessionId, phase) =>
+          this.emit({ type: "event", event: "phase-change", sessionId, phase }),
+        onPromptSuggestionChange: (sessionId, text) =>
+          this.emit({ type: "event", event: "prompt-suggestion-change", sessionId, text }),
+        onLiveQuestion: (sessionId, questions) => {
+          const prior = this.promptSnapshots.get(sessionId);
+          const occurrenceId =
+            prior?.kind === "question" &&
+            questionContentKey(prior.questions) === questionContentKey(questions)
+              ? prior.occurrenceId
+              : randomUUID();
+          this.promptSnapshots.set(sessionId, {
+            kind: "question",
+            sessionId,
+            occurrenceId,
+            questions,
+          });
+          this.emit({ type: "event", event: "live-question", sessionId, questions, occurrenceId });
+        },
+        onLiveQuestionGone: (sessionId) => {
+          this.promptSnapshots.delete(sessionId);
+          this.emit({ type: "event", event: "live-question-gone", sessionId });
+        },
+        onUserMessage: (sessionId, text, ts) =>
+          this.emit({ type: "event", event: "user-message", sessionId, text, ts }),
+        onSessionEvent: (sessionId, sessionEvent) =>
+          this.emit({ type: "event", event: "session-event", sessionId, sessionEvent }),
       },
-      onPhaseChange: (sessionId, phase) =>
-        this.emit({ type: "event", event: "phase-change", sessionId, phase }),
-      onPromptSuggestionChange: (sessionId, text) =>
-        this.emit({ type: "event", event: "prompt-suggestion-change", sessionId, text }),
-      onLiveQuestion: (sessionId, questions) => {
-        const prior = this.promptSnapshots.get(sessionId);
-        const occurrenceId =
-          prior?.kind === "question" &&
-          questionContentKey(prior.questions) === questionContentKey(questions)
-            ? prior.occurrenceId
-            : randomUUID();
-        this.promptSnapshots.set(sessionId, {
-          kind: "question",
-          sessionId,
-          occurrenceId,
-          questions,
-        });
-        this.emit({ type: "event", event: "live-question", sessionId, questions, occurrenceId });
-      },
-      onLiveQuestionGone: (sessionId) => {
-        this.promptSnapshots.delete(sessionId);
-        this.emit({ type: "event", event: "live-question-gone", sessionId });
-      },
-      onUserMessage: (sessionId, text, ts) =>
-        this.emit({ type: "event", event: "user-message", sessionId, text, ts }),
-      onSessionEvent: (sessionId, sessionEvent) =>
-        this.emit({ type: "event", event: "session-event", sessionId, sessionEvent }),
-    });
+      options.flags,
+    );
 
     this.idleTimer = setInterval(() => this.reapIdle(), options.idleSweepMs ?? HOST_IDLE_SWEEP_MS);
     this.idleTimer.unref?.();

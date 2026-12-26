@@ -23,7 +23,12 @@ export interface SpawnHostOptions {
   /** argv[1] for the child — the CLI entry point. Defaults to this process's. */
   entryPoint?: string;
   timeoutMs?: number;
+  /** Runner flags the host's own session manager must honour. */
+  features?: HostFeatures;
 }
+
+/** The flags that change which runner the host builds, passed as `--feature id=bool`. */
+export type HostFeatures = { codexAppServer?: boolean; claudeTurnHooks?: boolean };
 
 /**
  * Connect to the host for this instance, spawning it if none is listening.
@@ -40,7 +45,7 @@ export async function connectOrSpawnHost(options: SpawnHostOptions): Promise<Hos
     // Nothing listening — ours to start.
   }
 
-  spawnDetachedHost(socketPath, options.entryPoint);
+  spawnDetachedHost(socketPath, options.entryPoint, options.features);
 
   // Poll rather than wait on a ready signal: the child's stdio is discarded, so
   // there is no channel to signal on. The socket accepting a connection is the
@@ -101,7 +106,11 @@ export async function waitForHostToStop(
  *  - `unref()` removes it from our event loop, so the streamer can exit while
  *    the host keeps running.
  */
-export function spawnDetachedHost(socketPath: string, entryPoint?: string): void {
+export function spawnDetachedHost(
+  socketPath: string,
+  entryPoint?: string,
+  features: HostFeatures = {},
+): void {
   // Without a log the host cannot explain a reap or an exit. If the file cannot
   // be opened, the host still starts, silent as before.
   let logFd: number | undefined;
@@ -115,7 +124,13 @@ export function spawnDetachedHost(socketPath: string, entryPoint?: string): void
   try {
     const child = spawn(
       process.execPath,
-      [entryPoint ?? process.argv[1], "pty-host", "--socket", socketPath],
+      [
+        entryPoint ?? process.argv[1],
+        "pty-host",
+        "--socket",
+        socketPath,
+        ...Object.entries(features).flatMap(([id, on]) => ["--feature", `${id}=${on === true}`]),
+      ],
       {
         detached: true,
         stdio: logFd === undefined ? "ignore" : ["ignore", logFd, logFd],
