@@ -90,6 +90,21 @@ Normalized, provider-independent, and the only thing a client consumes:
 
 Both providers map onto this nearly mechanically, which is the evidence that it is the right seam rather than an invention of ours.
 
+### Turn identity
+
+A turn's `turnId` is the provider's own id: Codex's `turn.id`, Claude's `prompt_id`.
+The streamer never mints one.
+Every `turn_started` gets exactly one `turn_completed`, whose `status` is `completed`, `interrupted` or `failed`.
+A turn that ends with nothing to report it, such as an Esc the screen settled, or a session killed or exited mid-turn, ends as `interrupted`: when the next turn starts, or when the session ends.
+
+A reader that has only the transcript recovers the same ids:
+
+- Codex: `task_started` opens the turn and `task_complete` or `turn_aborted` ends it, each carrying `turn_id`; `turn_context` carries it too.
+  Verified on 0.180.0 that the app-server's `turn.id` equals the rollout's `turn_id` (`__tests__/fixtures/codex-app-server/0.180.0/turn-id.*.jsonl`).
+- Claude: the `user` line carries `promptId`.
+  `system`/`turn_duration` (completed) and an `assistant` line with `isApiErrorMessage: true` (failed) carry no `promptId`, so they reach the turn through the `parentUuid` chain.
+  `[Request interrupted by user]` is a `user` line with the interrupted turn's `promptId`.
+
 ### Where each repo lands
 
 **tb-streamer** already has the shape. `SessionRunner` is an interface with provider-keyed implementations, and `MULTI_AGENT_FLOW` is precedent for a runner that is not a PTY. This adds `SdkRunner` (Claude) and `AppServerRunner` (Codex) beside `PtyRunner`, and demotes PTY to the compatibility runner. `SessionStatus` stops being constructed: `running` becomes a consequence of `TurnStarted`, not of us having written bytes.
