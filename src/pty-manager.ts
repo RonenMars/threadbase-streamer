@@ -1819,6 +1819,15 @@ export class PTYManager implements SessionRunner {
   private stopTurnHooks(sessionId: string): void {
     this.hookTails.get(sessionId)?.();
     this.hookTails.delete(sessionId);
+    // A session that ends mid-turn ends that turn too.
+    const open = this.hookTurn.get(sessionId);
+    if (open !== undefined) {
+      this.onSessionEvent?.(sessionId, {
+        type: "turn_completed",
+        turnId: open,
+        status: "interrupted",
+      });
+    }
     this.hookTurn.delete(sessionId);
     this.hookHold.delete(sessionId);
     const file = this.hookFile(sessionId);
@@ -1840,6 +1849,12 @@ export class PTYManager implements SessionRunner {
       const emit = (event: SessionEvent) => this.onSessionEvent?.(sessionId, event);
       const session = this.sessions.get(sessionId);
       if (p.hook_event_name === "UserPromptSubmit") {
+        // The previous turn ended with nothing that reports it (an Esc settled
+        // by the screen, say): close it before opening this one.
+        const open = this.hookTurn.get(sessionId);
+        if (open !== undefined && open !== turnId) {
+          emit({ type: "turn_completed", turnId: open, status: "interrupted" });
+        }
         this.hookTurn.set(sessionId, turnId);
         emit({ type: "turn_started", turnId });
         // A turn read whole (lagging reader) has already ended: opening it now
@@ -1866,11 +1881,9 @@ export class PTYManager implements SessionRunner {
         status: failed ? "failed" : "completed",
         ...(failed && typeof p.error === "string" && { error: p.error }),
       });
-      if (
-        session?.status !== "running" ||
-        session.statusSource !== "turn-signal" ||
-        this.hookTurn.get(sessionId) !== turnId
-      ) {
+      const wasOpen = this.hookTurn.get(sessionId) === turnId;
+      if (wasOpen) this.hookTurn.delete(sessionId);
+      if (session?.status !== "running" || session.statusSource !== "turn-signal" || !wasOpen) {
         return;
       }
       this.turnOpen.delete(sessionId);
