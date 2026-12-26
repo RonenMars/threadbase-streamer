@@ -1,3 +1,5 @@
+## [1.179.4](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.3...v1.179.4) (2026-12-26)
+
 ## [1.179.3](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.2...v1.179.3) (2026-12-26)
 
 ## [1.179.2](https://github.com/RonenMars/threadbase-streamer/compare/v1.179.1...v1.179.2) (2026-12-24)
