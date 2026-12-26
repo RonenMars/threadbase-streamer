@@ -61,9 +61,12 @@ function parseJson(text: unknown): any {
   }
 }
 
-/** True for a Muse log record; the log's few framing lines carry no `payload_type`. */
+const isFraming = (entry: any) => Boolean(entry?.retained_frame || entry?.retained_marker);
+
+/** True for a Muse log line. Its framing lines carry no `payload_type` and can be a whole read. */
 export function isMuseLogLine(line: string): boolean {
-  return typeof parseJson(line)?.payload_type === "string";
+  const entry = parseJson(line);
+  return typeof entry?.payload_type === "string" || isFraming(entry);
 }
 
 function toolResult(result: any): { block: any; ok: boolean } {
@@ -85,7 +88,7 @@ function readMuseLine(line: string): MuseRead {
   if (!entry || typeof entry !== "object") {
     return { kind: "unknown", reason: "line is not a JSON object" };
   }
-  if (entry.retained_frame || entry.retained_marker) {
+  if (isFraming(entry)) {
     return { kind: "ignored", reason: "log framing" };
   }
   const { payload_type: type, payload } = entry;

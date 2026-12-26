@@ -123,6 +123,13 @@ describe("classifyMuseLine", () => {
 });
 
 describe("live lines", () => {
+  it("sends the same live lines however the watcher splits the file", () => {
+    // One framing line can be a whole read, and it must not reach the client raw.
+    expect(lines.flatMap((l) => toClientConversationLines([l]).lines)).toEqual(
+      toClientConversationLines(lines).lines,
+    );
+  });
+
   it("sends only chat to clients, keeping seqs parallel", () => {
     const { lines: out, seqs } = toClientConversationLines(
       lines,

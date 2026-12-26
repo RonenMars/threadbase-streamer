@@ -186,7 +186,7 @@ Building live lines from MSP messages and refetched lines from the file would nu
 
 The user's text comes from `runtime.user_intent.accepted` only; `run/started` repeats it.
 Replies, tool calls and tool results are shown, in the shapes the other providers use.
-Lines with a different shape (`retained_frame`, `retained_marker`) hold session setup and are `ignored`.
+Lines with a different shape are `ignored`: `retained_frame` holds session setup, and `retained_marker` notes a record Muse left out.
 The folder follows `XDG_DATA_HOME` when it is set.
 
 The log format is not documented by Meta, so an unrecognised record must be reported as `unknown`, never dropped.

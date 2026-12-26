@@ -71,7 +71,7 @@ Labels are Muse's own, because one choice allows a command permanently and the u
 The live stream and `GET /api/conversations/:id` read this same file through `src/utils/museConversationLine.ts`, so both give the same messages.
 
 - User text comes from `runtime.user_intent.accepted`. Replies, tool calls and tool results are shown.
-- A few lines (`retained_frame`, `retained_marker`) are framing around session setup and carry no chat. This held for 12 real sessions.
+- A few lines have no `payload_type`: `retained_frame` wraps session setup, and `retained_marker` notes a live-only record that was left out, also mid-turn. They carry no chat and are never sent to a client.
 - A session that never got a prompt leaves no file, so it cannot be resumed.
 - Meta does not document this format. An unrecognised record is classified `unknown`, never dropped silently, and `__tests__/fixtures/providers/muse/1.5.5/` pins the shape.
 
