@@ -12,6 +12,7 @@ import { getBuildId } from "../version";
 import {
   encodeMessage,
   type HostEvent,
+  type HostFeatures,
   type HostHeartbeatState,
   type HostMessage,
   type HostRequest,
@@ -115,6 +116,7 @@ export class RemoteSessionRunner implements SessionRunner {
   static async connect(
     transport: HostTransport,
     options: PTYManagerOptions = {},
+    features?: HostFeatures,
   ): Promise<RemoteSessionRunner> {
     const runner = new RemoteSessionRunner(transport, options);
     const status = await runner.readStatus();
@@ -149,6 +151,20 @@ export class RemoteSessionRunner implements SessionRunner {
           streamerBuild,
           sessions: status.sessions.length,
         },
+      );
+    }
+    // A host outlives a streamer restart, so a flag changed since it started
+    // does not reach its sessions until it is replaced.
+    const hostFeatures = status.features;
+    if (
+      features &&
+      hostFeatures &&
+      (hostFeatures.codexAppServer !== features.codexAppServer ||
+        hostFeatures.claudeTurnHooks !== features.claudeTurnHooks)
+    ) {
+      options.logger?.warn(
+        "[pty-host] attached to a host started with other feature flags; they apply once it is replaced",
+        { event: "pty_host.flags_mismatch", hostFeatures, streamerFeatures: features },
       );
     }
     const subscribed = (await runner.request({ type: "subscribe" })) as SubscribeResult;

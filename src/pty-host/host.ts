@@ -280,6 +280,7 @@ export class SessionHost {
         return {
           protocolVersion: PTY_HOST_PROTOCOL_VERSION,
           build: getBuildId(),
+          features: this.runner.features,
           sessions: this.runner.listSessions().map((session) => this.toHostSession(session)),
           promptSnapshots: [...this.promptSnapshots.values()],
         };

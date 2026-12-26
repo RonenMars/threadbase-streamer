@@ -54,6 +54,11 @@ import type {
  */
 export const PTY_HOST_PROTOCOL_VERSION = 6;
 
+export interface HostFeatures {
+  codexAppServer: boolean;
+  claudeTurnHooks: boolean;
+}
+
 export interface HostHeartbeatState {
   registryState: "known" | "unknown";
   referencedSessionIds: string[];
@@ -215,6 +220,11 @@ export interface StatusResult {
    * cannot say that a host is still running last week's submit path.
    */
   build?: string | null;
+  /**
+   * The feature flags the host was started with, absent from a host that
+   * predates the field. Optional and additive, so no version bump.
+   */
+  features?: HostFeatures;
   sessions: HostSession[];
   promptSnapshots?: HostPromptSnapshot[];
 }

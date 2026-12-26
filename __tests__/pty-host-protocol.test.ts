@@ -612,6 +612,45 @@ describe("RemoteSessionRunner — a host left over from another build", () => {
     });
   });
 
+  it("warns when a surviving host runs with other feature flags", async () => {
+    const warn = vi.fn();
+    const host = mkHost({
+      subscribe: () => ({}),
+      status: () => ({
+        ...statusOf(),
+        build: "aaaaaaa",
+        features: { codexAppServer: false, claudeTurnHooks: false },
+      }),
+    });
+    await RemoteSessionRunner.connect(
+      host.transport,
+      { logger: { warn } as never },
+      {
+        codexAppServer: false,
+        claudeTurnHooks: true,
+      },
+    );
+
+    expect(warn).toHaveBeenCalledWith(expect.any(String), {
+      event: "pty_host.flags_mismatch",
+      hostFeatures: { codexAppServer: false, claudeTurnHooks: false },
+      streamerFeatures: { codexAppServer: false, claudeTurnHooks: true },
+    });
+  });
+
+  it("says nothing when the host's flags match, or the host predates reporting them", async () => {
+    const warn = vi.fn();
+    const features = { codexAppServer: true, claudeTurnHooks: false };
+    for (const status of [
+      { ...statusOf(), build: "aaaaaaa", features },
+      { ...statusOf(), build: "aaaaaaa" },
+    ]) {
+      const host = mkHost({ subscribe: () => ({}), status: () => status });
+      await RemoteSessionRunner.connect(host.transport, { logger: { warn } as never }, features);
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("leaves every host alone when its own build is unknown", async () => {
     // A source run has no build to compare, and must not end a deployed host.
     vi.stubGlobal("__TB_BUILD_INFO__", null);
