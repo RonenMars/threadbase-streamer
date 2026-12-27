@@ -551,6 +551,12 @@ describe("MuseRunner cards", () => {
     runner.sendRawKeys(SESSION, "\x1b");
     expect(transport.requests("turn/interrupt")[0].turnId).toBe("turn-1");
   });
+
+  it("stops the turn when the app sends Escape as input keys", async () => {
+    const { runner, transport } = await running();
+    runner.sendKeys(SESSION, "\x1b");
+    expect(transport.requests("turn/interrupt")[0].turnId).toBe("turn-1");
+  });
 });
 
 describe("MuseRunner endings", () => {

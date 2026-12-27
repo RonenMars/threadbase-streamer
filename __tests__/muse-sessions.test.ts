@@ -210,6 +210,25 @@ describe("Muse sessions over HTTP", () => {
     );
   });
 
+  it("interrupts the turn when the app's Stop button posts Escape", async () => {
+    const { id } = (await start()).body.session;
+    muse.emit({
+      method: "turn/started",
+      params: { sessionId: id, turnId: "t1", turn: { id: "t1" } },
+    });
+    await vi.waitFor(() => expect(server.lastAgentChunkAt.has(id)).toBe(true));
+
+    const stop = await api("POST", `/api/sessions/${id}/input`, { keys: "\x1b" });
+
+    expect(stop.status).toBe(200);
+    await vi.waitFor(() =>
+      expect(muse.sent.find((m) => m.method === "turn/interrupt")?.params).toMatchObject({
+        sessionId: id,
+        turnId: "t1",
+      }),
+    );
+  });
+
   it("resumes an ended session in the project its log names", async () => {
     const id = "01a2b457-016e-7000-8000-000000000002";
     writeLog(id, project, CHAT);

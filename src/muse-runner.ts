@@ -277,10 +277,13 @@ export class MuseRunner implements SessionRunner {
     return s.promptCount;
   }
 
-  /** Answers a card. There is no terminal, so any other key has nothing to act on. */
+  /** Answers a card. The app's Stop button sends Escape through here, not as a raw key. */
   sendKeys(sessionId: string, keys: string): void {
     const s = this.get(sessionId);
-    if (!keys.startsWith(CARD_KEY)) return;
+    if (!keys.startsWith(CARD_KEY)) {
+      this.sendRawKeys(sessionId, keys);
+      return;
+    }
     const call = s.answers.get(keys);
     const card = s.shown;
     if (!call || !card) throw new Error("This card is no longer open");
