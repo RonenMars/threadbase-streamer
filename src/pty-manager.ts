@@ -268,6 +268,17 @@ export function buildSpawnEnv(): Record<string, string> {
   return env;
 }
 
+// Claude Code with TMUX set never writes the busy title CLAUDE_TURN_SIGNAL_RE
+// reads (measured on 2.1.352), so a streamer started inside tmux showed "Needs
+// you" while Claude worked. Its PTY is not a tmux pane, so hide the streamer's.
+// Not in buildSpawnEnv: the hand-off needs TMUX to reach the user's tmux server.
+function buildPtyEnv(): Record<string, string> {
+  const env = buildSpawnEnv();
+  delete env.TMUX;
+  delete env.TMUX_PANE;
+  return env;
+}
+
 export class PTYManager implements SessionRunner {
   private sessions = new Map<string, InternalSession>();
   private onOutput: PTYManagerOptions["onOutput"];
@@ -459,7 +470,7 @@ export class PTYManager implements SessionRunner {
         cols: PTY_COLS,
         rows: PTY_ROWS,
         cwd: options.projectPath,
-        env: buildSpawnEnv(),
+        env: buildPtyEnv(),
       });
     } catch (err) {
       // The cached path resolved to something CreateProcess can't launch
@@ -563,7 +574,7 @@ export class PTYManager implements SessionRunner {
         cols: PTY_COLS,
         rows: PTY_ROWS,
         cwd: options.projectPath,
-        env: buildSpawnEnv(),
+        env: buildPtyEnv(),
       });
     } catch (err) {
       // See the analogous catch in doStart() above.
