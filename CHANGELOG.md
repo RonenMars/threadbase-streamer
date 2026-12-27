@@ -1,3 +1,9 @@
+## [1.182.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.181.0...v1.182.0) (2026-12-27)
+
+### Features
+
+* **providers:** add Muse Code as a live session provider ([#1513](https://github.com/RonenMars/threadbase-streamer/issues/1513)) ([c5a9b99](https://github.com/RonenMars/threadbase-streamer/commit/c5a9b998336bb1db19adaeb7ec6e6b2937d4ba47))
+
 ## [1.181.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.180.1...v1.181.0) (2026-12-26)
 
 ### Features
