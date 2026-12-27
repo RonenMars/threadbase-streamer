@@ -65,4 +65,14 @@ describe("handoffArgv", () => {
       "/work/lib",
     ]);
   });
+
+  // `muse resume` has no flag for extra directories, so they are left out.
+  it("muse: resume <id> --workspace, no --add-dir", () => {
+    expect(handoffArgv({ ...base, provider: "muse" }, "m1", undefined)).toEqual([
+      "resume",
+      "m1",
+      "--workspace",
+      "/work/app",
+    ]);
+  });
 });

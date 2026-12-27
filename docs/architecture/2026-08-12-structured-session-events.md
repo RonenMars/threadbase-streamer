@@ -92,7 +92,7 @@ Both providers map onto this nearly mechanically, which is the evidence that it 
 
 ### Turn identity
 
-A turn's `turnId` is the provider's own id: Codex's `turn.id`, Claude's `prompt_id`.
+A turn's `turnId` is the provider's own id: Codex's `turn.id`, Claude's `prompt_id`, Muse's `turnId`.
 The streamer never mints one.
 Every `turn_started` gets exactly one `turn_completed`, whose `status` is `completed`, `interrupted` or `failed`.
 A turn that ends with nothing to report it, such as an Esc the screen settled, or a session killed or exited mid-turn, ends as `interrupted`: when the next turn starts, or when the session ends.
@@ -104,6 +104,9 @@ A reader that has only the transcript recovers the same ids:
 - Claude: the `user` line carries `promptId`.
   `system`/`turn_duration` (completed) and an `assistant` line with `isApiErrorMessage: true` (failed) carry no `promptId`, so they reach the turn through the `parentUuid` chain.
   `[Request interrupted by user]` is a `user` line with the interrupted turn's `promptId`.
+- Muse: a `runtime.user_intent.materialized` record opens the turn, with the id in `outcome.run_id`.
+  A `runtime.session` record whose `event.kind` is `terminal` ends it, with the id in `run_id` and `completed`, `failed` or `cancelled` in `event.terminal`.
+  Verified on 1.5.5 that the live `turnId` equals the log's `run_id`.
 
 ### Where each repo lands
 

@@ -30,6 +30,7 @@ export {
   isProviderName,
   isProviderResumable,
   LEGACY_CURSOR_PROVIDER,
+  MUSE_PROVIDER,
   PROVIDER_NAMES,
   type ProviderName,
 } from "./providers";

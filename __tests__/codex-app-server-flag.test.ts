@@ -45,6 +45,7 @@ describe("session_event wiring", () => {
     const deps = {
       wsHub: { broadcastToClients },
       sessionSubscribers: new Map([["s1", subscribers]]),
+      lastAgentChunkAt: new Map(),
     } as unknown as LiveSessionWiringDeps;
     const options = createLiveSessionOptions(deps);
     options.onSessionEvent?.("s1", { type: "turn_started", turnId: "t1" });
@@ -60,6 +61,8 @@ describe("session_event wiring", () => {
     );
     options.onSessionEvent?.("s1", { type: "turn_started", turnId: "t2" });
     expect(broadcastToClients.mock.calls[1][1].seq).toBe(2);
+    // No terminal means no output chunk, so the event is what keeps the idle reaper off it.
+    expect(deps.lastAgentChunkAt.has("s1")).toBe(true);
   });
 });
 

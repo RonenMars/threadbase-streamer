@@ -10,6 +10,7 @@ import {
   CURSOR_PROVIDER,
   canonicalizeProviderName,
   GROK_BUILD_PROVIDER,
+  MUSE_PROVIDER,
   type ProviderName,
 } from "./providers";
 
@@ -313,6 +314,18 @@ export function resolveCopilotExe(): string {
   return _copilotExe;
 }
 
+let _museExe: string | undefined;
+
+export function clearMuseExeCache(): void {
+  _museExe = undefined;
+}
+
+export function resolveMuseExe(): string {
+  _museExe ??=
+    resolveProviderExecutableOverride(MUSE_PROVIDER) ?? resolveNamedAgentCommand("muse") ?? "muse";
+  return _museExe;
+}
+
 // ─── Grok Build executable resolution ────────────────────────────────────────
 // `grok` on PATH is often @vibe-kit/grok-cli (a Node script), not Grok Build.
 // Homebrew / ~/.local / ~/.grok/bin/agent-host are native agent-host binaries.
@@ -462,7 +475,9 @@ export function locateProviderExe(provider: ProviderName): string | null {
           ? resolveCopilotExe()
           : name === GROK_BUILD_PROVIDER
             ? resolveGrokBuildExe()
-            : resolveClaudeExe();
+            : name === MUSE_PROVIDER
+              ? resolveMuseExe()
+              : resolveClaudeExe();
   const found = locateExecutable(resolved);
   if (found === null) {
     // Resolution is memoized for the process lifetime, so a path that has since
@@ -472,6 +487,7 @@ export function locateProviderExe(provider: ProviderName): string | null {
     else if (name === CURSOR_PROVIDER) clearCursorExeCache();
     else if (name === COPILOT_PROVIDER) clearCopilotExeCache();
     else if (name === GROK_BUILD_PROVIDER) clearGrokBuildExeCache();
+    else if (name === MUSE_PROVIDER) clearMuseExeCache();
     else clearClaudeExeCache();
   }
   return found;

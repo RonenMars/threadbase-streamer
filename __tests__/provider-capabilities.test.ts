@@ -9,6 +9,7 @@ import {
   capabilitiesFor,
   GENERIC_TERMINAL_CAPABILITIES,
   GROK_BUILD_CAPABILITIES,
+  MUSE_CAPABILITIES,
 } from "../src/services/providers/capabilities";
 
 const SRC = join(__dirname, "..", "src");
@@ -169,6 +170,33 @@ describe("declared capabilities match runner behaviour", () => {
     });
   });
 
+  describe("muse", () => {
+    const source = () => spawnArgsFrom("muse-runner.ts");
+
+    it("declares explicit ids and native resume, and the runner opens both", () => {
+      expect(MUSE_CAPABILITIES.freshSessionId).toBe("explicit");
+      expect(source()).toContain('"session/start"');
+      expect(MUSE_CAPABILITIES.resume).toBe("native");
+      expect(source()).toContain('"session/resume"');
+    });
+
+    it("declares permission gates, and asks Muse for the profile that raises them", () => {
+      expect(MUSE_CAPABILITIES.permissionGates).toBe(true);
+      expect(source()).toContain('":ask-me"');
+      expect(source()).toContain("onPermissionChange");
+    });
+
+    it("declares no structured questions: its questions travel as permission cards", () => {
+      expect(MUSE_CAPABILITIES.structuredQuestions).toBe(false);
+      expect(source()).not.toContain("onLiveQuestion");
+    });
+
+    it("declares no system prompt, and sends none", () => {
+      expect(MUSE_CAPABILITIES.systemPrompt).toBe("unsupported");
+      expect(source()).not.toMatch(/systemPrompt/i);
+    });
+  });
+
   // multiDirectory is the gate the start handler and mobile both read, so it
   // must match the runner that actually emits --add-dir.
   describe("multiDirectory", () => {
@@ -179,6 +207,8 @@ describe("declared capabilities match runner behaviour", () => {
       expect(codexSpawnArgs()).toContain('"--add-dir"');
       expect(GROK_BUILD_CAPABILITIES.multiDirectory).toBe(true);
       expect(spawnArgsFrom("grok-build-pty-runner.ts")).toContain("--add-dir");
+      expect(MUSE_CAPABILITIES.multiDirectory).toBe(true);
+      expect(spawnArgsFrom("muse-runner.ts")).toContain("workspaceRoots");
     });
 
     it("is not declared for Cursor, Copilot or the generic fallback", () => {

@@ -16,6 +16,7 @@ import {
 import type { NormalizeResult } from "../services/providers/capabilities";
 import { toClaudeShapedLine } from "./claudeShapedLine";
 import { classifyCursorLine, isCursorTranscriptLine } from "./cursorConversationLine";
+import { classifyMuseLine, isMuseLogLine } from "./museConversationLine";
 
 type CodexContentBlock = {
   type?: string;
@@ -205,7 +206,7 @@ export function isCodexRolloutLine(line: string): boolean {
 }
 
 /**
- * Map a batch of raw JSONL lines to client-facing lines. Codex and Cursor
+ * Map a batch of raw JSONL lines to client-facing lines. Codex, Cursor and Muse
  * batches are normalized (and filtered); Claude batches pass through unchanged.
  *
  * `seqs` are the offset index's message_index per line (extendMessageIndex),
@@ -231,7 +232,9 @@ export function toClientConversationLines(
     ? (line: string, i: number) => classifyCodexLine(line, positions?.[i] ?? 0)
     : lines.some(isCursorTranscriptLine)
       ? (line: string, i: number) => classifyCursorLine(line, positions?.[i])
-      : null;
+      : lines.some(isMuseLogLine)
+        ? classifyMuseLine
+        : null;
   if (!classify) return { lines, seqs: positions };
   const out: string[] = [];
   const outSeqs: (number | null)[] = [];

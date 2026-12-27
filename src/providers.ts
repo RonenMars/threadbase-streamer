@@ -6,6 +6,7 @@ export const CURSOR_PROVIDER = "cursor" as const;
 export const LEGACY_CURSOR_PROVIDER = "cursor-cli" as const;
 /** Grok Build TUI (`grok`). Distinct from `cursor` even when the vendor binary is unified. */
 export const GROK_BUILD_PROVIDER = "grok-build" as const;
+export const MUSE_PROVIDER = "muse" as const;
 
 export const PROVIDER_NAMES = [
   CLAUDE_CODE_PROVIDER,
@@ -13,6 +14,7 @@ export const PROVIDER_NAMES = [
   CURSOR_PROVIDER,
   COPILOT_PROVIDER,
   GROK_BUILD_PROVIDER,
+  MUSE_PROVIDER,
 ] as const;
 
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
@@ -42,6 +44,8 @@ export function commandNameForProvider(provider: ProviderName): string {
       return "agent";
     case GROK_BUILD_PROVIDER:
       return "grok";
+    case MUSE_PROVIDER:
+      return "muse";
     default:
       return "claude";
   }

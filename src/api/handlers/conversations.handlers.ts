@@ -59,6 +59,7 @@ import {
   isLeadingInjectedContext,
 } from "../../utils/codexConversationLine";
 import { computeConversationEtag } from "../../utils/conversationEtag";
+import { readMuseConversation } from "../../utils/museConversationLine";
 import { createScanProgressThrottle } from "../../utils/scanProgressThrottle";
 import type { WSHub } from "../../ws-hub";
 import {
@@ -879,6 +880,10 @@ export class ConversationHandlers {
 
   async findConversationByUuid(uuid: string): Promise<Conversation | null> {
     const lookupId = this.deps.resolveConversationLookupId(uuid);
+
+    // The scanner does not index Muse, so its log is read directly.
+    const muse = await readMuseConversation(lookupId);
+    if (muse) return muse;
 
     // Cold-start fast path: until the warm-up scan has populated this.scannerManager.current
     // (this.scannerManager.ready is null), do NOT trigger a full scan to answer a

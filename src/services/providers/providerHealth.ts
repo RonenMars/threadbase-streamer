@@ -7,6 +7,7 @@ import {
   COPILOT_PROVIDER,
   CURSOR_PROVIDER,
   GROK_BUILD_PROVIDER,
+  MUSE_PROVIDER,
   type ProviderName,
 } from "../../providers";
 import { capabilitiesFor, type ProviderCapabilities, type VerifiedAgainst } from "./capabilities";
@@ -36,6 +37,7 @@ export const VERIFIED_AGAINST: Record<ProviderName, VerifiedAgainst> = {
   // Help/version inspected on 2.0.25; no transcript or TUI capture, so any
   // installed build is unverified rather than pinned as compatible.
   [GROK_BUILD_PROVIDER]: { captured: [] },
+  [MUSE_PROVIDER]: { captured: ["1.5.5"] },
 };
 
 export type ProviderWarningCode =

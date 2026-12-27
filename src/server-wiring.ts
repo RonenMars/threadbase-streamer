@@ -424,6 +424,8 @@ export function createLiveSessionOptions(deps: LiveSessionWiringDeps): PTYManage
   return {
     logger: getLogger("pty"),
     onSessionEvent: (sessionId, event) => {
+      // A runner with no terminal has no output chunk to count as activity.
+      deps.lastAgentChunkAt.set(sessionId, Date.now());
       const seq = (sessionEventSeq.get(sessionId) ?? 0) + 1;
       sessionEventSeq.set(sessionId, seq);
       deps.wsHub.broadcastToClients(deps.sessionSubscribers.get(sessionId) ?? [], {

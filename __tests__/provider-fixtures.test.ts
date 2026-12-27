@@ -56,6 +56,7 @@ describe("versioned provider fixtures", () => {
       "copilot",
       "cursor",
       "grok-build",
+      "muse",
     ]);
     for (const p of providers) expect(versionDirs(p).length).toBeGreaterThan(0);
   });
@@ -155,6 +156,13 @@ describe("versioned provider fixtures", () => {
     expect(readManifest("claude-code", "2.1.247").envelopeTypes).toEqual(
       expect.arrayContaining(["queue-operation", "ai-title", "atis-latch"]),
     );
+  });
+
+  // Zero unknown events is asserted in muse-conversation-line.test.ts.
+  it("muse 1.5.5 exercises every record type its manifest claims", () => {
+    const lines = readLines("muse", "1.5.5", "conversation.jsonl");
+    const seen = new Set(lines.map((l) => JSON.parse(l).payload_type));
+    for (const t of readManifest("muse", "1.5.5").envelopeTypes) expect(seen).toContain(t);
   });
 
   describe("cursor 2026.1.0", () => {

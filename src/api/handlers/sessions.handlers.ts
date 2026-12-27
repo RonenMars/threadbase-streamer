@@ -57,6 +57,7 @@ import {
 import { isPidAlive } from "../../lifecycle/process-liveness";
 import { INPUT_LOCKED_MESSAGE, type LiveSessionManager } from "../../live-session-manager";
 import type { Logger } from "../../logger";
+import { MUSE_ACTIVE_WRITER_CODE } from "../../muse-runner";
 import { locateProviderExe } from "../../platform";
 import { discoverClaudeProcesses } from "../../process-discovery";
 import {
@@ -68,6 +69,7 @@ import {
   coerceProviderForRunner,
   GROK_BUILD_PROVIDER,
   isProviderName,
+  MUSE_PROVIDER,
   type ProviderName,
 } from "../../providers";
 import { buildSpawnEnv } from "../../pty-manager";
@@ -426,9 +428,12 @@ function codexSessionActiveBody(outcome: {
 // Codex and Copilot cards are synthesized by their runners from their own TUI,
 // and retired by them when the dialog leaves the screen. No Claude scraper
 // matches either screen, so for these the pending map is the authority on
-// whether a gate is still open, never a re-scrape.
+// whether a gate is still open, never a re-scrape. Muse has no screen at all:
+// its cards are requests from `muse serve`, retired when it settles them.
 function runnerOwnsGates(provider: string | undefined): boolean {
-  return provider === CODEX_CLI_PROVIDER || provider === COPILOT_PROVIDER;
+  return (
+    provider === CODEX_CLI_PROVIDER || provider === COPILOT_PROVIDER || provider === MUSE_PROVIDER
+  );
 }
 
 function promptAnswerStatus(code: PromptAnswerErrorCode): number {
@@ -1081,6 +1086,20 @@ export class SessionHandlers {
         case "codex_session_active":
           json(res, 409, codexSessionActiveBody(outcome));
           return;
+        case "muse_session_active":
+          json(res, 409, {
+            error: "This Muse session is already open in another client",
+            code: "CONVERSATION_BUSY",
+            reasonCode: "MUSE_SESSION_ACTIVE",
+            provider: MUSE_PROVIDER,
+            detectedBy: outcome.detectedBy,
+            lastActivityMs: outcome.lastActivityMs,
+            likelyOwner: "external",
+            canForce: false,
+            canTakeOver: false,
+            canFork: false,
+          });
+          return;
         case "codex_start_failed":
           json(res, 502, {
             error: outcome.failureReason,
@@ -1451,7 +1470,7 @@ export class SessionHandlers {
     // costs seconds of wmic on Windows and resume is latency-sensitive).
     this.discoveryCache = null;
 
-    const session = await this.ptyManager.start(sessionId, {
+    const spawn = this.ptyManager.start(sessionId, {
       provider,
       projectPath,
       ...(additionalPaths.length > 0 && { additionalPaths }),
@@ -1465,6 +1484,14 @@ export class SessionHandlers {
         provider !== GROK_BUILD_PROVIDER &&
         this.deps.spawnFlagOverrides()),
     });
+    let session: ManagedSession;
+    try {
+      session = await spawn;
+    } catch (err) {
+      // Muse's own single-writer lock, reported before the session opens.
+      if ((err as { code?: unknown }).code !== MUSE_ACTIVE_WRITER_CODE) throw err;
+      return { ok: false, reason: "muse_session_active", detectedBy: [], lastActivityMs: null };
+    }
     // Carry the binding onto the live session before it is recorded:
     // recordSpawn writes `bound_conversation_id` from this field, so leaving it
     // unset would upsert the row back to NULL and strand the *next* resume.
@@ -4413,9 +4440,21 @@ export class SessionHandlers {
       // a pending screen waiting for a session_ready event we cannot emit.
       // Live-v1 Grok Build has no captured TUI readiness detector. The PTY is
       // attachable now; do not strand mobile waiting for session_ready.
-      if (provider === COPILOT_PROVIDER || provider === GROK_BUILD_PROVIDER) {
+      // Muse is ready once its runner's start resolves: the handshake is the
+      // readiness signal, and there is no terminal to wait for.
+      if (
+        provider === COPILOT_PROVIDER ||
+        provider === GROK_BUILD_PROVIDER ||
+        provider === MUSE_PROVIDER
+      ) {
         if (provider === GROK_BUILD_PROVIDER) {
           this.sessionWatchers.watchForGrokTranscript(session.id, resolvedPath);
+        }
+        if (provider === MUSE_PROVIDER) {
+          // Muse creates its log as the session opens, so it can be bound here,
+          // before the caller can send a first prompt.
+          await this.sessionWatchers.watchConversationFile(session.id);
+          this.sessionWatchers.linkSessionToProject(session.id, resolvedPath, "");
         }
         const started = this.sessionStore.get(session.id, this.deps.ptyAttachedIds()) ?? session;
         if (idempotencyKey) {

@@ -198,6 +198,28 @@ describe("SessionHost over a real socket", () => {
     await expect(runner.getOutputLines("no-such-session", 10)).rejects.toThrow(/not found/i);
   });
 
+  it("keeps an error's code across the socket", async () => {
+    // A resume maps Muse's "open elsewhere" refusal to a 409 by this code.
+    const { host, socketPath } = await startHost();
+    const runner = await connectRunner(socketPath);
+    vi.spyOn((host as any).runner, "start").mockRejectedValue(
+      Object.assign(new Error("in use"), { code: "MUSE_SESSION_ACTIVE" }),
+    );
+
+    await expect(runner.start("s1", { projectPath: "/repo" })).rejects.toMatchObject({
+      message: "in use",
+      code: "MUSE_SESSION_ACTIVE",
+    });
+  });
+
+  it("counts a session event as agent activity", async () => {
+    const host = (await startHost()).host as any;
+
+    host.runner.options.onSessionEvent("s1", { type: "turn_started" });
+
+    expect(host.lastAgentChunkAt.has("s1")).toBe(true);
+  });
+
   it("runs shutdown immediately after writing its acknowledgement", async () => {
     const order: string[] = [];
     let receive: (line: string) => void = () => {};

@@ -5,6 +5,7 @@ import {
   CURSOR_PROVIDER,
   canonicalizeProviderName,
   GROK_BUILD_PROVIDER,
+  MUSE_PROVIDER,
   type ProviderName,
 } from "../../providers";
 
@@ -191,6 +192,18 @@ export const GROK_BUILD_CAPABILITIES: ProviderCapabilities = {
   multiDirectory: true,
 };
 
+// `muse serve` (JSON-RPC, muse 1.5.5). Approvals and single-choice questions both
+// travel as permission cards. The protocol has no system-prompt field.
+export const MUSE_CAPABILITIES: ProviderCapabilities = {
+  freshSessionId: "explicit",
+  resume: "native",
+  systemPrompt: "unsupported",
+  structuredQuestions: false,
+  permissionGates: true,
+  liveControl: true,
+  multiDirectory: true,
+};
+
 // The app-server runner (flag codexAppServer) has no screen to scrape and does not
 // implement approvals or --add-dir yet, so it must not claim them.
 const CODEX_APP_SERVER_CAPABILITIES: ProviderCapabilities = {
@@ -214,6 +227,8 @@ export function capabilitiesFor(
       return CURSOR_CLI_CAPABILITIES;
     case GROK_BUILD_PROVIDER:
       return GROK_BUILD_CAPABILITIES;
+    case MUSE_PROVIDER:
+      return MUSE_CAPABILITIES;
     default:
       return GENERIC_TERMINAL_CAPABILITIES;
   }

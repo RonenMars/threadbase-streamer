@@ -263,6 +263,7 @@ export function agentLabel(provider: ProviderName | undefined): string {
   if (provider === "copilot") return "Copilot";
   if (provider === "cursor") return "Cursor";
   if (provider === "grok-build") return "Grok Build";
+  if (provider === "muse") return "Muse Code";
   return "Claude";
 }
 

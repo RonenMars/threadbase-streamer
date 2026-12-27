@@ -207,7 +207,10 @@ export class RemoteSessionRunner implements SessionRunner {
       this.pending.delete(message.id);
       if (waiter.timeout) clearTimeout(waiter.timeout);
       if (message.ok) waiter.resolve(message.result);
-      else waiter.reject(new Error(message.error));
+      else {
+        const error = new Error(message.error);
+        waiter.reject(message.code ? Object.assign(error, { code: message.code }) : error);
+      }
     }
   }
 
