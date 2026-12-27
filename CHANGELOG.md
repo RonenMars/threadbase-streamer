@@ -1,3 +1,9 @@
+## [1.182.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.182.0...v1.182.1) (2026-12-27)
+
+### Bug Fixes
+
+* **pty:** start claude without the streamer's tmux variables ([#1521](https://github.com/RonenMars/threadbase-streamer/issues/1521)) ([26d4e54](https://github.com/RonenMars/threadbase-streamer/commit/26d4e5476fa44a4245146e86b46bb94c637eb596))
+
 ## [1.182.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.181.0...v1.182.0) (2026-12-27)
 
 ### Features
