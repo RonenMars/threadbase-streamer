@@ -1,5 +1,5 @@
 import { spawn as mockSpawn } from "node-pty";
-import { PTYManager } from "../src/pty-manager";
+import { buildSpawnEnv, PTYManager } from "../src/pty-manager";
 
 vi.mock("node-pty", () => {
   function makeMockProcess() {
@@ -28,6 +28,8 @@ describe("PTYManager — spawn env sanitization", () => {
     "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_API_KEY",
     "TERM",
+    "TMUX",
+    "TMUX_PANE",
   ];
 
   beforeEach(() => {
@@ -91,5 +93,31 @@ describe("PTYManager — spawn env sanitization", () => {
     await mgr.startFresh({ projectPath: "/tmp/test", projectName: "test" });
 
     expect(lastSpawnEnv().TERM).toBe("screen-256color");
+  });
+
+  // Claude Code inside tmux never writes its busy title, so a turn would read as
+  // ended while Claude still works.
+  it.each([
+    ["fresh", {}],
+    ["resumed", { resume: true }],
+  ])(
+    "hides the streamer's own tmux from a %s claude",
+    async (_name, { resume }: { resume?: boolean }) => {
+      process.env.TMUX = "/tmp/tmux-501/default,1,0";
+      process.env.TMUX_PANE = "%1";
+
+      const mgr = new PTYManager({ onOutput: () => {}, onStatusChange: () => {} });
+      const options = { projectPath: "/tmp/test", projectName: "test" };
+      if (resume) await mgr.start("11111111-1111-4111-8111-111111111111", options);
+      else await mgr.startFresh(options);
+
+      expect(lastSpawnEnv().TMUX).toBeUndefined();
+      expect(lastSpawnEnv().TMUX_PANE).toBeUndefined();
+    },
+  );
+
+  it("keeps TMUX in buildSpawnEnv, which the hand-off uses to pick the tmux server", () => {
+    process.env.TMUX = "/tmp/tmux-501/default,1,0";
+    expect(buildSpawnEnv().TMUX).toBe("/tmp/tmux-501/default,1,0");
   });
 });
