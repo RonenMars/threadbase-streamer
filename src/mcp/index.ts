@@ -12,11 +12,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getVersion } from "../version";
 import { StreamerClient, type StreamerClientOptions, type StreamerTool } from "./client";
+import { getRunTools } from "./get-run";
 import { handoffTools, remoteHandoffTools } from "./handoff";
+import { listFlowsTools } from "./list-flows";
 import { listProjectsTools } from "./list-projects";
 import { listSessionsTools } from "./list-sessions";
 import { readConversationTools } from "./read-conversation";
 import { searchConversationsTools } from "./search-conversations";
+import { startRunTools } from "./start-run";
 import { streamerInfoTools } from "./streamer-info";
 import { tailTerminalTools } from "./tail-terminal";
 import { waitForTurnTools } from "./wait-for-turn";
@@ -34,8 +37,13 @@ const TOOLS: StreamerTool[] = [
 export function createMcpServer(opts: StreamerClientOptions): McpServer {
   const client = new StreamerClient(opts);
   const server = new McpServer({ name: "threadbase", version: getVersion() });
+  const runTools = client.loopback ? [...listFlowsTools, ...startRunTools, ...getRunTools] : [];
   // The handoff differs by transport: only on stdio can the caller be found by walking up from here.
-  for (const tool of [...TOOLS, ...(opts.ownListener ? remoteHandoffTools : handoffTools)]) {
+  for (const tool of [
+    ...TOOLS,
+    ...runTools,
+    ...(opts.ownListener ? remoteHandoffTools : handoffTools),
+  ]) {
     server.registerTool(
       tool.name,
       {
