@@ -1,3 +1,9 @@
+## [1.183.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.182.1...v1.183.0) (2026-12-30)
+
+### Features
+
+* **mcp:** list flows, request runs and read run status ([#1516](https://github.com/RonenMars/threadbase-streamer/issues/1516)) ([d1b96ae](https://github.com/RonenMars/threadbase-streamer/commit/d1b96ae4a10f7c0abaaf2b4ab31064091a300cf0))
+
 ## [1.182.1](https://github.com/RonenMars/threadbase-streamer/compare/v1.182.0...v1.182.1) (2026-12-27)
 
 ### Bug Fixes
