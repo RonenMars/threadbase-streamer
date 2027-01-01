@@ -1,3 +1,9 @@
+## [1.184.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.183.0...v1.184.0) (2027-01-01)
+
+### Features
+
+* **projects:** group git worktrees under their project root ([#1318](https://github.com/RonenMars/threadbase-streamer/issues/1318)) ([8e0859c](https://github.com/RonenMars/threadbase-streamer/commit/8e0859c6731ec76e6ebc943b90636147efe079cf))
+
 ## [1.183.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.182.1...v1.183.0) (2026-12-30)
 
 ### Features
