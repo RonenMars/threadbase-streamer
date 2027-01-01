@@ -1740,3 +1740,11 @@ So a developer seeing test conversations in `threadbase-scanner` CLI output is l
 **Cause:** a Cursor transcript is named by the bound id (`session.cursor_transcript_bound`, `managed_sessions.bound_conversation_id`), and the bind only marks the scanner stale. The per-file refresh that adds the file to the scanner index and the cache runs afterwards, and a full reconcile can delay it. Until then `resolveConversationTarget` found the file through none of its lookups, and Cursor had no fallback (Codex and Copilot did). In the observed case the 404 came at 19:37:55 UTC and the first refresh of that file at 19:38:15.
 
 **Fix:** `resolveConversationTarget` now looks for `<bound id>/<bound id>.jsonl` under the configured Cursor roots for the workspace the registry (or the live session) recorded, and uses a hit as the history path and working directory. A transcript that is really gone still answers 404. Covered by `__tests__/cursor-resume-history.test.ts`. A restart before the file was ever indexed takes the same lookup on the cold-start path, but no test boots a cold server for it.
+
+## `mcp-e2e` fails after a pull: the tool list is missing tools the source registers
+
+**Symptom:** `npm test` fails `__tests__/e2e/mcp-e2e.test.ts > streamer_info > lists exactly the shim's tools`, and the received list lacks tools that `src/mcp/index.ts` registers (seen after [#1516](https://github.com/RonenMars/threadbase-streamer/pull/1516) added `list_flows`, `start_run` and `get_run`). Nothing in the source is wrong.
+
+**Cause:** the test spawns the built `dist/cli.cjs`, not the source, and skips only when `dist/` is absent. A `dist/` built before the pull is tested as if it were current. Seen on a Windows box on 2027-01-01 with a `dist/cli.cjs` eleven days older than the commit under test; any platform does the same.
+
+**Fix:** `pretest` now runs `scripts/check-dist-fresh.mjs`, which rebuilds `dist/` when `dist/cli.cjs` is older than anything under `src/`, `package.json`, `package-lock.json`, `tsup.config.ts` or `tsconfig.build.json`, and fails the run if that build fails. It leaves a missing `dist/` alone. It runs only for `npm test`: `npx vitest` and `npm run test:e2e` skip `pretest`, so run `npm run build` first when invoking those after a pull.
