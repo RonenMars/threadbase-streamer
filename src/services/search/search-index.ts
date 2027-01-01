@@ -231,6 +231,16 @@ export class SearchIndex {
     return { hits, total };
   }
 
+  /** Write what is queued now, so a query right after an enqueue sees it. */
+  flushNow(): void {
+    while (this.pending.size > 0 && !this.stopped) {
+      const before = this.pending.size;
+      this.flush();
+      // A failed write backs off through the timer; the next flush retries it.
+      if (this.pending.size >= before) return;
+    }
+  }
+
   /**
    * Whether the file must be parsed to get its document. False for files that
    * never get one, and once writing has stopped: either would otherwise be
