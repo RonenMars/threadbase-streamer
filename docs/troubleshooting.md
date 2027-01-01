@@ -1740,3 +1740,15 @@ So a developer seeing test conversations in `threadbase-scanner` CLI output is l
 **Cause:** a Cursor transcript is named by the bound id (`session.cursor_transcript_bound`, `managed_sessions.bound_conversation_id`), and the bind only marks the scanner stale. The per-file refresh that adds the file to the scanner index and the cache runs afterwards, and a full reconcile can delay it. Until then `resolveConversationTarget` found the file through none of its lookups, and Cursor had no fallback (Codex and Copilot did). In the observed case the 404 came at 19:37:55 UTC and the first refresh of that file at 19:38:15.
 
 **Fix:** `resolveConversationTarget` now looks for `<bound id>/<bound id>.jsonl` under the configured Cursor roots for the workspace the registry (or the live session) recorded, and uses a hit as the history path and working directory. A transcript that is really gone still answers 404. Covered by `__tests__/cursor-resume-history.test.ts`. A restart before the file was ever indexed takes the same lookup on the cold-start path, but no test boots a cold server for it.
+
+## A git worktree shows as a separate project from its main checkout
+
+**Symptom:** the Projects tab lists `Tabby` and `Tabby-ios-audio-session` as two projects, though the second is a `git worktree` of the first.
+
+**Cause:** the cache grouped by exact `project_path` (the session's cwd), and a linked worktree has a different cwd.
+
+**Fix:** migration `036_add_project_root.sql` adds `project_root` and `worktree_path` to `conversation_meta` and `projects`.
+`resolveProjectRoot()` reads `<cwd>/.git`: a directory is a main checkout, a file `gitdir: <root>/.git/worktrees/<name>` is a linked worktree of `<root>`, and anything else (a submodule, a missing path) is its own project.
+Scan (`upsertFull`), live tail (`backfillSkeletonProject`), project linking and a boot backfill all write the columns, and `GET /api/projects/summary` groups by `COALESCE(project_root, project_path)`.
+Known limits: a worktree deleted before it was ever resolved stays its own project (a `.git` that cannot be read leaves the columns NULL and is retried each boot), and a resolved value is never cleared.
+Live-session payloads still carry the cwd, so a client that groups running sessions must group by root itself.
