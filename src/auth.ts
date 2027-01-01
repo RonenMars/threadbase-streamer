@@ -11,6 +11,7 @@ import {
 } from "./claude-flags";
 import { type FeatureFlagValues, validateFeatureFlagValues } from "./feature-flags";
 import { getLogger } from "./logger";
+import { SEARCH_ENGINES, type SearchEngine } from "./types";
 
 // Resolved per call (not frozen at module load) so tests can redirect writes
 // away from the real config via THREADBASE_CONFIG_DIR. Without this, importing
@@ -148,6 +149,18 @@ export function loadPtyGracePeriodMs(): number | undefined {
     const content = readFileSync(configFile(), "utf-8");
     const match = content.match(/pty_grace_period_ms:\s*(\d+)/);
     if (match?.[1]) return Number.parseInt(match[1], 10);
+  } catch {
+    // File doesn't exist or not readable
+  }
+  return undefined;
+}
+
+/** `search_engine:` in server.yaml. An unknown value is ignored, which means `auto`. */
+export function loadSearchEngine(): SearchEngine | undefined {
+  try {
+    const content = readFileSync(configFile(), "utf-8");
+    const value = content.match(/^search_engine:\s*(\S+)/m)?.[1];
+    if (SEARCH_ENGINES.includes(value as SearchEngine)) return value as SearchEngine;
   } catch {
     // File doesn't exist or not readable
   }

@@ -89,7 +89,7 @@ beforeEach(() => {
     resolveConversationLookupId: (id: string) => id,
     rejectIfWarmingUp: () => false,
     findLiveSessionFilePath: () => null,
-    log: () => ({ warn: vi.fn() }),
+    log: () => ({ info: vi.fn(), warn: vi.fn() }),
   } as unknown as ConversationHandlersDeps);
   vi.mocked(search).mockResolvedValue(
     metas.map((meta) => ({ meta, score: 1, matches: [] })) as any,
@@ -211,7 +211,7 @@ it("filters agent-authored conversations out of search results", async () => {
       resolveConversationLookupId: (id: string) => id,
       rejectIfWarmingUp: () => false,
       findLiveSessionFilePath: () => null,
-      log: () => ({ warn: vi.fn() }),
+      log: () => ({ info: vi.fn(), warn: vi.fn() }),
     } as unknown as ConversationHandlersDeps);
     vi.mocked(search).mockResolvedValue([{ meta: agentMeta, score: 1, matches: [] }] as any);
     const res = response();
@@ -292,7 +292,7 @@ it("serves a child's detail by id but refuses every session control before reach
     resolveConversationLookupId: (id: string) => id,
     rejectIfWarmingUp: () => false,
     findLiveSessionFilePath: () => null,
-    log: () => ({ warn: vi.fn() }),
+    log: () => ({ info: vi.fn(), warn: vi.fn() }),
   } as unknown as ConversationHandlersDeps);
   const detail = response();
   await served.handleGetConversation(

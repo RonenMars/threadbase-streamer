@@ -37,7 +37,7 @@ Moved out of the repo root `CLAUDE.md` so it loads on demand rather than in ever
 
 ## CLI flags vs. `server.yaml`
 
-`server.yaml` is **not** a complete config file. The CLI reads the API key (and optionally `browse_root`, `public_url`, `allowed_paths`, `default_permission_mode`, `browser_cors`, `pty_grace_period_ms`, `claude_flags`, `claude_extra_args`, `feature_flags`) from it, but most runtime knobs come exclusively from CLI flags. Optional provider executable overrides (`claude_executable`, `codex_executable`, `copilot_executable`, `cursor_executable`, `grok_build_executable`, `muse_executable`) are read by the resolvers in `src/platform.ts`, not by the CLI flag parser.
+`server.yaml` is **not** a complete config file. The CLI reads the API key (and optionally `browse_root`, `public_url`, `allowed_paths`, `default_permission_mode`, `browser_cors`, `pty_grace_period_ms`, `search_engine`, `claude_flags`, `claude_extra_args`, `feature_flags`) from it, but most runtime knobs come exclusively from CLI flags. Optional provider executable overrides (`claude_executable`, `codex_executable`, `copilot_executable`, `cursor_executable`, `grok_build_executable`, `muse_executable`) are read by the resolvers in `src/platform.ts`, not by the CLI flag parser.
 
 `--prod` does not change which directory is read. Leave `THREADBASE_CONFIG_DIR` unset so both the launchd / Task Scheduler instance and an ad-hoc `serve` share `~/.threadbase/`. See [docs/guides/prod-dev-lifecycle.md](docs/guides/prod-dev-lifecycle.md).
 
@@ -98,6 +98,7 @@ For the launchd/Task-Scheduler-supervised prod instance (whose plist/task args a
 | Field | Default | Description |
 |-------|---------|-------------|
 | `ptyGracePeriodMs` | `270000` | Ms between an explicit `hold_session` message and the hold (4.5 minutes). Not armed by WebSocket disconnect. `0` means hold *immediately*, not "never" — there is no never sentinel; use a very large delay instead (see above). Set via `--pty-grace-period-ms` or `pty_grace_period_ms:` in server.yaml. |
+| `searchEngine` | `auto` | Which engine answers `/api/search`. `auto` reads the full-text index (`conversation_fts`) once its completion marker is set and uses the in-memory engine until then, or when an index query throws. `fts` never falls back: `503 SEARCH_INDEX_UNAVAILABLE` while the index is not ready. `memory` never reads the index. Set via `search_engine:` in server.yaml (flat key, no CLI flag); an unknown value means `auto`. Each search logs `search.engine` with the engine that answered, and `search.fts_failed` with the error when a query threw. |
 | `cacheDir` | `~/.threadbase/cache` | Directory for the SQLite conversation cache |
 | `tailSize` | `10` | Tail messages cached per conversation for fast session-list enrichment |
 | `directoryScanDebounceMs` | `1000` | Trailing debounce (ms) before a directory change flags the scanner stale (env override: `THREADBASE_DIR_SCAN_DEBOUNCE_MS`) |
