@@ -1129,7 +1129,23 @@ describe("CodexPtyRunner — blocking prompt helpers", () => {
       "https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 5th, 2026 12:44 AM.",
     ]);
     expect(blocking?.prompt).toContain("hit your usage limit");
-    expect(blocking?.detail).toContain("try again at");
+  });
+
+  it("keeps a usage-limit sentence Codex wrapped over two rows as one prompt", () => {
+    // Captured from session 6357f5a2 (pty-host screen, 2026-12-15): one sentence, two rows.
+    const blocking = detectCodexBlockingPrompt([
+      "• Ran cd ~/dotfiles && set -e",
+      "",
+      "■ You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit",
+      "https://chatgpt.com/settings/usage to purchase more credits or try again at 12:40 PM.",
+      " ",
+      "› Ask Codex to do anything",
+    ]);
+    expect(blocking?.prompt).toBe(
+      "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit " +
+        "https://chatgpt.com/settings/usage to purchase more credits or try again at 12:40 PM.",
+    );
+    expect(blocking?.detail).toBeUndefined();
   });
 
   it("detects usage-limit errors and reset detail", () => {
@@ -1142,7 +1158,8 @@ describe("CodexPtyRunner — blocking prompt helpers", () => {
       "  2. Keep current model.",
     ]);
     expect(blocking?.prompt).toContain("hit your usage limit");
-    expect(blocking?.detail).toContain("try again at");
+    expect(blocking?.prompt).toContain("try again at");
+    expect(blocking?.detail).toBeUndefined();
     expect(blocking?.options).toHaveLength(2);
     expect(blocking?.soft).toBeUndefined();
   });
@@ -1180,7 +1197,8 @@ describe("CodexPtyRunner — usage / rate limits", () => {
 
     expect(cards).toHaveLength(1);
     expect(cards[0]?.prompt).toContain("hit your usage limit");
-    expect(cards[0]?.detail).toContain("try again at");
+    expect(cards[0]?.prompt).toContain("try again at");
+    expect(cards[0]?.detail).toBeUndefined();
     expect(cards[0]?.options?.[0]?.label).toContain("Switch to gpt-5.6-luna");
     const latest = statusChanges[statusChanges.length - 1];
     expect(latest.status).toBe("waiting_input");

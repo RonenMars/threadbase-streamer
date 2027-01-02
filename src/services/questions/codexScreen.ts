@@ -286,13 +286,35 @@ export function parseCodexNumberedOptions(lines: string[]): PermissionOption[] {
 }
 
 /**
+ * The error row at `start` plus the rows Codex wrapped it onto (up to a blank row,
+ * the composer, or the rate-limit menu), joined into one sentence without the
+ * leading `■`/`⚠` glyph. Undefined when `start` is -1.
+ */
+function joinWrappedRows(lines: string[], start: number): string | undefined {
+  if (start < 0) return undefined;
+  const rows = [lines[start]];
+  for (let i = start + 1; i < lines.length; i++) {
+    const row = lines[i];
+    if (row.trim() === "" || /^\s*[›>❯]/.test(row) || CODEX_RATE_LIMIT_MENU_RE.test(row)) break;
+    rows.push(row);
+  }
+  return rows
+    .map((r) => r.trim())
+    .join(" ")
+    .replace(/^[■⚠]\s*/, "");
+}
+
+/**
  * Usage-limit errors, the soft "reset available" tip, and the "Approaching
  * rate limits" model-picker menu. Surfaced over the permission transport so
  * mobile shows a card instead of spinning forever in `running`.
  */
 export function detectCodexBlockingPrompt(lines: string[]): CodexBlockingPrompt | null {
   const screenText = lines.join("\n");
-  const usageLine = lines.find((l) => CODEX_USAGE_LIMIT_RE.test(l))?.trim();
+  const usageLine = joinWrappedRows(
+    lines,
+    lines.findIndex((l) => CODEX_USAGE_LIMIT_RE.test(l)),
+  );
   const tipLine = lines.find((l) => CODEX_USAGE_RESET_TIP_RE.test(l))?.trim();
   const rateMenu = CODEX_RATE_LIMIT_MENU_RE.test(screenText);
   if (!usageLine && !rateMenu && !tipLine) return null;
@@ -303,7 +325,9 @@ export function detectCodexBlockingPrompt(lines: string[]): CodexBlockingPrompt 
     lines.find((l) => CODEX_RATE_LIMIT_MENU_RE.test(l))?.trim() ??
     tipLine ??
     "Codex usage limit reached";
-  const detail = lines.find((l) => /try again at/i.test(l))?.trim();
+  // The reset time is usually the tail of the wrapped usage sentence, already in `prompt`.
+  const resetLine = lines.find((l) => /try again at/i.test(l))?.trim();
+  const detail = resetLine && !prompt.includes(resetLine) ? resetLine : undefined;
   const options = parseCodexNumberedOptions(lines);
   if (options.length === 0) {
     options.push({ index: 1, label: soft ? "Dismiss" : "OK", answerKeys: "\x1b" });
