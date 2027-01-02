@@ -662,7 +662,7 @@ export class StreamerServer {
     this.logMenubarRequests = config.logMenubarRequests ?? false;
     if (this.localNoAuth) {
       console.warn(
-        "[WARN] localNoAuth is ENABLED — all requests from localhost bypass authentication. " +
+        "[WARN] localNoAuth is ENABLED — localhost requests bypass authentication except for the desktop origin. " +
           "Do not run with --local-no-auth in shared or production environments.",
       );
     }

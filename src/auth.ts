@@ -35,13 +35,8 @@ export function validateApiKey(provided: string, expected: string): boolean {
 }
 
 export function loadOrCreateApiKey(): string {
-  try {
-    const content = readFileSync(configFile(), "utf-8");
-    const match = content.match(/api_key:\s*(.+)/);
-    if (match?.[1]) return match[1].trim();
-  } catch {
-    // File doesn't exist; setConfigValue creates it
-  }
+  const existing = loadApiKey();
+  if (existing) return existing;
 
   const key = generateApiKey();
   setConfigValue("api_key", key);
@@ -52,12 +47,12 @@ export function loadOrCreateApiKey(): string {
  * Read the API key without ever creating one. For a client of the streamer
  * (the `mcp` shim) rather than the streamer itself: a key minted here would be
  * one the running server has never seen, so a missing key is an error to report,
- * not a gap to fill. Same line match as `loadOrCreateApiKey` above.
+ * not a gap to fill.
  */
 export function loadApiKey(): string | undefined {
   try {
-    const match = readFileSync(configFile(), "utf-8").match(/api_key:\s*(.+)/);
-    return match?.[1]?.trim();
+    const match = readFileSync(configFile(), "utf-8").match(/api_key:[ \t]*(.*)/);
+    return match?.[1]?.trim() || undefined;
   } catch {
     return undefined;
   }
@@ -110,12 +105,31 @@ export function loadRelayPublicKey(): string | undefined {
 export function loadBrowserCors(): string | undefined {
   try {
     const content = readFileSync(configFile(), "utf-8");
-    const match = content.match(/browser_cors:\s*(.+)/);
-    if (match?.[1]) return match[1].trim();
+    // A blank value is off. Never consume the next setting as an origin.
+    const match = content.match(/browser_cors:[ \t]*(.*)/);
+    if (match) return match[1].trim();
   } catch {
     // File doesn't exist or not readable
   }
   return undefined;
+}
+
+// The packaged webview has a different origin from the Expo dev server.
+export const DESKTOP_ORIGIN = "tauri://localhost";
+
+export function loadDesktopCors(): boolean | undefined {
+  try {
+    const content = readFileSync(configFile(), "utf-8");
+    const match = content.match(/^desktop_cors:[ \t]*(.*)$/m);
+    // A malformed setting must not silently turn access back on.
+    return match ? match[1].trim() === "true" : undefined;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? undefined : false;
+  }
+}
+
+export function setDesktopCors(enabled: boolean): void {
+  setConfigValue("desktop_cors", String(enabled));
 }
 
 export function loadCacheDir(): string | undefined {
@@ -185,10 +199,12 @@ function setConfigValue(key: string, value: string | undefined): void {
     content = readFileSync(file, "utf-8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    // file does not exist; we'll create it
+    // Only seed desktop access when serve or set-key creates server.yaml.
+    // Even a partial existing file must keep its previous origin policy.
+    if (key === "api_key") content = "desktop_cors: true\n";
   }
 
-  const lineRe = new RegExp(`^${key}:\\s*.*$\\n?`, "m");
+  const lineRe = new RegExp(`^${key}:[ \\t]*.*$\\n?`, "m");
   let updated: string;
   if (value === undefined) {
     updated = content.replace(lineRe, "");
@@ -437,29 +453,5 @@ function stripTrailingSlash(url: string): string {
 }
 
 export function setApiKey(key: string): void {
-  const file = configFile();
-  mkdirSync(configDir(), { recursive: true });
-
-  let content = "";
-  try {
-    content = readFileSync(file, "utf-8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    // file does not exist; we'll create it
-  }
-
-  const apiKeyLine = `api_key: ${key}`;
-  let updated: string;
-  if (/^api_key:\s*.+$/m.test(content)) {
-    updated = content.replace(/^api_key:\s*.+$/m, apiKeyLine);
-  } else if (content.length === 0 || content.endsWith("\n")) {
-    updated = `${content}${apiKeyLine}\n`;
-  } else {
-    updated = `${content}\n${apiKeyLine}\n`;
-  }
-
-  const tmpFile = `${file}.tmp`;
-  writeFileSync(tmpFile, updated, { encoding: "utf-8", mode: 0o600 });
-  chmodSync(tmpFile, 0o600);
-  renameSync(tmpFile, file);
+  setConfigValue("api_key", key);
 }

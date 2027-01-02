@@ -1,4 +1,6 @@
 import type { MiddlewareHandler } from "hono";
+import { DESKTOP_ORIGIN, loadDesktopCors } from "../../auth";
+import { parseBooleanEnv } from "../../feature-flags";
 import type { AppEnv } from "../app";
 import { HEADER_CTX, HEADER_ENVELOPE, HEADER_MARKER, HEADER_SEQ } from "./e2ee-envelope.middleware";
 
@@ -9,19 +11,16 @@ const DEFAULT_DEV_ORIGINS = [
   "http://localhost:3000",
 ];
 
-// Browser CORS is OFF by default: without an Origin allow-list, no web page can
-// make authenticated requests even if it obtains the API key out-of-band. Set
-// THREADBASE_ALLOW_BROWSER_CORS to enable (any of: 1, true, yes, on), and
-// optionally to a comma-separated origin list to allow origins beyond the
-// localhost dev defaults, e.g. THREADBASE_ALLOW_BROWSER_CORS=https://app.example.com
-// Mobile requests aren't browser-originated (no Origin header) and are unaffected.
-export function resolveAllowedOrigins(raw: string | undefined): Set<string> | null {
-  if (!raw) return null;
+// An explicit off still denies every origin. With no browser setting the packaged
+// app stands alone: enabling it must not also enable the localhost dev servers.
+export function resolveAllowedOrigins(
+  raw: string | undefined,
+  desktop?: boolean,
+): Set<string> | null {
+  if (raw === undefined) return desktop ? new Set([DESKTOP_ORIGIN]) : null;
+  if (parseBooleanEnv(raw) === false) return null;
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
-  if (lower === "0" || lower === "false" || lower === "no" || lower === "off" || trimmed === "") {
-    return null;
-  }
 
   const origins = new Set(DEFAULT_DEV_ORIGINS);
   // Treat plain on/off tokens as "just enable the defaults"; anything else is an
@@ -32,6 +31,9 @@ export function resolveAllowedOrigins(raw: string | undefined): Set<string> | nu
       if (origin) origins.add(origin);
     }
   }
+  // Disable must also work for operators who added the origin manually.
+  if (desktop) origins.add(DESKTOP_ORIGIN);
+  else if (desktop === false) origins.delete(DESKTOP_ORIGIN);
   return origins;
 }
 
@@ -41,6 +43,7 @@ export function resolveAllowedOrigins(raw: string | undefined): Set<string> | nu
 export const corsMiddleware = (configValue?: string): MiddlewareHandler<AppEnv> => {
   const allowedOrigins = resolveAllowedOrigins(
     process.env.THREADBASE_ALLOW_BROWSER_CORS ?? configValue,
+    loadDesktopCors(),
   );
 
   return async (c, next) => {
