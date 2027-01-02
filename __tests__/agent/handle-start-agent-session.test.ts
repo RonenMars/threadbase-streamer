@@ -46,7 +46,7 @@ function makeDeps() {
     ),
     remove: vi.fn((id: string) => void rows.delete(id)),
     get: vi.fn((id: string) => rows.get(id) ?? null),
-    latestForConversation: vi.fn((): AgentRun | null => null),
+    survivingLatestForConversation: vi.fn((): AgentRun | null => null),
   };
   const conversationWriter = {
     appendUserTurn: vi.fn(async () => undefined),

@@ -968,6 +968,7 @@ export class StreamerServer {
     this.agentConfig = readAgentConfig();
     const agentConfig = this.agentConfig;
     let conversationWriter: ConversationWriter | null = null;
+    let conversationsBaseDir = "";
     if (agentConfig.enabled) {
       const connection = Connection.lazy({
         address: agentConfig.temporal.address,
@@ -983,7 +984,7 @@ export class StreamerServer {
       this.flowCatalogue = createFlowCatalogue(this.agentClient);
       // JSONL goes next to (not inside) the SQLite cacheDir, mirroring the
       // existing convention: ~/.threadbase/conversations/.
-      const conversationsBaseDir =
+      conversationsBaseDir =
         agentConfig.conversationsDir || join(dirname(this.cacheDir), "conversations");
       conversationWriter = createConversationWriter({
         baseDir: conversationsBaseDir,
@@ -1016,7 +1017,10 @@ export class StreamerServer {
       refreshDiscovery: () => this.sessionHandlers.refreshDiscovery(),
       readAgentTurns: async (id) => (await conversationWriter?.readTurns(id)) ?? [],
       latestFlow: (id) => {
-        const row = agentRunsFor(this.runtimeStore)?.latestForConversation(id);
+        const row = agentRunsFor(this.runtimeStore)?.survivingLatestForConversation(
+          id,
+          (sessionId) => existsSync(join(conversationsBaseDir, `${sessionId}.jsonl`)),
+        );
         return row?.flowName ? { name: row.flowName, version: row.flowVersion } : null;
       },
     });
