@@ -302,6 +302,57 @@ describe("classifyCodexLine tool and reasoning items", () => {
     ]);
   });
 
+  it("reshapes request_user_input_async into AskUserQuestion for clients", () => {
+    const parsed = content(
+      item({
+        type: "function_call",
+        id: "fc_q",
+        name: "request_user_input_async",
+        arguments: JSON.stringify({
+          questions: [
+            {
+              title: "Ship it?",
+              options: ["Yes", "No"],
+            },
+          ],
+        }),
+        call_id: "call_q",
+      }),
+    );
+    expect(parsed.message.content).toEqual([
+      {
+        type: "tool_use",
+        id: "call_q",
+        name: "AskUserQuestion",
+        input: {
+          questions: [
+            {
+              question: "Ship it?",
+              header: "",
+              multiSelect: false,
+              options: [
+                { label: "Yes", description: "" },
+                { label: "No", description: "" },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("drops the immediate Codex question accept so it is not shown as the answer", () => {
+    const result = classifyCodexLine(
+      item({
+        type: "function_call_output",
+        id: "fco_q",
+        call_id: "call_q",
+        output: '{"accepted":true}',
+      }),
+    );
+    expect(result.kind).toBe("ignored");
+  });
+
   it("renders a tool output as a user tool_result carrying the plain output", () => {
     const parsed = content(
       item({
