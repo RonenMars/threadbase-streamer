@@ -166,6 +166,13 @@ it("filters search before pagination and returns the corrected child ID only whe
   expect(included.body.conversations.map((c: any) => c.id)).toEqual(["ordinary", CHILD]);
 });
 
+it("leaves a deleted conversation out of search results", async () => {
+  expect(cache.softDeleteConversation("ordinary")).toBe(true);
+  const res = response();
+  await handlers.handleSearch(new URL("http://localhost/api/search?q=needle"), res);
+  expect(res.body).toMatchObject({ total: 0, conversations: [] });
+});
+
 it("filters agent-authored conversations out of search results", async () => {
   const agentDir = mkdtempSync(join(tmpdir(), "conversation-filtering-api-agent-"));
   try {
