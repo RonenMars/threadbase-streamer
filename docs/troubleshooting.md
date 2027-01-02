@@ -688,6 +688,15 @@ Use the expanded absolute home path in a launchd plist; `~` and `$HOME` are not 
 
 ---
 
+### Every new Codex session exits after about 30 seconds {#codex-daemon-socket}
+
+**When:** Each Codex start from a client sits for about 30 s and then ends. The log has `pty_host.spawn`, `codex.ready` with `reason: "fallback:timeout"` and `hasReady: false` (the Ready bar never painted), then `pty_host.session_exit` with `cause: "process-exit"` and a `ranMs` near 30 900. Claude sessions on the same streamer are fine. Running `codex` in any terminal fails the same way, so the streamer is not involved: after the same wait it prints `Error: app server did not become ready on ~/.codex/app-server-control/app-server-control.sock`.
+**Cause:** Codex 0.180 talks to one shared background app-server (the managed daemon). Its control socket lives under the system temp directory, and `~/.codex/app-server-control/app-server-control.sock` is only a symlink to it. When the socket file is removed while the daemon keeps running, the symlink dangles, and the daemon is never restarted because its process is healthy. `ls -l ~/.codex/app-server-control/` shows the link, and `ls` on its target reports `No such file or directory`. The daemon's own `~/.codex/app-server-daemon/daemon.stderr.log` ends in `failed to connect to …/app-server-control.sock: No such file or directory`. What deleted the socket is not established: on 2027-01-01 the daemon had been up five days and the temp directory's mtime was Dec 31. A temp-directory cleanup is the suspect, not a confirmed cause.
+**Not the hooks:** Editing `~/.codex/hooks.json` or its trust entries in `config.toml` does not cause this. The reproduction failed with the hooks untouched and succeeded after the daemon restart with the same hooks, which is what ruled them out. A hooks change is expected to appear as a review gate at startup (see the Codex gate notes in `CLAUDE.md`), not as a silent 30 s exit.
+**Fix:** `codex app-server daemon restart`. It recreates the socket; a Codex session attached to the old daemon may be interrupted, so check for one first. Confirm with a fresh start that is still alive past 40 s, or with `codex app-server daemon version` (it reports the running app-server) and a live socket at the link's target. `codex --no-daemon` starts without the daemon, which sidesteps the daemon for one terminal; it does not change how the streamer spawns Codex.
+
+---
+
 ### "Failed to start session — File not found:" via public URL
 
 **When:** Session start works fine from `localhost` but the mobile app shows "Failed to start session — File not found:" (or similar) when connecting through `https://tb.example.com`.
