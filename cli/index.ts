@@ -49,6 +49,7 @@ import { runInstall } from "../src/updater/install";
 import { appendUpdateLog } from "../src/updater/update-log";
 import { getBuildInfo, getVersion } from "../src/version";
 import { logApiKeyLine } from "./boot-log";
+import { registerDesktopCommand } from "./desktop";
 import { applyNoE2ee } from "./no-e2ee";
 import { printServerBanner, printUrlBanner } from "./pair-banner";
 import { registerProdCommands } from "./prod";
@@ -69,7 +70,7 @@ program
   .option("-p, --port <number>", "Port to listen on", "8766")
   .option("--host <address>", "Host/address to bind the server to (default: all interfaces)")
   .option("--api-key <key>", "API key for authentication")
-  .option("--local-no-auth", "Skip auth for localhost requests", false)
+  .option("--local-no-auth", "Skip auth for localhost requests except the desktop origin", false)
   .option("-v, --verbose", "Verbose output", false)
   .option(
     "--log-menubar-requests",
@@ -954,6 +955,7 @@ program
   });
 
 registerProdCommands(program);
+registerDesktopCommand(program);
 registerRelayCommands(program);
 
 program.parse();

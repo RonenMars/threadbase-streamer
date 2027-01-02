@@ -1,9 +1,13 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
+import { Command } from "commander";
+import { once } from "events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { vi } from "vitest";
 import WebSocket from "ws";
+import { registerDesktopCommand } from "../cli/desktop";
 import { resolveAllowedOrigins } from "../src/api/middleware/cors.middleware";
+import { loadApiKey, loadOrCreateApiKey, setApiKey } from "../src/auth";
 import { StreamerServer } from "../src/server";
 
 // Ask the kernel for an ephemeral port at bind time. Probing for a free port up
@@ -17,9 +21,16 @@ async function getRandomPort(): Promise<number> {
 }
 
 describe("resolveAllowedOrigins", () => {
-  it("returns null (CORS off) when unset or falsy", () => {
-    for (const v of [undefined, "", "  ", "0", "false", "no", "off", "FALSE"]) {
+  it("allows only the packaged desktop origin when enabled alone", () => {
+    expect(resolveAllowedOrigins(undefined)).toBeNull();
+    expect(resolveAllowedOrigins(undefined, true)).toEqual(new Set(["tauri://localhost"]));
+    expect(resolveAllowedOrigins(undefined, false)).toBeNull();
+  });
+
+  it("respects an explicit CORS opt-out", () => {
+    for (const v of ["", "  ", "0", "false", "no", "off", "FALSE"]) {
       expect(resolveAllowedOrigins(v)).toBeNull();
+      expect(resolveAllowedOrigins(v, true)).toBeNull();
     }
   });
 
@@ -36,6 +47,13 @@ describe("resolveAllowedOrigins", () => {
     expect(origins?.has("http://localhost:8081")).toBe(true);
     expect(origins?.has("https://app.example.com")).toBe(true);
     expect(origins?.has("https://admin.example.com")).toBe(true);
+    expect(origins?.has("tauri://localhost")).toBe(false);
+  });
+
+  it("honors an existing manual desktop entry until explicitly disabled", () => {
+    const list = "https://app.example.com,tauri://localhost";
+    expect(resolveAllowedOrigins(list)?.has("tauri://localhost")).toBe(true);
+    expect(resolveAllowedOrigins(list, false)?.has("tauri://localhost")).toBe(false);
   });
 });
 
@@ -58,6 +76,134 @@ describe("browser_cors in server.yaml", () => {
     else process.env.THREADBASE_CONFIG_DIR = originalConfigDir;
     if (originalCorsEnv === undefined) delete process.env.THREADBASE_ALLOW_BROWSER_CORS;
     else process.env.THREADBASE_ALLOW_BROWSER_CORS = originalCorsEnv;
+  });
+
+  async function withServer(check: (url: string) => Promise<void>, localNoAuth = false) {
+    const server = new StreamerServer({
+      port: EPHEMERAL_PORT,
+      apiKey: API_KEY,
+      localNoAuth,
+      disableDb: true,
+      cacheDir: join(configDir, "cache"),
+    });
+    await server.listen(EPHEMERAL_PORT);
+    try {
+      await check(`http://127.0.0.1:${server.port}`);
+    } finally {
+      await server.close();
+    }
+  }
+
+  function preflight(url: string, origin = "tauri://localhost") {
+    return fetch(`${url}/api/pair/exchange`, {
+      method: "OPTIONS",
+      headers: { Origin: origin, "Access-Control-Request-Method": "POST" },
+    });
+  }
+
+  async function desktop(action: string) {
+    const cli = new Command();
+    registerDesktopCommand(cli);
+    await cli.parseAsync(["desktop", action], { from: "user" });
+  }
+
+  it("allows desktop pairing on fresh setup without enabling unrelated origins", async () => {
+    loadOrCreateApiKey();
+    expect(readFileSync(join(configDir, "server.yaml"), "utf8")).toContain("desktop_cors: true");
+    await withServer(async (url) => {
+      const res = await preflight(url);
+      expect(res.status).toBe(204);
+      expect(res.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
+      for (const origin of ["http://localhost:8081", "tauri://localhost.evil.example", "null"]) {
+        expect((await preflight(url, origin)).status).toBe(403);
+      }
+      const headers = { Origin: "tauri://localhost", Authorization: `Bearer ${API_KEY}` };
+      expect((await fetch(`${url}/api/info`, { headers })).status).toBe(200);
+      const socket = new WebSocket(`${url.replace("http:", "ws:")}/ws?key=${API_KEY}`, {
+        origin: "tauri://localhost",
+      });
+      try {
+        await once(socket, "open");
+      } finally {
+        socket.terminate();
+      }
+    });
+  });
+
+  it.each([false, true])(
+    "requires credentials from desktop even with localNoAuth=%s",
+    async (localNoAuth) => {
+      setApiKey(API_KEY);
+      await withServer(async (url) => {
+        for (const path of ["/api/info", "/api/logs/meta"]) {
+          const res = await fetch(url + path, { headers: { Origin: "tauri://localhost" } });
+          expect(res.status).toBe(401);
+          expect(res.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
+        }
+      }, localNoAuth);
+    },
+  );
+
+  it("keeps status read-only and respects disable before the first serve", async () => {
+    const yaml = join(configDir, "server.yaml");
+    await desktop("status");
+    expect(existsSync(yaml)).toBe(false);
+    await desktop("disable");
+    loadOrCreateApiKey();
+    expect(readFileSync(yaml, "utf8")).toMatch(/^desktop_cors: false\napi_key: tb_\w+\n$/);
+  });
+
+  it("leaves partial configurations alone and updates a blank setting without consuming the key", async () => {
+    const yaml = join(configDir, "server.yaml");
+    writeFileSync(yaml, "desktop_cors:\n");
+    setApiKey(API_KEY);
+    await desktop("enable");
+    expect(readFileSync(yaml, "utf8")).toBe(`desktop_cors: true\napi_key: ${API_KEY}\n`);
+  });
+
+  it("requires opt-in on upgrade and persists toggles without rewriting web origins", async () => {
+    const yaml = join(configDir, "server.yaml");
+    const original = `api_key: ${API_KEY}\nbrowser_cors: https://web.example.com,https://admin.example.com\n`;
+    writeFileSync(yaml, original);
+    expect(loadOrCreateApiKey()).toBe(API_KEY);
+    setApiKey(API_KEY);
+    expect(readFileSync(yaml, "utf8")).toBe(original);
+    await withServer(async (url) => {
+      expect((await preflight(url)).status).toBe(403);
+    });
+    for (const action of ["enable", "disable", "disable", "enable"]) {
+      await desktop(action);
+      expect(readFileSync(yaml, "utf8")).toBe(`${original}desktop_cors: ${action === "enable"}\n`);
+      await withServer(async (url) => {
+        expect((await preflight(url)).status).toBe(action === "enable" ? 204 : 403);
+        expect((await preflight(url, "https://web.example.com")).status).toBe(204);
+      });
+    }
+  });
+
+  it("keeps the environment's explicit CORS opt-out above the desktop setting", async () => {
+    writeFileSync(join(configDir, "server.yaml"), "desktop_cors: true\nbrowser_cors: true\n");
+    process.env.THREADBASE_ALLOW_BROWSER_CORS = "off";
+    await withServer(async (url) => {
+      expect((await preflight(url)).status).toBe(403);
+    });
+  });
+
+  it("does not read the new desktop setting as a blank browser_cors value", async () => {
+    writeFileSync(join(configDir, "server.yaml"), "browser_cors:\n");
+    await desktop("enable");
+    await withServer(async (url) => {
+      expect((await preflight(url)).status).toBe(403);
+      expect((await preflight(url, "http://localhost:8081")).status).toBe(403);
+    });
+  });
+
+  it("never takes the appended desktop setting as a missing API key", async () => {
+    writeFileSync(join(configDir, "server.yaml"), "api_key:\n");
+    await desktop("enable");
+    expect(loadApiKey()).toBeUndefined();
+    expect(loadOrCreateApiKey()).toMatch(/^tb_[a-f0-9]{32}$/);
+    expect(readFileSync(join(configDir, "server.yaml"), "utf8")).toContain("desktop_cors: true");
   });
 
   it("survives a redeploy: a browser_cors: yaml value enables CORS with no env var set", async () => {

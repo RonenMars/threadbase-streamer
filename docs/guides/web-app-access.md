@@ -6,6 +6,43 @@ The native mobile app is unaffected, because it sends no `Origin` header.
 
 This guide allows the web app and makes sure the pairing link carries an address a browser can open.
 
+## Connect Threadbase Desktop
+
+On the same Mac, use `http://127.0.0.1:8766` with the streamer's actual port.
+You can skip the tunnel and public address steps below.
+The packaged app uses `tauri://localhost` in both release and debug builds.
+The development window uses `http://localhost:8081`, which needs browser CORS separately.
+
+Fresh configurations created by `serve` or `set-key` include `desktop_cors: true` in `~/.threadbase/server.yaml`.
+If the file already exists, an upgrade leaves it alone.
+For an existing setup, run the following on the streamer host.
+
+```bash
+tb-streamer desktop enable
+tb-streamer desktop status
+```
+
+`status` reads the configuration in the current shell.
+The running process picks up changes [after a restart](#apply-it), which can interrupt live sessions.
+Use `tb-streamer desktop disable` and restart to revoke the origin, even if you previously listed it in `browser_cors`.
+Both commands preserve the web origin list.
+An explicit `browser_cors: false` blocks all origins, including desktop.
+If set, `THREADBASE_ALLOW_BROWSER_CORS` takes precedence over `browser_cors`, so check the service environment too.
+
+To check the running streamer's pairing endpoint without using a token, run this on the Mac.
+
+```bash
+curl -si -X OPTIONS http://127.0.0.1:8766/api/pair/exchange \
+  -H 'Origin: tauri://localhost' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: content-type'
+```
+
+Expect `204` with `Access-Control-Allow-Origin: tauri://localhost`.
+A `403` means the running streamer still rejects the origin.
+Once the check passes, pair with `tb-streamer pair`.
+Other Tauri apps can share this origin, so protected requests from it still need credentials even with `--local-no-auth`.
+
 ## Before you start
 
 - The streamer must be reachable over **HTTPS** from the internet (a tunnel, funnel or reverse proxy — see [remote-access](remote-access/README.md)).

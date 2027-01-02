@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from "hono";
-import { validateApiKey } from "../../auth";
+import { DESKTOP_ORIGIN, validateApiKey } from "../../auth";
 import { parseCapabilities } from "../../db/repositories/devices.repository";
 import {
   authenticateContext,
@@ -113,6 +113,9 @@ export const authMiddleware =
     // addressed to loopback and carry no forwarding header.
     const isLocal =
       !viaRelay &&
+      // Other Tauri apps share this origin. A desktop webview must still pair
+      // even on loopback, including for logs and with --local-no-auth.
+      c.req.header("origin") !== DESKTOP_ORIGIN &&
       isLocalRequest(remoteAddr) &&
       LOOPBACK_HOST.test(c.req.header("host") ?? "") &&
       !FORWARDED_HEADERS.some((name) => c.req.header(name) !== undefined);

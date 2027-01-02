@@ -46,6 +46,15 @@ Restore the supervised instance with `tb-streamer service start`. Detail: [docs/
 
 By default, the server listens on port `8766` on all interfaces (WebSocket path: `/ws`).
 
+#### Threadbase Desktop on macOS
+
+When `tb-streamer serve` or `tb-streamer set-key` creates a new `server.yaml`, it allows the packaged app's origin (`tauri://localhost`).
+Upgrades preserve your existing origins.
+To allow the app on an existing setup, run `tb-streamer desktop enable` and restart the streamer when it is safe to interrupt sessions.
+Use `tb-streamer desktop status` to check the configuration or `tb-streamer desktop disable` to turn it off on the next restart.
+
+See [Connect Threadbase Desktop](docs/guides/web-app-access.md#connect-threadbase-desktop) for the local address and a connection check.
+
 #### Automatic updates
 
 npm and Homebrew installs can auto-update: [docs/guides/auto-update.md](docs/guides/auto-update.md).
