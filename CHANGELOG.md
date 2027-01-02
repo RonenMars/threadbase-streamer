@@ -1,3 +1,9 @@
+## [1.185.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.184.0...v1.185.0) (2027-01-02)
+
+### Features
+
+* **cors:** allow Threadbase Desktop on fresh setups and add CLI controls ([#1528](https://github.com/RonenMars/threadbase-streamer/issues/1528)) ([8152b11](https://github.com/RonenMars/threadbase-streamer/commit/8152b11a4c848b24521f116865c4f36e0b56dfbc))
+
 ## [1.184.0](https://github.com/RonenMars/threadbase-streamer/compare/v1.183.0...v1.184.0) (2027-01-01)
 
 ### Features
